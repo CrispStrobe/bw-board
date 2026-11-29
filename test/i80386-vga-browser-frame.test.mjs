@@ -83,6 +83,27 @@ test('386 VGA text display reads the planes written by the guest', async () => {
   assert.notStrictEqual(target.video(), frame, 'a guest VGA write invalidates the raster');
 });
 
+test('386 eight-scanline text renders the last row in 43- and 50-row modes', async () => {
+  const {adapter, target} = await vgaTarget();
+  const machine = adapter.machine;
+  const card = machine.chips.vga1;
+  card.misc = 0x67;
+  card.seq[1] = 1;
+  Object.assign(card.crtc, {1: 79, 7: 2, 9: 7});
+  for (const [scanlines, rows] of [[350, 43], [400, 50]]) {
+    card.crtc[0x12] = scanlines - 257;
+    const cell = (rows - 1) * 160;
+    machine.vgaMemory.planes[0][cell] = 65;
+    machine.vgaMemory.planes[1][cell] = 0x0f;
+    machine.displayRevision++;
+    const frame = target.video();
+    assert.equal(frame.width, 640);
+    assert.equal(frame.height, rows * 8);
+    assert.ok(frame.rgba.slice((rows - 1) * 8 * frame.width * 4)
+      .some((value, channel) => channel % 4 !== 3 && value > 0));
+  }
+});
+
 test('386 mode 13h uses chain-4 plane and index routing', async () => {
   const {adapter, target} = await vgaTarget();
   const card = adapter.machine.chips.vga1;

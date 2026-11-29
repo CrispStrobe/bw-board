@@ -83,8 +83,28 @@ test('386 adapter refuses unsupported floppy size without replacing installed me
   const installed = adapter.machine.chips.fdc1.drives[0].image;
   assert.notEqual(installed, first);
   assert.equal(installed[0], 0xeb);
-  assert.throws(() => adapter.attachFloppyImage(new Uint8Array(123)), /360KiB or 1.2MiB/);
+  assert.throws(() => adapter.attachFloppyImage(new Uint8Array(123)), /360 KiB, 1200 KiB or 1440 KiB/);
   assert.equal(adapter.machine.chips.fdc1.drives[0].image, installed);
+});
+
+test('386 browser profile advertises the mounted 1440 KiB drive in CMOS across reset', async () => {
+  const {adapter} = await createDebugTarget('i80386', {profile: 'freedos-vga'});
+  const {machine} = adapter;
+  const verify = type => {
+    const cmos = machine.chips.rtc1.ram;
+    assert.equal(cmos[0x10], type << 4);
+    assert.equal((cmos[0x2e] << 8) | cmos[0x2f], cmos.slice(0x10, 0x2e).reduce((a, b) => a + b, 0));
+  };
+  adapter.attachFloppyImage(new Uint8Array(1440 * 1024));
+  assert.deepEqual(machine.chips.fdc1.drives[0].geom,
+    {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512});
+  verify(4);
+  machine.reset();
+  verify(4);
+  assert.equal(adapter.captureFloppy().length, 1440 * 1024);
+  adapter.attachFloppyImage(new Uint8Array(1200 * 1024));
+  machine.reset();
+  verify(2);
 });
 
 test('386 floppy export copies current disk bytes at an idle controller boundary', async () => {

@@ -33,6 +33,26 @@ function isObservedDoom(r) {
     r.dac.length === 768 && r.dac.every(value => value <= 63);
 }
 
+// Allegro 4's 320×240 Mode X uses the same byte-addressed planes as
+// Doom's 320×200 mode, with 480 scanlines and two scanlines per guest row.
+function isObservedModeX240(r) {
+  return r.misc === 0xe3 && r.seq[0] === 3 && r.seq[1] === 1 && r.seq[4] === 6 &&
+    r.gc[5] === 0x40 && r.gc[6] === 5 &&
+    r.crtc[1] === 79 && r.crtc[6] === 0x0d && r.crtc[7] === 0x3e &&
+    r.crtc[8] === 0 && r.crtc[9] === 0x41 && r.crtc[0x12] === 0xdf &&
+    r.crtc[0x13] === 40 && r.crtc[0x14] === 0 && r.crtc[0x17] === 0xe3 &&
+    r.crtc[0x18] === 0xff && r.attr[0x10] === 0x41 && r.attr[0x12] === 15 &&
+    r.attr[0x13] === 0 && r.attr[0x14] === 0;
+}
+
+function extendedTextGeometry(r) {
+  const overflow = r.crtc[7];
+  const scanlines = (r.crtc[0x12] | ((overflow & 2) << 7) | ((overflow & 0x40) << 3)) + 1;
+  // Eight-scanline text fills 43 cells in 350 lines, or 50 in 400 lines.
+  if (r.crtc[1] !== 79 || (r.crtc[9] & 0x9f) !== 7 || ![350, 400].includes(scanlines)) return {};
+  return {rows: Math.floor(scanlines / 8), cellH: 8, cellW: r.seq[1] & 1 ? 8 : 9};
+}
+
 /** Render from the live VGA planes. The generic 8086 debug target reads its
  * conventional RAM map, but a 386 VGA write goes to these planes instead. */
 export function renderI80386VgaFrame(machine) {
@@ -48,7 +68,7 @@ export function renderI80386VgaFrame(machine) {
     const frame = renderMode(0x03, address => {
       const offset = address - 0xb8000;
       return planes[offset & 1][(offset & ~1) & 0xffff];
-    }, r.dac.some(value => value !== 0) ? {dac: r.dac} : {});
+    }, {...extendedTextGeometry(r), ...(r.dac.some(value => value !== 0) ? {dac: r.dac} : {})});
     return {...frame, frame: machine.displayRevision >>> 0, mode: 0x03,
       why: '386 VGA text planes'};
   }
@@ -71,8 +91,9 @@ export function renderI80386VgaFrame(machine) {
     return {width, height, rgba, frame: machine.displayRevision >>> 0,
       mode: 0x13, why: '386 VGA chain-4 planes'};
   }
-  if (isObservedDoom(r)) {
-    const width = 320, height = 200;
+  const modeX240 = isObservedModeX240(r);
+  if (modeX240 || isObservedDoom(r)) {
+    const width = 320, height = modeX240 ? 240 : 200;
     const start = (r.crtc[0x0c] << 8) | r.crtc[0x0d];
     const stride = r.crtc[0x13] * 2;
     const rgba = new Uint8ClampedArray(width * height * 4);
@@ -88,10 +109,10 @@ export function renderI80386VgaFrame(machine) {
       }
     }
     return {width, height, rgba, frame: machine.displayRevision >>> 0,
-      mode: 0x13, why: 'observed Doom unchained 320x200 VGA'};
+      mode: 0x13, why: modeX240 ? 'Allegro unchained 320x240 VGA' : 'observed Doom unchained 320x200 VGA'};
   }
   if (!isObserved480(r)) return {unsupported:
-    '386 VGA graphics mode is outside qualified chain-4 320x200, Doom unchained 320x200, and Windows 640x480 states'};
+    '386 VGA graphics mode is outside qualified chain-4 320x200, unchained 320x200/320x240, and Windows 640x480 states'};
 
   const width = 640, height = 480, stride = r.crtc[0x13] * 2;
   const rgba = new Uint8ClampedArray(width * height * 4);

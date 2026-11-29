@@ -302,7 +302,8 @@ export function modeInfo(mode, opts = {}) {
     // 80x25 is 720x400 on VGA (9x16 cells) and 640x200 on CGA (8x8).
     const cellW = opts.cellW || 9;
     const cellH = opts.cellH || 16;
-    return { ...m, base, cellW, cellH, width: m.cols * cellW, height: m.rows * cellH };
+    const rows = opts.rows || m.rows;
+    return { ...m, base, cellW, cellH, rows, width: m.cols * cellW, height: rows * cellH };
 }
 
 // ---- the font --------------------------------------------------------
@@ -537,7 +538,7 @@ function dacToLut(dac) {
  *   mode's own window.
  * @param {{
  *   base?: number, dac?: ArrayLike<number>,
- *   cellW?: number, cellH?: number, blink?: boolean, blinkOn?: boolean,
+ *   cellW?: number, cellH?: number, rows?: number, blink?: boolean, blinkOn?: boolean,
  *   cgaPalette?: number, intensity?: boolean, background?: number,
  *   foreground?: number
  * }} [opts]
