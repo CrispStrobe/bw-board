@@ -1,3 +1,32 @@
+## ACK DOS standard-handle lifetime repair — CLAIMED, 2026-11-29
+
+Owner: ChatGPT ACK continuation, requested by CrispStrobe. Base:
+`7edad380200f800fd42b4fee6c859d1cf908db33`; isolated implementation checkout
+`bw-board`, branch `codex/ack-language-plan-20261129`. This claim-only branch
+`codex/ack-dos-handle-claim-20261129` records the focused follow-up to
+[PR #792](https://github.com/CrispStrobe/bw-board/pull/792).
+
+Own standard-handle initialization, close, read/write, IOCTL and duplicate /
+force-duplicate lifetime behavior in `src/i8086-dos.js`; focused hand-encoded
+regressions in `test/i8086-dos.test.mjs`; an attributed original ACK Pascal
+fixture under `test/fixtures/ack-pascal-dos/` and its
+`test/i8086-ack-pascal.test.mjs` regression; `THIRD-PARTY.md`; the result section
+of `docs/ACK-LANGUAGE-PLAN.md`; and this ownership entry. The retained Pascal
+artifact must remain byte-identical to SHA-256
+`3e695ac41792bc0d34f32312e537788a4161667dff6696ff85efb9ff8412c4b4`.
+
+An initially open standard-output handle must close successfully; repeated
+close and operations on a closed or unopened handle must still fail. Duplicate
+handles retain their shared open description after another handle closes;
+force-duplicate restores or redirects an exact destination. Fresh COM/EXE
+loads initialize their own handle table. Preserve the existing ordinary-file
+and unopened-handle regressions and require the exact Pascal guest to emit its
+specified output, terminate with exit zero, and stay within its fixed budget.
+Retain the original failed trace and notices. No CPU, unrelated device,
+package-pin, consumer route, release, workflow or performance change is owned.
+Implementation follows the accepted claim; its review and upstream qualification
+precede downstream adoption.
+
 ## CARDIAC Lab — REVIEW CANDIDATE, 2026-11-26
 
 Default-branch claim publication is pending review. Automatic approval review refused direct default-branch pushes; implementation remains isolated on the feature branch until approval.
