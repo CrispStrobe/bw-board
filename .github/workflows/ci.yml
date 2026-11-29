@@ -40,8 +40,8 @@ on:
   # builds every commit once. This pull_request trigger exists ONLY for the
   # thorough tier: its jobs run on a PR that carries the `ci:full` label and
   # are skipped otherwise, while the fast jobs never run on pull_request, so
-  # no job builds one commit twice. ci-tier-gate.yml fails a code PR that
-  # lacks the label, so merge-on-all-green still requires the thorough tier.
+  # no job builds one commit twice. Fork PRs run the basic job here because
+  # their branch pushes do not run in this repository.
   pull_request:
     types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths-ignore:
@@ -66,8 +66,8 @@ concurrency:
 
 jobs:
   test:
-    # FAST tier: every push of every branch, never on pull_request.
-    if: github.event_name != 'pull_request'
+    # Same-repository PRs already have the branch-push verdict.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name != github.repository && github.event.action != 'labeled')
     # GNU as 2.46 changes implicit .align padding in the two sealed x86 images.
     # 24.04/GNU 2.42 reproduces both seals; admit and record tools before tests.
     runs-on: ubuntu-24.04

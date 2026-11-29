@@ -71,10 +71,11 @@ test('CI gate rejects missing, stale or prefix-only local evidence', () => {
     }
 });
 
-test('CI gate keeps docs-only and first-introduction diagnostic behavior', () => {
+test('CI gate admits docs-only and ordinary code PRs without a full label', () => {
     const docs = runGate({hasLocal: 'false', rows: [{filename: 'docs/example.md', status: 'added'}]});
     assert.equal(docs.status, 0, docs.stderr);
     assert.match(docs.stdout, /Docs-only PR/);
-    assert.match(workflow, /check-motion-diagnostic-scope\.mjs/);
-    assert.match(workflow, /every other enabled fast check remains required/);
+    const ordinary = runGate({hasLocal: 'false'});
+    assert.equal(ordinary.status, 0, ordinary.stderr);
+    assert.match(ordinary.stdout, /Basic tier selected/);
 });

@@ -11,13 +11,17 @@ on:
         required: false
         default: '40000000'
   push:
-    branches: ['master', 'lane/rtx-chip-benches', 'lane/rtx-labwired-and-docs', 'lane/avr-rtx-fork-reflect']
+    branches: ['lane/rtx-chip-benches', 'lane/rtx-labwired-and-docs', 'lane/avr-rtx-fork-reflect']
+
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
 permissions:
   contents: read
 
 jobs:
   bench:
+    if: ${{ github.event_name != 'pull_request' || ((contains(github.event.pull_request.labels.*.name, 'ci:hardware') || contains(github.event.pull_request.labels.*.name, 'ci:full')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:hardware' || github.event.label.name == 'ci:full')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
