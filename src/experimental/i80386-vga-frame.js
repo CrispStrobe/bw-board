@@ -33,6 +33,14 @@ function isObservedDoom(r) {
     r.dac.length === 768 && r.dac.every(value => value <= 63);
 }
 
+function extendedTextGeometry(r) {
+  const overflow = r.crtc[7];
+  const scanlines = (r.crtc[0x12] | ((overflow & 2) << 7) | ((overflow & 0x40) << 3)) + 1;
+  // Eight-scanline text fills 43 cells in 350 lines, or 50 in 400 lines.
+  if (r.crtc[1] !== 79 || (r.crtc[9] & 0x9f) !== 7 || ![350, 400].includes(scanlines)) return {};
+  return {rows: Math.floor(scanlines / 8), cellH: 8, cellW: r.seq[1] & 1 ? 8 : 9};
+}
+
 /** Render from the live VGA planes. The generic 8086 debug target reads its
  * conventional RAM map, but a 386 VGA write goes to these planes instead. */
 export function renderI80386VgaFrame(machine) {
@@ -48,7 +56,7 @@ export function renderI80386VgaFrame(machine) {
     const frame = renderMode(0x03, address => {
       const offset = address - 0xb8000;
       return planes[offset & 1][(offset & ~1) & 0xffff];
-    }, r.dac.some(value => value !== 0) ? {dac: r.dac} : {});
+    }, {...extendedTextGeometry(r), ...(r.dac.some(value => value !== 0) ? {dac: r.dac} : {})});
     return {...frame, frame: machine.displayRevision >>> 0, mode: 0x03,
       why: '386 VGA text planes'};
   }
