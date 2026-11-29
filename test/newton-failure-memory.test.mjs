@@ -79,3 +79,34 @@ describe('Newton-failure memory in the step controller', () => {
     assert.ok(perEdge < 17, `failed Newton trials per edge: ${perEdge.toFixed(1)}`);
   });
 });
+
+describe('an advance does not end on a rounding sliver', () => {
+  it('a relaxation pair stepping 0.5 ms, 0.5 ms, 1 ms towards 718 ms reaches it', () => {
+    // After a remembered failure at 716 ms the steps ran 0.716 + 0.0005 +
+    // 0.0005 + 0.001 and ended 2e-15 s short of 0.718; that sliver is a step
+    // no stiff circuit solves (the 4.7 uF timing capacitor's companion
+    // conductance alone is 2e9 S), and the transient was refused there.
+    // The bench is solver-robustness-r2's dark-LED relaxation pair.
+    const b = new BoardImpl(9);
+    const P = (id, kind, params, terminals) => ({ id, kind, params, terminals });
+    b.setNetlist([
+      P('G', 'gnd', {}, ['gnd']), P('V', 'vsource', { volts: 9 }, ['pos', 'neg']),
+      R('RT', 132000), C('CT', 4.7e-6), R('RD1', 1000), R('RD2', 2200),
+      { id: 'QP', kind: 'pnp', params: {}, terminals: ['base', 'collector', 'emitter'] }, Q('QN'),
+      R('RBE', 100000), { id: 'L', kind: 'led', params: { color: 'red' }, terminals: ['anode', 'cathode'] }, R('RS', 47),
+    ], [
+      net('g', ['G', 'gnd'], ['V', 'neg'], ['CT', 'b'], ['RD2', 'b'], ['RS', 'b']),
+      net('vcc', ['V', 'pos'], ['RT', 'a'], ['RD1', 'a']),
+      net('ct', ['RT', 'b'], ['CT', 'a'], ['QP', 'emitter']),
+      net('pb', ['RD1', 'b'], ['RD2', 'a'], ['QP', 'base'], ['QN', 'collector']),
+      net('nb', ['QP', 'collector'], ['QN', 'base'], ['RBE', 'a']),
+      net('e', ['QN', 'emitter'], ['RBE', 'b'], ['L', 'anode']),
+      net('k', ['L', 'cathode'], ['RS', 'a']),
+    ]);
+    b.setPower(true);
+    for (let t = 2; t <= 720; t += 2) {
+      b.advanceTo(BigInt(t) * 1_000_000n);
+      assert.equal(b.transientAnalysisStatus().failure, null, `failed at ${t} ms`);
+    }
+  });
+});
