@@ -8373,6 +8373,14 @@ export class BoardImpl {
       if (nfCap !== null && (t >= nfCap.until || !trapReady)) nfCap = null;
       if (nfCap !== null && h > nfCap.h) h = nfCap.h;
       let hEff = Math.min(h, tEnd - t, hMax);
+      // A step that would end a rounding sliver short of the advance's end
+      // takes the sliver with it. Left behind, the sliver (2e-15 s after
+      // 0.716 + 0.0005 + 0.0005 + 0.001) is a step no stiff circuit can
+      // solve: a 4.7 uF capacitor's companion conductance at 2e-15 s is
+      // 2e9 S, Newton fails there, at the floor, and in the backward-Euler
+      // restart, and the whole transient is refused at the end of an
+      // advance that had converged everywhere else.
+      if (tEnd - (t + hEff) < 1e-9 * hEff) hEff = tEnd - t;
       const requestedEnd = t + hEff;
       const barrier = this._transientStepBarrier(t, requestedEnd);
       if (barrier) hEff = barrier.atSec - t;
