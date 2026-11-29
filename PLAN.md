@@ -3,6 +3,15 @@
 The active x86 source-unit checkpoint and next implementation contracts are in
 [docs/X86-NEXT-LANES.md](docs/X86-NEXT-LANES.md#unconnected-source-units-and-concrete-next-work).
 
+## ACK language execution work — planned, 2026-11-29
+
+Follow [docs/ACK-LANGUAGE-PLAN.md](docs/ACK-LANGUAGE-PLAN.md) for the engine
+part of the coordinated ANSI C, Pascal, Modula-2 and BASIC work. Begin with
+reproducible DOS86/CP/M guest evidence using the existing ACK fork and service.
+Keep compiler acceptance, actual machine execution and consumer deployment
+separate. This checkpoint is documentation only; engine repairs require a
+demonstrated guest failure and a focused regression before downstream adoption.
+
 ## Current circuit/instrument work — 2026-10-15
 
 This repository owns the shared numerical engine, component behaviour and

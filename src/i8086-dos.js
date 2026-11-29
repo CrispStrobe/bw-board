@@ -171,7 +171,17 @@ export function createDos8086(machine, io = {}) {
     const keys = io.keys ? [...io.keys] : [];
     /** The virtual filesystem. A teaching sandbox has no business touching a real one. */
     const files = io.files || new Map();
-    const handles = new Map();          // handle → { name, pos, write }
+    // A handle names an open description, not a permanently valid standard
+    // number. Duplicates share the description (including a file's position),
+    // while closing one number leaves its other aliases open.
+    const handles = new Map();          // handle → { name, pos, write, std? }
+    const resetHandles = () => {
+        handles.clear();
+        for (let std = 0; std < 5; std++) {
+            handles.set(std, {name: null, pos: 0, std});
+        }
+    };
+    resetHandles();
     const allocateHandle = () => {
         let handle = 5; // 0-4 are the standard handles.
         while (handles.has(handle)) handle++;
@@ -471,8 +481,8 @@ export function createDos8086(machine, io = {}) {
             case 0x44: {                                  // IOCTL: get handle device information
                 if (cpu.al !== 0) { note(0x21, ah); return fail(1); }
                 const handle = handles.get(cpu.bx);
-                if (!handle && cpu.bx > 4) return fail(6);
-                const device = handle ? handle.std : cpu.bx;
+                if (!handle) return fail(6);
+                const device = handle.std;
                 cpu.dx = device === 0 ? 0x81 : device === 1 || device === 2 ? 0x82 :
                     device === undefined ? 0 : 0x80;
                 return ok();
@@ -480,15 +490,15 @@ export function createDos8086(machine, io = {}) {
             case 0x51: case 0x62: cpu.bx = psp; return;     // get current PSP
             case 0x45: {                                  // duplicate handle
                 const h = handles.get(cpu.bx);
-                if (!h && cpu.bx > 4) return fail(6);
+                if (!h) return fail(6);
                 const n = allocateHandle();
-                handles.set(n, h ? { ...h } : { name: null, pos: 0, write: true, std: cpu.bx });
+                handles.set(n, h);
                 cpu.ax = n; return ok();
             }
             case 0x46: {                                  // force duplicate handle
                 const h = handles.get(cpu.bx);
-                if (!h && cpu.bx > 4) return fail(6);
-                handles.set(cpu.cx, h ? { ...h } : { name: null, pos: 0, write: true, std: cpu.bx });
+                if (!h) return fail(6);
+                handles.set(cpu.cx, h);
                 return ok();
             }
             case 0x48: {                                  // allocate memory
@@ -568,25 +578,29 @@ export function createDos8086(machine, io = {}) {
                 return ok();
             case 0x3f: {                                  // read from handle
                 const h = handles.get(cpu.bx);
-                if (cpu.bx === 0) {                       // stdin
+                if (!h) return fail(6);                   // invalid or closed handle
+                if (h.std === 0) {                       // stdin, including duplicates
                     keyRequests++;
                     let n = 0;
                     while (n < cpu.cx && keys.length) wr8(cpu.ds, cpu.dx + n++, keys.shift());
                     cpu.ax = n; return ok();
                 }
-                if (!h) return fail(6);                   // invalid handle
+                // Only stdin has an input backend in this service layer. Do
+                // not turn AUX/PRN or another device into a null-named file.
+                if (h.std !== undefined) return fail(5);
                 const buf = files.get(h.name) || new Uint8Array(0);
                 let n = 0;
                 while (n < cpu.cx && h.pos < buf.length) wr8(cpu.ds, cpu.dx + n++, buf[h.pos++]);
                 cpu.ax = n; return ok();
             }
             case 0x40: {                                  // write to handle
-                if (cpu.bx === 1 || cpu.bx === 2) {       // stdout / stderr
+                const h = handles.get(cpu.bx);
+                if (!h) return fail(6);
+                if (h.std === 1 || h.std === 2) {        // stdout / stderr, including duplicates
                     for (let i = 0; i < cpu.cx; i++) putChar(rd8(cpu.ds, cpu.dx + i));
                     cpu.ax = cpu.cx; return ok();
                 }
-                const h = handles.get(cpu.bx);
-                if (!h) return fail(6);
+                if (h.std !== undefined) return fail(5); // no output backend for this device
                 const old = files.get(h.name) || new Uint8Array(0);
                 const end = Math.max(old.length, h.pos + cpu.cx);
                 const next = new Uint8Array(end);
@@ -1144,6 +1158,7 @@ export function createDos8086(machine, io = {}) {
         loadCom(bytes, opts = {}) {
             const at = typeof opts === 'number' ? opts : (opts.at ?? 0x0800);
             const args = typeof opts === 'number' ? '' : (opts.args ?? '');
+            resetHandles();                              // a fresh guest, not DOS EXEC inheritance
             psp = at;
             for (let i = 0; i < 0x100; i++) wr8(psp, i, 0);
             wr8(psp, 0, 0xcd); wr8(psp, 1, 0x20);       // int 20h
@@ -1173,6 +1188,7 @@ export function createDos8086(machine, io = {}) {
             const imageStart = headerParas * 16;
             const pages = u16(0x04), lastPage = u16(0x02);
             const imageEnd = lastPage ? (pages - 1) * 512 + lastPage : pages * 512;
+            resetHandles();                              // mounted file bytes remain available
             psp = at;
             const loadSeg = psp + 0x10;                 // the image sits above the PSP
             for (let i = 0; i < 0x100; i++) wr8(psp, i, 0);

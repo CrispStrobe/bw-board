@@ -133,6 +133,11 @@ need external tools or backend artifacts, and heavy suites can run in
 [ROADMAP.md](ROADMAP.md) tracks development, and [LANES.md](LANES.md) records
 contributor ownership and the upstream-first package regime.
 
+The [ACK language execution plan](docs/ACK-LANGUAGE-PLAN.md) coordinates real
+ANSI C, Pascal, Modula-2 and ACK BASIC program qualification with the existing
+compiler fork, media lab and Brickwright service. It records DOS/CP/M ABI
+boundaries and later platform prerequisites; it adds no engine capability claim.
+
 ## License and affiliation
 
 MIT — see [LICENSE](LICENSE) and the [third-party notices](THIRD-PARTY.md).

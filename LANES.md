@@ -1,4 +1,4 @@
-## ACK DOS standard-handle lifetime repair — CLAIMED, 2026-11-29
+## ACK DOS standard-handle lifetime repair — DONE CANDIDATE, 2026-11-29
 
 Owner: ChatGPT ACK continuation, requested by CrispStrobe. Base:
 `7edad380200f800fd42b4fee6c859d1cf908db33`; isolated implementation checkout
@@ -24,8 +24,33 @@ and unopened-handle regressions and require the exact Pascal guest to emit its
 specified output, terminate with exit zero, and stay within its fixed budget.
 Retain the original failed trace and notices. No CPU, unrelated device,
 package-pin, consumer route, release, workflow or performance change is owned.
-Implementation follows the accepted claim; its review and upstream qualification
-precede downstream adoption.
+Claim [PR #793](https://github.com/CrispStrobe/bw-board/pull/793) merged at
+`af56b14a1f02ae7ff88e9245891aa2ee27b6a3d0` before source edits. Implemented
+explicit standard-handle lifetime, shared duplicate descriptions, redirected
+handle I/O and fresh-program initialization. All 40 focused DOS/real-Pascal
+checks pass locally without skips; all eight new regressions failed against
+unchanged old source first. The exact Pascal artifact now emits only its
+expected line and exits zero after 2,979 steps, against the retained exit-103
+failure at 5,457 steps. Independent source review and the same 40 checks pass.
+See `docs/ACK-LANGUAGE-PLAN.md` for the bounded scope and source hash. Hosted
+qualification and implementation review remain pending; no consumer adoption.
+
+## ACK language execution plan — PROPOSED CLAIM, 2026-11-29
+
+Owner: coordinated ACK integration requested by CrispStrobe. Base:
+`7edad380200f800fd42b4fee6c859d1cf908db33`; branch
+`codex/ack-language-plan-20261129`. Scope is
+`docs/ACK-LANGUAGE-PLAN.md` and its README/PLAN discovery links, plus this
+ownership entry. Reproducible compiler/qualification helpers start in the ACK
+fork and media lab; Brickwright service generalization remains pending its
+claim-first review process. This is a reviewable plan/claim proposal, not a
+remotely merged ownership lock. No engine code, fixture bytes, package pins,
+performance claims or unrelated ownership is changed here.
+
+The first engine follow-up is actual DOS86/CP/M guest qualification from pinned
+compiler outputs. Record platform ABI, numeric restrictions and observed
+termination/output; compilation alone is insufficient. Any later engine repair
+must identify its own minimal failure, focused regression and reviewed adoption.
 
 ## CARDIAC Lab — REVIEW CANDIDATE, 2026-11-26
 

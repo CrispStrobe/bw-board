@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "compiler": {
+    "repository": "https://github.com/CrispStrobe/ack",
+    "revision": "7afa32a0a0f13e865fa2e8104e442689005cd627",
+    "dirty": false,
+    "ackPath": "/home/runner/work/ack/ack/.obj/consumer-pin/.obj/brickwright/staging/bin/ack",
+    "ackSha256": "f9d5e4d6885c0011ff4e9dae050d9bb3a98e921ae51691cebefb968139916a5b",
+    "provenance": "recorded",
+    "toolchainVerified": true,
+    "changedPaths": [],
+    "sourceTreeSha256": "b5b861ed29ed11667864b7124d28fbc7ea12984d643e102de178d7027873c827",
+    "sourceExcludedPaths": [
+      ".obj",
+      ".ninja_log",
+      "compile_commands.json"
+    ],
+    "toolchainSha256": "0fc6461c4e11eb9a39cb9f6d66b80748cc0820401847c989b5f28b19fc882558",
+    "toolchainFileCount": 134
+  },
+  "fixture": {
+    "repository": "https://github.com/CrispStrobe/ack",
+    "revision": "4c4250cf8b02f724d8565f2fd86846278af1e777",
+    "path": "examples/brickwright/smoke.p",
+    "sha256": "278ffdce7bc33df4cfb7cf1e09191d1a90121639515611fa91beb42fc33caaf2"
+  },
+  "artifact": {
+    "path": "msdos86/pascal.com",
+    "bytes": 3858,
+    "sha256": "3e695ac41792bc0d34f32312e537788a4161667dff6696ff85efb9ff8412c4b4"
+  },
+  "compile": {
+    "status": "passed",
+    "command": [
+      "/home/runner/work/ack/ack/.obj/consumer-pin/.obj/brickwright/staging/bin/ack",
+      "-mmsdos86",
+      "-O",
+      "-o",
+      "/tmp/ack-smoke-fem9z8im/smoke.com",
+      "/home/runner/work/ack/ack/examples/brickwright/smoke.p"
+    ],
+    "returnCode": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "originalArtifactUrl": "https://github.com/CrispStrobe/brickwright-media-lab/blob/93e39c456323fdc1d0a937b4cd4209cb9ba6280e/projects/ack/results/2026-11-29-matrix/consumer-pin/msdos86/pascal.com",
+  "originalManifestUrl": "https://github.com/CrispStrobe/brickwright-media-lab/blob/93e39c456323fdc1d0a937b4cd4209cb9ba6280e/projects/ack/results/2026-11-29-matrix/consumer-pin/manifest.json",
+  "workflowRun": "https://github.com/CrispStrobe/ack/actions/runs/46232485163",
+  "workflowArtifactId": 15298157885,
+  "archiveSha256": "05630cb897f312bb8a7ecb36cefed8aed6277c60bfa21bf3fc49eaa75b29261f",
+  "expectedOutput": "ACK smoke ok\r\n",
+  "notice": "COPYING.ACK"
+}

@@ -18,6 +18,7 @@
 
 | project | licence | relationship |
 |---|---|---|
+| Amsterdam Compiler Kit (ACK) | BSD-3-Clause | Exact retained Pascal/DOS runtime artifact `test/fixtures/ack-pascal-dos/pascal.com.b64`; compiler/source/build identities and unchanged binary hash in that directory. Runtime notice retained in `COPYING.ACK`; no host compiler is fetched by tests |
 | arduino-libraries/LiquidCrystal | LGPL-2.1 | Compiled to HEX for avr8js HD44780 cross-check; LGPL stays in compiled binary only, no source vendored |
 | PaulStoffregen/OneWire | MIT (compatible) | Compiled to HEX for DS18B20 cross-check |
 | milesburton/DallasTemperature | MIT | Compiled to HEX for DS18B20 cross-check |
