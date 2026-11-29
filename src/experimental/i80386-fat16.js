@@ -72,22 +72,69 @@ export function buildFat16({geometry,files,volLabel='FREE DOOM ',oem='ASTRA386'}
   const root=(startLba+1+2*fatSectors)*512;
   const firstData=startLba+1+2*fatSectors+rootSectors;
   const clusterBytes=spc*512;
-  let next=2; const placed=[];
-  for(const f of files){
-    const cnt=Math.ceil(f.bytes.length/clusterBytes);
-    placed.push({...f,first:next,count:cnt}); next+=cnt;
+  const rootDirectory = {first: 0, children: new Map()};
+  for (const file of files) {
+    let parent = rootDirectory;
+    for (const name of file.directory || []) {
+      if (!/^[A-Z0-9_-]{1,8} *$/.test(name) || name.length !== 11) {
+        throw new Error('invalid FAT16 directory short name');
+      }
+      if (!parent.children.has(name)) parent.children.set(name, {name, children: new Map()});
+      parent = parent.children.get(name);
+      if (!parent.children) throw new Error('FAT16 directory conflicts with a file');
+    }
+    if (file.name.length !== 11 || parent.children.has(file.name)) {
+      throw new Error('invalid or duplicate FAT16 file short name');
+    }
+    parent.children.set(file.name, file);
   }
-  if(next-2>clusters) throw new Error('files exceed data area: need '+(next-2)+' clusters, have '+clusters);
-  for(const fatBase of [fat1,fat2]){
-    put16(img,fatBase,0xfff8);put16(img,fatBase+2,0xffff);
-    for(const f of placed)for(let i=0;i<f.count;i++)
-      put16(img,fatBase+(f.first+i)*2, i+1===f.count?0xffff:f.first+i+1);
+  if (rootDirectory.children.size > rootEntries) throw new Error('FAT16 root directory is full');
+  const placed = [];
+  let next = 2;
+  function allocate(directory) {
+    for (const [name, entry] of directory.children) {
+      const length = entry.children ? (entry.children.size + 2) * 32 : entry.bytes.length;
+      const count = Math.ceil(length / clusterBytes);
+      const placedEntry = {...entry, first: count ? next : 0, count};
+      next += count;
+      directory.children.set(name, placedEntry);
+      placed.push(placedEntry);
+      if (placedEntry.children) allocate(placedEntry);
+    }
   }
-  placed.forEach((f,idx)=>{
-    const at=root+idx*32;
-    img.set(encoder.encode(f.name),at); img[at+11]=0x20;
-    put16(img,at+26,f.first); put32(img,at+28,f.bytes.length);
-    img.set(f.bytes,(firstData+(f.first-2)*spc)*512);
-  });
+  allocate(rootDirectory);
+  if (next - 2 > clusters) throw new Error('files exceed data area: need ' + (next - 2) + ' clusters, have ' + clusters);
+  for (const fatBase of [fat1, fat2]) {
+    put16(img, fatBase, 0xfff8);
+    put16(img, fatBase + 2, 0xffff);
+    for (const entry of placed) {
+      for (let i = 0; i < entry.count; i++) {
+        put16(img, fatBase + (entry.first + i) * 2, i + 1 === entry.count ? 0xffff : entry.first + i + 1);
+      }
+    }
+  }
+  const dataOffset = cluster => (firstData + (cluster - 2) * spc) * 512;
+  function writeDirectoryEntry(at, entry) {
+    img.set(encoder.encode(entry.name), at);
+    img[at + 11] = entry.children ? 0x10 : 0x20;
+    put16(img, at + 26, entry.first);
+    put32(img, at + 28, entry.bytes?.length ?? 0);
+  }
+  function writeChildren(directory, offset) {
+    let at = offset;
+    for (const entry of directory.children.values()) {
+      writeDirectoryEntry(at, entry);
+      at += 32;
+      if (entry.children) {
+        const base = dataOffset(entry.first);
+        writeDirectoryEntry(base, {...entry, name: '.          '});
+        writeDirectoryEntry(base + 32, {children: true, name: '..         ', first: directory.first});
+        writeChildren(entry, base + 64);
+      } else if (entry.count) {
+        img.set(entry.bytes, dataOffset(entry.first));
+      }
+    }
+  }
+  writeChildren(rootDirectory, root);
   return {image:img, info:{geometry:g,totalSectors,startLba,partSectors,spc,fatSectors,rootSectors,clusters,firstData,used:next-2}};
 }
