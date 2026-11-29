@@ -73,6 +73,18 @@ test('386 browser Doom preset is opt-in and rejects ambiguous profiles', async (
   }), /config or profile/);
 });
 
+test('FreeDOS VGA exposes a running port 61h refresh signal before the guest programs the PIT', async () => {
+  const {adapter} = await createDebugTarget('i80386', {profile: 'freedos-vga'});
+  const system = adapter.machine.chips.sysctl;
+  system.write(0, 2);
+  assert.equal(system.read() & 0x1f, 0x02);
+  adapter.advanceNs(16000n);
+  assert.equal(system.read() & 0x1f, 0x12);
+  assert.equal(system.read() & 0x1f, 0x12, 'Polling does not advance the clock');
+  adapter.advanceNs(15000n);
+  assert.equal(system.read() & 0x1f, 0x02);
+});
+
 test('386 adapter refuses unsupported floppy size without replacing installed media', async () => {
   const {adapter} = await createDebugTarget('i80386', {
     config: PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA,

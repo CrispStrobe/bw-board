@@ -725,7 +725,10 @@ export class I8086Machine {
                     variant: c.variant,   // '8253' for the original PC/XT part (no read-back)
                 });
             } else if (c.kind === 'atsystem') {
-                chip = new ATSystemControl();
+                chip = new ATSystemControl({
+                    readRefresh: c.refreshHalfPeriodUs ? () =>
+                        Math.floor(this.tMs * 1000 / c.refreshHalfPeriodUs) % 2 === 1 : null,
+                });
             } else if (c.kind === 'pic') {
                 // The INTR output is polled in step(); the hook is only a
                 // convenience for a test or UI that wants the edge.

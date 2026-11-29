@@ -26,6 +26,10 @@ function setFloppyDriveType(rtc, type) {
 function browserFreeDosVgaConfig() {
   const base = PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA;
   return {...base, a20: {...base.a20, mouse: true}, chips: base.chips.map(chip => {
+    // The bundled Bochs BIOS implements INT 15h/AH=86h by counting 15 us
+    // refresh transitions at port 61h. Its compatible chipset supplies that
+    // signal independently of the guest's PIT channel 1 configuration.
+    if (chip.kind === 'atsystem') return {...chip, refreshHalfPeriodUs: 15};
     if (chip.kind !== 'rtc') return chip;
     const cmos = new Uint8Array(0x40);
     for (const [index, value] of chip.initialCmos) cmos[index] = value;
