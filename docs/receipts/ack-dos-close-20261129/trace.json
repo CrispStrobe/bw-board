@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "stage": "diagnostic",
+  "date": "2026-11-29",
+  "status": "observed-failure",
+  "scope": "One retained ACK Pascal DOS COM; no engine repair or general language qualification",
+  "engine": {
+    "repository": "https://github.com/CrispStrobe/bw-board",
+    "revision": "7edad380200f800fd42b4fee6c859d1cf908db33",
+    "trackedSourceModified": false,
+    "preset": "DOSBOX8086_XT",
+    "variant": "8086",
+    "maxSteps": 100000
+  },
+  "compiler": {
+    "repository": "https://github.com/CrispStrobe/ack",
+    "revision": "7afa32a0a0f13e865fa2e8104e442689005cd627",
+    "platform": "msdos86",
+    "arguments": ["-mmsdos86", "-O"],
+    "toolchainSha256": "0fc6461c4e11eb9a39cb9f6d66b80748cc0820401847c989b5f28b19fc882558"
+  },
+  "source": {
+    "repository": "https://github.com/CrispStrobe/ack",
+    "revision": "4c4250cf8b02f724d8565f2fd86846278af1e777",
+    "path": "examples/brickwright/smoke.p",
+    "sha256": "278ffdce7bc33df4cfb7cf1e09191d1a90121639515611fa91beb42fc33caaf2"
+  },
+  "artifact": {
+    "path": "msdos86/pascal.com",
+    "bytes": 3858,
+    "sha256": "3e695ac41792bc0d34f32312e537788a4161667dff6696ff85efb9ff8412c4b4",
+    "githubRun": "https://github.com/CrispStrobe/ack/actions/runs/46232485163",
+    "githubArtifact": "https://github.com/CrispStrobe/ack/actions/runs/46232485163/artifacts/15298157885",
+    "githubArtifactName": "ack-compile-matrix-consumer-pin-4c4250cf8b02f724d8565f2fd86846278af1e777",
+    "archiveSha256": "05630cb897f312bb8a7ecb36cefed8aed6277c60bfa21bf3fc49eaa75b29261f"
+  },
+  "observation": {
+    "sha256": "3e695ac41792bc0d34f32312e537788a4161667dff6696ff85efb9ff8412c4b4",
+    "result": {
+      "terminated": true,
+      "exitCode": 103,
+      "steps": 5457,
+      "exhausted": false
+    },
+    "calls": [
+      {
+        "interrupt": 33,
+        "before": {"ah": 62, "bx": 1, "ax": 15872},
+        "after": {"ax": 6, "carry": true}
+      },
+      {
+        "interrupt": 33,
+        "before": {"ah": 76, "bx": 1609, "ax": 19559},
+        "after": {"ax": 19559, "carry": false}
+      }
+    ],
+    "report": {
+      "unsupported": [],
+      "stdout": "ACK smoke ok\r\n/home/runner/work/ack/ack/examples/brickwright/smoke.p, 6: file OUTPUT: close error\r\n",
+      "stdoutChars": 99,
+      "stdoutTruncated": false,
+      "terminated": true,
+      "exitCode": 103,
+      "breakpoints": 0,
+      "rebooted": 0,
+      "keyRequests": 0
+    }
+  }
+}
