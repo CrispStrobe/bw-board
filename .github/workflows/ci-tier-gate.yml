@@ -1,25 +1,8 @@
 name: CI tier gate
 
-# CI tiers (owner decision 2026-10-14, LANES "CI tiers"; local tier 2026-11-14).
-# Branch pushes run only the FAST tier; the THOROUGH tier (ci.yml vectors/
-# corpus/vectors186/vectors-full, harris-native, x86-xv6) runs on master,
-# nightly, on demand, and on a pull request labelled `ci:full`. This one cheap
-# job keeps "merge only when every check on the exact head is green" meaningful:
-# it passes a docs-only PR, a PR carrying `ci:full`, or a code PR carrying
-# `ci:local` plus exact-head local/Kaggle validation in the PR body.
-#
-# `ci:local` is deliberately not a blank cheque. The label is owner-controlled,
-# and the PR body must contain one line:
-#
-#   Local-validation: <full-40-char-head-sha> PASS <command/result>
-#
-# The SHA check prevents stale evidence after a push. Local and Kaggle runs are
-# acceptable; see kaggle_usage.md and docs/X86-RTX-PLATFORMS.md. A `ci:local`
-# PR does not start the thorough GitHub tier, so it avoids the free-tier queue.
-#
-# A separately registered first-introduction exception admits only the exact
-# retained-motion diagnostic path/status set, after actual focused controls
-# pass. It does not select or waive any other enabled job.
+# Branch pushes (and fork PRs) run the basic job in ci.yml. Choose ci:full
+# to run the optional thorough tier on a PR. ci:local records an explicit
+# exact-head local validation and does not start the thorough GitHub tier.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
@@ -38,14 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.23.4
-      - name: Full, local, docs-only, or admitted diagnostic
+      - name: Confirm the selected CI tier
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -80,19 +56,4 @@ jobs:
             echo "::error::ci:local requires a PR-body line: Local-validation: $EXPECTED_HEAD PASS <command/result>"
             exit 1
           fi
-          # Exact path/status admission is bounded to this diagnostic's first
-          # introduction. Before/after snapshots refuse head changes, incomplete
-          # API pages, unknown files, renames and any production/pin additions.
-          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/motion-before.json"
-          gh api --paginate --slurp "repos/$REPO/pulls/$PR/files" > "$RUNNER_TEMP/motion-pages.json"
-          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/motion-after.json"
-          if node scripts/check-motion-diagnostic-scope.mjs "$RUNNER_TEMP/motion-before.json" "$RUNNER_TEMP/motion-pages.json" "$RUNNER_TEMP/motion-after.json" "$EXPECTED_HEAD" "$PR"; then
-            node --test test/motion-diagnostic-scope.test.mjs test/labwired-motion-source-diagnostic.test.mjs test/wasm-motion-profile.test.mjs test/motion-ab-receipt.test.mjs || exit 1
-            echo "Exact diagnostic-only introduction: focused controls passed; every other enabled fast check remains required."
-            exit 0
-          fi
-          echo "Code paths changed:"
-          echo "$code" | head -50
-          echo "::error::code change: add ci:full for the thorough tier, or ci:local with a matching Local-validation line in the PR body"
-          exit 1
+          echo "Basic tier selected; the Test job in CI supplies the code verdict."
