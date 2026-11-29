@@ -4,6 +4,25 @@ import { ExperimentalI80386ATMachine, PCAT80386_EXPERIMENTAL,
 import ExperimentalATA16 from './experimental/ata16.js';
 import { parseDosboxConfig } from './dosbox-config.js';
 
+function updateCmosChecksum(cmos) {
+  let checksum = 0;
+  for (let index = 0x10; index <= 0x2d; index++) checksum += cmos[index];
+  cmos[0x2e] = checksum >>> 8;
+  cmos[0x2f] = checksum & 0xff;
+}
+
+function setFloppyDriveType(rtc, type) {
+  const initial = new Uint8Array(0x40);
+  for (const [index, value] of rtc.initialCmos) initial[index] = value;
+  for (const cmos of [initial, rtc.ram]) {
+    cmos[0x10] = (type << 4) | (cmos[0x10] & 0x0f);
+    updateCmosChecksum(cmos);
+  }
+  const entries = new Map(rtc.initialCmos);
+  for (const index of [0x10, 0x2e, 0x2f]) entries.set(index, initial[index]);
+  rtc.initialCmos = [...entries];
+}
+
 function browserFreeDosVgaConfig() {
   const base = PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA;
   return {...base, a20: {...base.a20, mouse: true}, chips: base.chips.map(chip => {
@@ -12,10 +31,7 @@ function browserFreeDosVgaConfig() {
     for (const [index, value] of chip.initialCmos) cmos[index] = value;
     cmos[0x14] |= 4; // PS/2 auxiliary mouse in the AT equipment byte.
     cmos[0x3d] = 0x21; // Bochs BIOS: try floppy A: before fixed disk C:.
-    let checksum = 0;
-    for (let index = 0x10; index <= 0x2d; index++) checksum = (checksum + cmos[index]) & 0xffff;
-    cmos[0x2e] = checksum >>> 8;
-    cmos[0x2f] = checksum & 0xff;
+    updateCmosChecksum(cmos);
     const initialCmos = chip.initialCmos.map(([index]) => [index, cmos[index]]);
     for (const index of [0x14, 0x2e, 0x2f, 0x3d])
       if (!initialCmos.some(([present]) => present === index)) initialCmos.push([index, cmos[index]]);
@@ -136,11 +152,15 @@ export function createI80386Adapter(opts = {}) {
       const geometry = {
         368640: {cylinders: 40, heads: 2, sectors: 9, bytesPerSector: 512},
         1228800: {cylinders: 80, heads: 2, sectors: 15, bytesPerSector: 512},
+        1474560: {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512},
       }[image.length];
-      if (!geometry) throw new Error('386 AT floppy image must be 360KiB or 1.2MiB');
+      if (!geometry) throw new Error('386 AT floppy image must be 360 KiB, 1200 KiB or 1440 KiB');
       const fdc = machine.chips.fdc1;
       if (typeof fdc?.insert !== 'function') throw new Error('386 AT profile has no floppy controller');
       fdc.insert(0, new Uint8Array(image), geometry);
+      if (opts.profile === 'freedos-vga') {
+        setFloppyDriveType(machine.chips.rtc1, geometry.sectors === 18 ? 4 : 2);
+      }
     },
     captureFloppy() {
       const fdc = machine.chips.fdc1;
