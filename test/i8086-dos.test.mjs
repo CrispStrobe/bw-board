@@ -753,3 +753,159 @@ test('DOS services expose the current PSP, environment, handle types and reusabl
     assert.equal(invalidSeek.carry, true);
     assert.equal(call({ax: 0x4201, bx: handle}).ax, 3);
 });
+
+// Execute the real, hand-encoded INT 21h through the CPU for each call. The
+// fixture contains no assembler or service mock that can reproduce its answer.
+function dosHandleCalls(files = new Map()) {
+    const m = new I8086Machine(DOSBOX8086);
+    const dos = createDos8086(m, {files}).install().loadCom(com([
+        [0x100, [0xcd, 0x21]],
+        [0x120, [...Buffer.from('DATA.TXT'), 0]],
+        [0x140, [0x58, 0x59, 0x5a]], // 'XYZ'
+    ]));
+    function call(regs, {cs = 0x800, ip = 0x100} = {}) {
+        Object.assign(m.cpu, {cs, ip, ax: 0, bx: 0, cx: 0, dx: 0}, regs);
+        for (let step = 0; m.cpu.ip !== ip + 2 || m.cpu.cs !== cs; step++) {
+            assert.ok(step < 5, 'INT 21h returned to the guest');
+            dos.step();
+        }
+        return {carry: Boolean(m.cpu.flags & 1), ax: m.cpu.ax, dx: m.cpu.dx};
+    }
+    return {m, dos, call, byte: off => m._read(0x8000 + off)};
+}
+
+function invalidHandle(result) {
+    assert.equal(result.carry, true);
+    assert.equal(result.ax, 6);
+}
+
+test('an initially open stdout closes once; a second close reports invalid handle', () => {
+    const {m, dos} = dosWith([
+        0xbb, 0x01, 0x00,       // mov bx,1
+        0xb4, 0x3e, 0xcd, 0x21,// close stdout
+        0x9c, 0x50,            // pushf; push ax
+        0xb4, 0x3e, 0xcd, 0x21,// close stdout again
+        0x9c, 0x50,            // pushf; push ax
+        0xb8, 0x00, 0x4c, 0xcd, 0x21,
+    ]);
+    const result = dos.run(100);
+    assert.equal(result.terminated, true);
+    assert.equal(result.exhausted, false);
+    const word = off => m._read(0x8000 + off) | (m._read(0x8000 + off + 1) << 8);
+    assert.equal(word(0xfffc) & 1, 0, 'first close succeeded');
+    assert.equal(word(0xfff8) & 1, 1, 'second close failed');
+    assert.equal(word(0xfff6), 6, 'second close returned invalid handle');
+});
+
+test('all five standard handles have an explicit lifetime shared by handle services', () => {
+    for (let handle = 0; handle < 5; handle++) {
+        const {dos, call} = dosHandleCalls();
+        assert.equal(call({ax: 0x4400, bx: handle}).carry, false);
+        assert.equal(call({ax: 0x3e00, bx: handle}).carry, false);
+        const destination = handle === 1 ? 2 : 1;
+        for (const regs of [
+            {ax: 0x3e00}, {ax: 0x3f00, cx: 1, dx: 0x160},
+            {ax: 0x4000, cx: 1, dx: 0x140}, {ax: 0x4200},
+            {ax: 0x4400}, {ax: 0x4500}, {ax: 0x4600, cx: destination},
+        ]) invalidHandle(call({...regs, bx: handle}));
+        assert.equal(call({ax: 0x4400, bx: destination}).carry, false,
+            'failed force-dup left the destination open');
+        assert.equal(dos.stdout, '');
+        assert.equal(dos.files.size, 0);
+    }
+});
+
+test('stdout aliases survive close and force-dup restores the original slot', () => {
+    const {dos, call} = dosHandleCalls();
+    const first = call({ax: 0x4500, bx: 1});
+    assert.equal(first.carry, false);
+    assert.equal(first.ax, 5, 'ordinary allocation still begins after standard handles');
+    assert.equal(call({ax: 0x3e00, bx: 1}).carry, false);
+    assert.equal(call({ax: 0x4400, bx: first.ax}).dx, 0x82);
+    assert.equal(call({ax: 0x4000, bx: first.ax, cx: 1, dx: 0x140}).ax, 1);
+    const second = call({ax: 0x4500, bx: first.ax}).ax;
+    assert.equal(call({ax: 0x3e00, bx: first.ax}).carry, false);
+    assert.equal(call({ax: 0x4000, bx: second, cx: 1, dx: 0x141}).ax, 1);
+    assert.equal(call({ax: 0x4600, bx: second, cx: 1}).carry, false);
+    assert.equal(call({ax: 0x3e00, bx: second}).carry, false);
+    assert.equal(call({ax: 0x4600, bx: 1, cx: 1}).carry, false,
+        'force-dup onto itself preserves the open handle');
+    invalidHandle(call({ax: 0x4600, bx: second, cx: 1}));
+    assert.equal(call({ax: 0x4000, bx: 1, cx: 1, dx: 0x142}).ax, 1);
+    assert.equal(dos.stdout, 'XYZ');
+    assert.equal(dos.files.size, 0, 'device writes did not invent a virtual file');
+});
+
+test('duplicated stdin follows its device identity and closed reads consume no keys', () => {
+    const {dos, call, byte} = dosHandleCalls();
+    dos.type('abc');
+    const alias = call({ax: 0x4500, bx: 0}).ax;
+    assert.equal(call({ax: 0x3e00, bx: 0}).carry, false);
+    invalidHandle(call({ax: 0x3f00, bx: 0, cx: 1, dx: 0x160}));
+    assert.equal(call({ax: 0x4400, bx: alias}).dx, 0x81);
+    assert.equal(call({ax: 0x3f00, bx: alias, cx: 2, dx: 0x160}).ax, 2);
+    assert.deepEqual([byte(0x160), byte(0x161)], [97, 98]);
+    assert.equal(call({ax: 0x4600, bx: alias, cx: 0}).carry, false);
+    assert.equal(call({ax: 0x3e00, bx: alias}).carry, false);
+    assert.equal(call({ax: 0x3f00, bx: 0, cx: 1, dx: 0x162}).ax, 1);
+    assert.equal(byte(0x162), 99);
+});
+
+test('file duplicates share read/write/seek position and can replace a standard slot', () => {
+    const files = new Map([['DATA.TXT', Buffer.from('abcd')]]);
+    const {dos, call, byte} = dosHandleCalls(files);
+    const original = call({ax: 0x3d02, dx: 0x120}).ax;
+    const alias = call({ax: 0x4500, bx: original}).ax;
+    assert.equal(call({ax: 0x3f00, bx: original, cx: 1, dx: 0x160}).ax, 1);
+    assert.equal(call({ax: 0x3f00, bx: alias, cx: 1, dx: 0x161}).ax, 1);
+    assert.deepEqual([byte(0x160), byte(0x161)], [97, 98], 'reads advance both aliases');
+    assert.equal(call({ax: 0x4200, bx: original, dx: 3}).ax, 3);
+    assert.equal(call({ax: 0x4201, bx: alias}).ax, 3, 'seek advances both aliases');
+    assert.equal(call({ax: 0x4600, bx: alias, cx: 1}).carry, false);
+    assert.equal(call({ax: 0x4400, bx: 1}).dx, 0, 'redirected stdout is a disk handle');
+    assert.equal(call({ax: 0x4000, bx: 1, cx: 1, dx: 0x140}).ax, 1);
+    assert.equal(call({ax: 0x4201, bx: original}).ax, 4, 'write advances every alias');
+    assert.equal(call({ax: 0x3e00, bx: original}).carry, false);
+    assert.equal(call({ax: 0x3e00, bx: alias}).carry, false);
+    assert.equal(call({ax: 0x4200, bx: 1}).ax, 0);
+    assert.equal(call({ax: 0x3f00, bx: 1, cx: 4, dx: 0x160}).ax, 4);
+    assert.deepEqual(Array.from({length: 4}, (_, i) => byte(0x160 + i)), [...Buffer.from('abcX')]);
+    assert.equal(dos.stdout, '', 'numeric handle 1 did not bypass the redirected file');
+});
+
+test('unbacked device directions fail without creating virtual files', () => {
+    const {dos, call} = dosHandleCalls();
+    for (const regs of [
+        {ax: 0x4000, bx: 0}, {ax: 0x3f00, bx: 1}, {ax: 0x3f00, bx: 2},
+        {ax: 0x3f00, bx: 3}, {ax: 0x4000, bx: 3},
+        {ax: 0x3f00, bx: 4}, {ax: 0x4000, bx: 4},
+    ]) {
+        const result = call({...regs, cx: 1, dx: 0x140});
+        assert.equal(result.carry, true);
+        assert.equal(result.ax, 5, 'valid device, unavailable access direction');
+    }
+    assert.equal(dos.stdout, '');
+    assert.equal(dos.files.size, 0);
+});
+
+test('fresh COM and EXE loads reopen standards and discard previous handle aliases', () => {
+    const files = new Map([['DATA.TXT', Buffer.from('abc')]]);
+    const {dos, call} = dosHandleCalls(files);
+    const old = call({ax: 0x3d02, dx: 0x120}).ax;
+    assert.equal(call({ax: 0x3e00, bx: 1}).carry, false);
+    dos.loadCom(Uint8Array.of(0xcd, 0x21));
+    assert.equal(call({ax: 0x4400, bx: 1}).dx, 0x82);
+    invalidHandle(call({ax: 0x4400, bx: old}));
+    assert.equal(call({ax: 0x3e00, bx: 1}).carry, false);
+    const alias = call({ax: 0x4500, bx: 0}).ax;
+    const exe = new Uint8Array(34);
+    exe.set([0x4d, 0x5a, 34, 0, 1, 0, 0, 0, 2]); // MZ, one page, 32-byte header
+    exe[0x10] = 0xfe; exe[0x11] = 0xff; // SP=fffe
+    exe.set([0xcd, 0x21], 32);
+    dos.loadExe(exe);
+    const entry = {cs: 0x810, ip: 0};
+    assert.equal(call({ax: 0x4400, bx: 1}, entry).dx, 0x82);
+    invalidHandle(call({ax: 0x4400, bx: alias}, entry));
+    assert.equal(call({ax: 0x3e00, bx: 0}, entry).carry, false);
+    assert.equal(files.get('DATA.TXT').toString(), 'abc', 'mounted file data survives fresh loads');
+});

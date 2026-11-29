@@ -1,3 +1,40 @@
+## ACK DOS standard-handle lifetime repair — DONE CANDIDATE, 2026-11-29
+
+Owner: ChatGPT ACK continuation, requested by CrispStrobe. Base:
+`7edad380200f800fd42b4fee6c859d1cf908db33`; isolated implementation checkout
+`bw-board`, branch `codex/ack-language-plan-20261129`. This claim-only branch
+`codex/ack-dos-handle-claim-20261129` records the focused follow-up to
+[PR #792](https://github.com/CrispStrobe/bw-board/pull/792).
+
+Own standard-handle initialization, close, read/write, IOCTL and duplicate /
+force-duplicate lifetime behavior in `src/i8086-dos.js`; focused hand-encoded
+regressions in `test/i8086-dos.test.mjs`; an attributed original ACK Pascal
+fixture under `test/fixtures/ack-pascal-dos/` and its
+`test/i8086-ack-pascal.test.mjs` regression; `THIRD-PARTY.md`; the result section
+of `docs/ACK-LANGUAGE-PLAN.md`; and this ownership entry. The retained Pascal
+artifact must remain byte-identical to SHA-256
+`3e695ac41792bc0d34f32312e537788a4161667dff6696ff85efb9ff8412c4b4`.
+
+An initially open standard-output handle must close successfully; repeated
+close and operations on a closed or unopened handle must still fail. Duplicate
+handles retain their shared open description after another handle closes;
+force-duplicate restores or redirects an exact destination. Fresh COM/EXE
+loads initialize their own handle table. Preserve the existing ordinary-file
+and unopened-handle regressions and require the exact Pascal guest to emit its
+specified output, terminate with exit zero, and stay within its fixed budget.
+Retain the original failed trace and notices. No CPU, unrelated device,
+package-pin, consumer route, release, workflow or performance change is owned.
+Claim [PR #793](https://github.com/CrispStrobe/bw-board/pull/793) merged at
+`af56b14a1f02ae7ff88e9245891aa2ee27b6a3d0` before source edits. Implemented
+explicit standard-handle lifetime, shared duplicate descriptions, redirected
+handle I/O and fresh-program initialization. All 40 focused DOS/real-Pascal
+checks pass locally without skips; all eight new regressions failed against
+unchanged old source first. The exact Pascal artifact now emits only its
+expected line and exits zero after 2,979 steps, against the retained exit-103
+failure at 5,457 steps. Independent source review and the same 40 checks pass.
+See `docs/ACK-LANGUAGE-PLAN.md` for the bounded scope and source hash. Hosted
+qualification and implementation review remain pending; no consumer adoption.
+
 ## ACK language execution plan — PROPOSED CLAIM, 2026-11-29
 
 Owner: coordinated ACK integration requested by CrispStrobe. Base:

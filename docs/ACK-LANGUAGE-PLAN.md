@@ -1,6 +1,6 @@
 # ACK language execution plan
 
-Status: proposed plan and ownership scope; review candidate, 2026-11-29.
+Status: DOS standard-handle repair implemented; review candidate, 2026-11-29.
 Source inspected: `7edad380200f800fd42b4fee6c859d1cf908db33`.
 
 This is the engine part of the
@@ -27,9 +27,9 @@ ACK already has two useful integration points:
 | `cpm` | [Brickwright ACK workflow](https://github.com/CrispStrobe/brickwright/blob/main/.github/workflows/ack-z80-cpm.yml) and [CP/M test](https://github.com/CrispStrobe/brickwright/blob/main/test/cpm-z80.test.mjs) | A real ACK Pascal `.COM` is exercised by Brickwright's CP/M program runner on the Z80 core. This is distinct from qualification of a complete booted CP/M system. |
 
 The table describes committed tests and historical receipts, not a fresh run
-at every later branch head. The bounded diagnostic below replays one new
-retained-pin Pascal fixture; it does not refresh the whole language matrix or
-change an engine, dependency pin or release.
+at every later branch head. The bounded diagnostic below preserves the original
+retained-pin Pascal failure; the later repair section records its new result.
+The whole language matrix and downstream adoption remain separate gates.
 
 ## Observed DOS Pascal standard-handle failure — 2026-11-29
 
@@ -123,25 +123,62 @@ console.log(JSON.stringify({sha256, result, calls, report: dos.report()}, null, 
 JS
 ```
 
-### Proposed next engine lane; not implemented
+### Standard-handle lifetime repair — implemented candidate
 
-Claim a narrow standard-handle lifetime repair in `src/i8086-dos.js` and
-`test/i8086-dos.test.mjs`, plus an attributed real-compiler fixture regression.
-The existing invalid-handle test must remain: an unopened handle 7 returns
-carry/error 6. Add independent hand-encoded calls for an initially valid stdout
-close, repeated close, and operations on a closed standard handle. Make
-read/write, IOCTL and duplication consult the same explicit open/closed state;
-do not make every handle below 5 permanently valid to hide this failure.
-Specify fresh-program initialization and duplicate/force-duplicate behaviour
-within the existing service contract without adding unrelated device support.
+The focused ownership claim was accepted in
+[PR #793](https://github.com/CrispStrobe/bw-board/pull/793), merged at
+`af56b14a1f02ae7ff88e9245891aa2ee27b6a3d0`, before implementation. The repair
+is in the existing `src/i8086-dos.js`; no CPU or compiler change is needed.
 
-Then run the exact Pascal fixture above and require its expected output with
-exit 0, no cleanup diagnostic, no unsupported services and no budget exhaustion.
-Retain the original failed trace beside the new result. Existing ordinary-file
-create/read/write/close and invalid-handle tests are relevant controls. Land and
-qualify the engine change before an exact Brickwright package adoption and
-fresh media qualification. This evidence amendment changes no executable
-source, fixture bytes, package pin, verification flag or production endpoint.
+Handles 0–4 now begin as explicit open descriptions. Close removes one handle;
+read/write, IOCTL and duplicate/force-duplicate calls consult that same map.
+Aliases retain their device identity and share ordinary-file positions, so
+closing one alias leaves the others usable. Force-duplicate replaces the
+specified destination only after its source is validated, and duplicating a
+handle onto itself preserves it. The implementation follows the handle
+contract described in Microsoft's
+[MS-DOS 3.3 Programmer's Reference, Functions 3Eh, 45h and 46h](https://www.pcjs.org/documents/books/mspl13/msdos/dosref33/).
+
+Fresh `loadCom` and `loadExe` calls reset handles while retaining mounted file
+bytes. They are fresh guest loaders, not DOS EXEC with inherited handles.
+Ordinary allocation still begins at 5. The service backend remains limited to
+stdin input and stdout/stderr output; AUX/PRN and opposite-direction device
+access return error 5 rather than inventing a virtual file. This limitation is
+an emulator contract, not a claim about complete DOS CON semantics. Direct
+character calls such as AH=02h/09h retain their existing behavior; this change
+qualifies handle-based calls and does not add their redirection semantics.
+
+| Exact retained Pascal guest | Original engine | Repaired candidate |
+| --- | --- | --- |
+| Close stdout, AH=3Eh/BX=1 | Carry set; error 6 | Carry clear |
+| Output | Expected line plus OUTPUT cleanup diagnostic | Exactly `ACK smoke ok\r\n` |
+| Termination | Exit 103 after 5,457 steps | Exit 0 after 2,979 steps |
+| 100,000-step budget | Not exhausted | Not exhausted |
+| Unsupported services / truncated output | None / false | None / false |
+
+The source and binary hashes above are unchanged. The original failed trace
+remains intact; the real compiler artifact, source, provenance and runtime
+notice are now retained under
+[`test/fixtures/ack-pascal-dos`](../test/fixtures/ack-pascal-dos/README.md).
+The regression reads the committed fixture unconditionally and verifies both
+hashes before executing the guest. The candidate DOS source SHA-256 is
+`b92b0e02dbea1188dfd7dab8a8c85e10cff69a4e93e9a2edfac7b74f371f8851`.
+
+Local focused qualification: **40 passed, 0 failed, 0 skipped**, including the
+32 existing DOS tests, seven new hand-encoded lifetime/alias/initialization
+controls, and the real Pascal guest. All eight added tests failed against the
+unchanged old source before repair. The original unopened-handle-7 and ordinary
+file regressions remain unchanged. An independent review reran the same 40
+checks successfully. Repeat from the reviewed engine checkout:
+
+```sh
+node --test test/i8086-dos.test.mjs test/i8086-ack-pascal.test.mjs
+```
+
+These local results do not represent hosted CI, a merged implementation or a
+refreshed whole language matrix. Engine review/qualification precedes an exact
+Brickwright package adoption and new media execution receipts. The compiler
+pin, consumer route, release and endpoint remain unchanged.
 
 ## Target identity is part of the contract
 
@@ -203,9 +240,9 @@ The initial implementation is the ACK fork's reproducible build/compile helpers
 and the media lab's execution-receipt consumer. Brickwright's service claim was
 merged in [PR 1870](https://github.com/CrispStrobe/brickwright/pull/1870);
 service implementation, qualification and deployment remain separate steps.
-The concrete engine failure above now supplies a focused follow-up, whose local
-ownership claim must still be accepted through this repository's process before
-repair work begins.
+The concrete engine failure above supplied the focused follow-up accepted in
+PR #793. Its implementation and local regression are recorded above; hosted
+qualification, implementation landing and downstream adoption remain separate.
 
 ### 3. Adopt qualified changes downstream
 
