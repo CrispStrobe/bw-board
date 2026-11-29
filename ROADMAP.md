@@ -1,5 +1,97 @@
 # bw-board — engine roadmap
 
+## Bill Shen standalone machines — independent compatibility — 2026-11-29
+
+**Planned, unclaimed.** See [PLAN](PLAN.md#bill-shen-retrocomputer-compatibility--independent-implementation--2026-11-29)
+and the [consumer roadmap](https://github.com/CrispStrobe/brickwright/blob/main/ROADMAP.md).
+Scope: functional Z80ALL Rev2/Rev3 first, then independent circuit fidelity
+and related computers. No exact reproduction or redistribution of original
+assets, including schematics/PCB/Gerbers, CPLD implementation or programming
+files, firmware, monitors, disk images, fonts and artwork. Reference published
+interface facts only; independently author all new code, drawings, fixtures
+and educational assets. Keep license/provenance evidence per artifact, no
+automatic upstream asset fetch/cache or bundling; optional lawfully obtained
+user media may be local only, without library redistribution. Do not equate
+an external disk image's availability with permission or CP/M's separately
+admitted license. No change to this boundary without owner decision and
+separate rights review.
+
+### Initial Z80ALL contract (SHEN-0/1)
+
+The [published Rev3 memory/I/O map](https://github.com/Plasmode/Z80ALL/blob/main/Z80ALL_rev3/Memory_and_IO_Map.md)
+and [board description](https://github.com/Plasmode/Z80ALL/tree/main/Z80ALL_rev3)
+are factual references. Initial source inspection at the Brickwright CP/M
+pin `cda715c16d4b733ceb73f7720a236b5ea9e3f21d`: `src/z80.js` supplies 16-bit
+port addresses, but `src/z80-machine.js` maps ports through the low byte and
+keeps flat 64 KiB memory; `src/z80-extract.js` assumes static maps and 8-bit
+I/O. Recheck current source before claiming work. Prefer a new profile/bus
+contract over a second CPU or a regression-prone global reinterpretation.
+Current CP/M tools may have flat-memory assumptions; audit all consumers.
+
+- Model 128 KiB SRAM as four 32 KiB banks; lower address window selected by
+  writes to low port $1F bits 0–1, with a fixed upper window. The public map
+  describes both physical $8000–$FFFF for the upper window and a reset alias
+  to the highest bank with selector 3; these conflict. Resolve via independent
+  behavioral evidence or author clarification; until then make the assumption
+  explicit, test it as provisional, and withhold full compatibility claims.
+  Boot overlay enabled on reset; bit 7 disables it until reset, not a
+  re-enable toggle. Independently define any unspecified overlay/write/alias
+  semantics before using them.
+- Full 16-bit I/O: low byte $00–$0B selects one of twelve 256-byte character
+  pages; high byte selects offset within that page. Low byte $0C–$0F selects
+  four 256-byte font pages. This makes 64×48 character cells and 128 glyphs
+  of 8 bytes each; MSB leftmost. Implement read/write video RAM independently
+  of scanout and an original glyph fixture, not a terminal text cache or
+  imported font. Resolve character high-bit behavior before claiming it.
+- CF task file low ports $10–$17: data, error/features, count, LBA and
+  status/command. Qualify 8-bit data transfer, SET FEATURES if required,
+  status/error/DRQ/BSY, sector boundaries, LBA bounds and writable persistence;
+  test missing/read-only media and malformed requests. Existing
+  `src/experimental/ata16.js` is a possible shared starting point, not proof
+  of CF 8-bit support.
+- PS/2 input data at low port $F4; status/control $F5. Data read clears
+  ready bit 0; bit 6 enables 60 Hz vertical-blank IRQ, bit 7 reports/acks
+  pending IRQ without disabling subsequent interrupts. Reset disables IRQ.
+  Reuse `src/ps2.js` scan-code generation; separately establish capture,
+  input overrun, exact control semantics and interrupt mode/vector. Derive
+  deterministic frame events from one machine clock, nominally 25.175 MHz;
+  distinguish frame-level behavior from qualified scanline/bus timing.
+- Gate with hand-authored Z80 programs and independently calculated expected
+  bank aliases, port addresses (including immediate, (C) and block I/O),
+  pixel patterns, ready/IRQ state and timing. Negative/mutation checks must
+  catch high-byte truncation, lost bank bits, ROM re-enable, font bit
+  reversal, and a stuck or wrongly acknowledged interrupt. Existing
+  SEARLE/CPM64K/debug/cycle-provider tests remain green. Audit bank-aware
+  memory views, port events, provider capabilities and full device snapshots
+  (including IRQ phase and in-flight I/O); refuse unsupported replay rather
+  than reconstruct a plausible state.
+
+### Delivery gates
+
+| Phase | Engine work and evidence |
+| --- | --- |
+| SHEN-0 | Freeze revision/interface facts, resolve or record ambiguities, identify admitted assets and independent fixtures; no original asset intake. |
+| SHEN-1 | Functional Z80ALL bus, banked RAM, behavioral decode, video and keyboard/IRQ; actual guest instructions and deterministic state prove the contracts above. |
+| SHEN-2 | Independently authored bootstrap/monitor/BIOS and ATA8 adapter; build owned source reproducibly, real reset/CF boot and separately admitted CCP/BDOS; native DIR/TYPE/SAVE/COM, sector persistence, invalid/no media, reset and snapshot tests. Do not use the flat RAM-disk host controller in `cpm-system.js` or the GUI BDOS trap as evidence of CF hardware boot. |
+| SHEN-3 | Qualified producer API/target and exact pin handoff to Brickwright; debugger, display, input, media and timing contracts exercised by consumer separately. |
+| SHEN-4 | Reusable 128 KiB SRAM, 4 KiB dual-port SRAM, behavioral CPLD/decode, VGA text, ATA8, PS/2 and bus connectors as warranted; independently designed educational circuit. Extend extraction for bank and full-address decode with explicit contention/refusals. Mutate actual selects, memory and peripheral wiring; behavior must change or refuse. No pretend pin-level execution, physical accuracy or copied schematic. bw-circuit-ui owns rendering; qualify consumer separately. |
+| SHEN-5 | Optional serial/KIORC/RCBus expansion, I/O timing and wait-state qualification; investigate separately the 512 KiB Z80ALL variant. |
+| SHEN-6a | 65ALL-compatible: W65C02 and revision-specific mapped I/O, CF boot, text/keyboard and RC6502 expansion; reuse common devices only where the bus contract agrees. Independently authored firmware and native guest tests. |
+| SHEN-6b | VGA65-compatible: minimal 6502 with CPU-driven monochrome bitmap VGA, PS/2, and retrace scheduling; separate video/timing model, not Z80ALL glyph RAM under another name. Prove scanout and workload constraints with original programs. |
+| SHEN-6c | VGARC-compatible: stand-alone RCBus VGA/PS/2 module; independently qualify the chosen revision's decode, scroll, IRQ and host access, with separate host adapters. |
+| SHEN-6d | ZRC512-compatible: 512 KiB in 16 × 32 KiB banks, ROM-less CF boot architecture, serial/RTC/RCBus and later documented I2C/LED behavior. Independently qualify its MMU and bootstrap, then an audited separately admissible RomWBW build or lawful local media, and combined VGARC operation. Do not assume its map equals Z80ALL. |
+
+Follow-on factual references: [65ALL Rev1](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:65all:65all_r1),
+[VGA65 discussion](https://groups.google.com/g/retro-comp/c/NlLsPXgX550/m/FcOhpmznAgAJ),
+[VGARC](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:vgarc),
+[ZRC512](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:zrc512:zrc512home).
+Treat order among follow-ons as provisional; all need independent revision
+contracts, original tests and per-asset provenance before adoption. Keep
+functional, cycle/bus, circuit/electrical and physical qualification distinct.
+No current implementation, licensed original asset, new dependency or
+consumer adoption is implied by these planning entries. Claim actual
+implementation in the ownership ledger separately.
+
 ## Current instrument-regression priority — 2026-10-15
 
 Follow the [current plan](PLAN.md#current-circuitinstrument-work--2026-10-15)

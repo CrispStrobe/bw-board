@@ -1,5 +1,46 @@
 # bw-board — handover
 
+## Bill Shen retrocomputer compatibility — independent implementation — 2026-11-29
+
+Status: **planned, unclaimed; documentation only**. Owner decision: implement
+what we can independently, starting with Z80ALL Rev2/Rev3, functional first and
+a separately qualified Circuits representation afterward. No exact reproduction
+or redistribution of Bill Shen's schematics, PCB layouts/Gerbers, CPLD source
+or programming files, firmware/monitors, CF images, fonts or artwork. Public
+availability does not grant redistribution rights. Reference the published
+[Z80ALL interface documentation](https://github.com/Plasmode/Z80ALL/blob/main/Z80ALL_rev3/Memory_and_IO_Map.md)
+for behavior facts; write original MIT engine/device source, firmware,
+fixtures and circuit contracts. Record source URLs, reviewed revisions,
+ambiguities, model scope and per-artifact license/provenance; do not copy
+upstream implementation or automatically fetch, cache or vendor original
+assets. Optional lawful user-supplied media remains local and non-bundled.
+A separate owner decision and rights review would be needed to change this
+boundary. CP/M CCP/BDOS already separately admitted under the 2022 DRDOS
+grant retains its notices and provenance; new board firmware is ours.
+
+Engine responsibilities: reuse the Z80 CPU and debugger and PS/2 generator,
+but provide a bank-aware bus with full 16-bit I/O and independently modeled
+CPLD logic, 128 KiB SRAM, writable text/glyph video memory, keyboard status
+and vertical-blank IRQ, and CF/ATA in 8-bit mode. Reuse shared storage logic
+only after qualifying its 8-bit semantics. Keep legacy Z80 profiles,
+flat-memory users and CPU/debug contracts intact; qualify checkpoints,
+timing domains and provider selection for the new target separately. An
+original firmware path must cold-boot real CP/M from emulated CF, not hide
+behind the existing host BDOS trap or RAM-disk BIOS. Expose meaningful
+device state for reusable parts and wiring-derived machine extraction; never
+let an unsupported circuit silently become a known preset. Behavioral
+operation is not a pin-, pixel-cycle- or electrical-fidelity claim.
+
+See [engine roadmap](ROADMAP.md#bill-shen-standalone-machines--independent-compatibility--2026-11-29)
+for test gates and later **65ALL**, **VGA65**, **VGARC** and **ZRC512** targets.
+Each revision has a separately documented compatibility/provenance contract.
+The application-side [Brickwright PLAN](https://github.com/CrispStrobe/brickwright/blob/main/PLAN.md)
+owns Machine Manager, Widgets, debugger UI and bilingual lessons; bw-circuit-ui
+owns editor rendering and circuit interaction. Qualified engine work lands
+here before exact-SHA downstream adoption. No new lane, package pin,
+implementation or shipped capability is claimed by this plan; existing
+priorities and ownership remain unchanged.
+
 The active x86 source-unit checkpoint and next implementation contracts are in
 [docs/X86-NEXT-LANES.md](docs/X86-NEXT-LANES.md#unconnected-source-units-and-concrete-next-work).
 
