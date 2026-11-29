@@ -1,3 +1,20 @@
+## ACK language execution plan — PROPOSED CLAIM, 2026-11-29
+
+Owner: coordinated ACK integration requested by CrispStrobe. Base:
+`7edad380200f800fd42b4fee6c859d1cf908db33`; branch
+`codex/ack-language-plan-20261129`. Scope is
+`docs/ACK-LANGUAGE-PLAN.md` and its README/PLAN discovery links, plus this
+ownership entry. Reproducible compiler/qualification helpers start in the ACK
+fork and media lab; Brickwright service generalization remains pending its
+claim-first review process. This is a reviewable plan/claim proposal, not a
+remotely merged ownership lock. No engine code, fixture bytes, package pins,
+performance claims or unrelated ownership is changed here.
+
+The first engine follow-up is actual DOS86/CP/M guest qualification from pinned
+compiler outputs. Record platform ABI, numeric restrictions and observed
+termination/output; compilation alone is insufficient. Any later engine repair
+must identify its own minimal failure, focused regression and reviewed adoption.
+
 ## CARDIAC Lab — REVIEW CANDIDATE, 2026-11-26
 
 Default-branch claim publication is pending review. Automatic approval review refused direct default-branch pushes; implementation remains isolated on the feature branch until approval.
