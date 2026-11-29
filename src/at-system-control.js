@@ -1,7 +1,8 @@
 /** IBM AT port 61h system-control latch and timer-status input. */
 export class ATSystemControl {
-    constructor({onTimer2Gate=null}={}) {
+    constructor({onTimer2Gate=null, readRefresh=null}={}) {
         this.onTimer2Gate=onTimer2Gate;
+        this.readRefresh=readRefresh;
         this.reset();
     }
     reset() {
@@ -12,7 +13,8 @@ export class ATSystemControl {
         this.onTimer2Gate?.(false);
     }
     read() {
-        return (this.latch&0x0f)|(this.refresh?0x10:0)|(this.timer2?0x20:0);
+        const refresh = this.readRefresh ? this.readRefresh() : this.refresh;
+        return (this.latch&0x0f)|(refresh?0x10:0)|(this.timer2?0x20:0);
     }
     write(_reg,value) {
         this.latch=value&0x0f;
