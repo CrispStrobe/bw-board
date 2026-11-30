@@ -114,6 +114,28 @@ describe('bounded transient numerical-analysis profile', () => {
       `capacitor voltage ${b.nodeVoltage('out')} V vs ${expected} V`);
   });
 
+  it('preserves fast triangle ramps inside an ordinary live quantum', () => {
+    const frequency = 20000;
+    const amplitude = 3;
+    const halfPeriod = 1 / frequency / 2;
+    const slope = 2 * amplitude / halfPeriod;
+    const tau = 1e-6;
+    const b = rcBoard({wave: 'triangle', freq: frequency, amplitude});
+    let expected = -amplitude;
+    for (let cycle = 0; cycle < 2; cycle++) {
+      expected = linearRc(expected, -amplitude, slope, halfPeriod, tau);
+      expected = linearRc(expected, amplitude, -slope, halfPeriod, tau);
+    }
+    const receipt = b.advanceToLive(100_000n, {maxSteps: 1});
+    assert.equal(receipt.completed, true);
+    assert.ok(Math.abs(b.nodeVoltage('out') - expected) < 0.005,
+      `capacitor voltage ${b.nodeVoltage('out')} V vs ${expected} V`);
+    assert.deepEqual(b.transientAnalysisStatus().stepBound, {
+      maxStepSec: 1 / frequency / 4,
+      basis: ['profile-waveform-fidelity', 'fast-triangle-fidelity']
+    });
+  });
+
   it('honours a bounded internal maximum step without inventing public advances', () => {
     const board = new BoardImpl(5);
     const selected = board.configureTransientAnalysis('precision-v1', { maxStepSec: 1e-6 });
