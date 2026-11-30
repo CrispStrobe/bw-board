@@ -3,9 +3,42 @@ import test from 'node:test';
 
 import ExperimentalATA16 from '../src/experimental/ata16.js';
 import ExperimentalI80386ATMachine from '../src/experimental/i80386-at-machine.js';
+import {createI80386Adapter} from '../src/i80386-adapter.js';
 
 const geometry = {cylinders: 1, heads: 1, sectors: 2};
 const image = () => Uint8Array.from({length: 1024}, (_, index) => index & 0xff);
+
+test('named Bochs profile exposes the next PIO write sector immediately and still delays reads', () => {
+  const ataGeometry = {cylinders: 1, heads: 4, sectors: 17};
+  const bytes = new Uint8Array(4 * 17 * 512);
+  const eager = createI80386Adapter({profile: 'freedos-vga', ataImage: bytes, ataGeometry});
+  const mounted = createI80386Adapter({profile: 'freedos-vga'});
+  mounted.attachAtaImage(bytes);
+
+  for (const {machine: {ata}} of [eager, mounted]) {
+    const start = code => {
+      ata.writeRegister(2, 2);
+      ata.writeRegister(3, 1);
+      ata.writeRegister(6, 0xa0);
+      ata.writeRegister(7, code);
+    };
+    start(0x30);
+    ata.readRegister(7);
+    for (let word = 0; word < 256; word++) ata.writeData16(0x1111);
+    assert.equal(ata.readRegister(7), 0x58, 'Bochs samples status before another sector');
+    for (let word = 0; word < 256; word++) ata.writeData16(0x2222);
+    assert.equal(ata.readRegister(7), 0x50);
+    assert.deepEqual(ata.mediaBytes().subarray(0, 1024),
+      new Uint8Array(1024).fill(0x11, 0, 512).fill(0x22, 512));
+
+    start(0x20);
+    for (let word = 0; word < 256; word++) assert.equal(ata.readData16(), 0x1111);
+    assert.equal(ata.readRegister(7, {alternate: true}), 0x80);
+    ata.advance(8192);
+    assert.equal(ata.readRegister(7), 0x58);
+    assert.equal(ata.readData16(), 0x2222);
+  }
+});
 
 test('experimental ATA admits only geometry representable by its task file', () => {
   assert.throws(() => new ExperimentalATA16(new Uint8Array(512),

@@ -1,4 +1,4 @@
-## SvarDOS 386 ATA multi-sector writes — CLAIMED, 2026-11-30
+## SvarDOS 386 ATA multi-sector writes — IMPLEMENTED, 2026-11-30
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
 `a287b03fde35dc3677a86f8114b8fdba731a05a4`. Isolated branch:
@@ -11,6 +11,11 @@ read/write timing. The pinned Bochs BIOS checks write DRQ immediately
 after a sector, which returns BIOS status 0Ch after the first sector of
 a SvarDOS 20250427 115-sector write. Qualify the fix with the publisher
 installer and a fresh boot, and record Media Lab results separately.
+
+Claim #815 landed before source edits. The regression observes BSY (80h)
+on the old pin and DRQ (58h) on the corrected named profile. Both initial
+and late ATA mounts pass, along with delayed read, generic multi-sector
+write, and HDD export tests. Focused local run: 59 passed.
 
 ## CP/M page-zero BIOS vector — CLAIMED, 2026-11-30
 
