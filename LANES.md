@@ -1,3 +1,28 @@
+## CP/M page-zero BIOS vector — CLAIMED, 2026-11-30
+
+Owner: ChatGPT Cowgol continuation requested by CrispStrobe; session
+`9524347e1126`. Base: `15cabf4d54bc55e0aaa4fa58eaf7e4d15d0063dc`.
+Claim branch: `work/cpm-bios-vector-claim-20261130`. Isolated implementation
+worktree: `/tmp/bw-board-cpm-vector-9524347e1126`; one implementation worker.
+
+Own only `roms/cpm/bios.asm`, its rebuilt `bios.bin` and `bios-vdp.bin`,
+`test/cpm-bios-vectors.test.mjs`, a scoped `roms/cpm/PROVENANCE` note, and this
+ownership entry. The boot code currently writes the WBOOT implementation
+address into page zero. CP/M specifies the WBOOT jump-table entry; programs
+derive subsequent console entries from that vector. A new authored COM
+witness reproduces the wrong indirect calls on the unchanged pinned BIOS.
+
+Qualify cold and warm boot, derived console calls through the real CP/M
+loader, both console BIOS variants, and a negative control restoring the
+original vector. Preserve the existing CP/M and VDP execution suites.
+Rebuild with Pasmo 0.5.3 and retain source/binary correspondence. The original
+CP/M 2.2 Operating System Manual, sections 6.6 and 6.9, is the contract:
+https://www.cpm.z80.de/manuals/archive/cpm22htm/ch6.htm .
+
+No CPU implementation, unrelated device, guest application fixture, workflow
+or consumer-pin changes are owned. Publish the claim before implementation;
+qualify and land this upstream repair before any downstream adoption.
+
 ## ACK DOS standard-handle lifetime repair — DONE CANDIDATE, 2026-11-29
 
 Owner: ChatGPT ACK continuation, requested by CrispStrobe. Base:
