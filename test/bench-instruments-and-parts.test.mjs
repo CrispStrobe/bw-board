@@ -92,7 +92,7 @@ test('a piezo driven by a 555 at 2 kHz still sounds at 2 kHz (buzzerTone)', () =
   assert.ok(Math.abs(tone.hz - 2000) < 20, `${tone.hz} Hz`);
 });
 
-test('a piezo stops reporting a tone when its periodic drive ends', () => {
+test('a piezo stops between pulses and restarts at the measured pitch', () => {
   const b = new BoardImpl(5);
   b.setNetlist([{ id: 'F', kind: 'function_gen', params: { wave: 'square', freq: 500,
     amplitude: 2.5, offset: 2.5, duty: 0.25 }, terminals: ['out', 'gnd'] },
@@ -107,8 +107,12 @@ test('a piezo stops reporting a tone when its periodic drive ends', () => {
   until(20_000_000n);
   assert.deepEqual(b.buzzerTone('P'), { hz: 0, on: false });
   b.setPartParam('F', 'amplitude', 2.5);
-  until(32_000_000n);
-  assert.ok(b.buzzerTone('P').on && Math.abs(b.buzzerTone('P').hz - 500) < 1);
+  for (let t = 20_250_000n; t <= 27_000_000n; t += 250_000n) {
+    until(t);
+    const tone = b.buzzerTone('P');
+    assert.ok(!tone.on || Math.abs(tone.hz - 500) < 1, `resumed at ${tone.hz} Hz`);
+  }
+  assert.equal(b.buzzerTone('P').on, true);
 });
 
 test('stacked sources and no gnd part: the reference is the bottom of the stack, whatever the net order, and it is announced', () => {

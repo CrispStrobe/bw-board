@@ -29,7 +29,7 @@ import {
 } from './mna.js';
 import { resolveParams, classDefaults } from './parts-library.js';
 import { acSweep } from './ac.js';
-import { expandTransducers, transducerCard } from './transducers.js';
+import { AUDIO_PERIODS, expandTransducers, expiredAudioCrossings, transducerCard, transducerTiming } from './transducers.js';
 import { expandSensingTransducers, combHumidityPct } from './sensing-transducers.js';
 import { inductionLoopCard } from './magnetic-coupling.js';
 import { expandDualGateMosfets } from './dual-gate-mosfet.js';
@@ -254,25 +254,6 @@ const METER_WINDOW_NS = 100_000_000n;
 /** A meter watch nobody has read for this long (sim time) is dropped. */
 const METER_IDLE_NS = 2_000_000_000n;
 
-const AUDIO_PERIODS = 4;
-
-/**
- * Irregularity of a sound: the coefficient of variation of its last full
- * periods in the pitch window (same-direction crossing to same-direction
- * crossing). A tone's
- * periods repeat (≈ 0); noise crosses at random intervals (≈ 0.5 and more).
- * @param {bigint[]} edges alternating crossing times
- */
-function transducerTiming(edges) {
-  const periods = [];
-  const start = Math.max(0, edges.length - (2 * AUDIO_PERIODS + 1));
-  for (let i = start + 2; i < edges.length; i++) periods.push(Number(edges[i] - edges[i - 2]));
-  const longestPeriodNs = Math.max(0, ...periods);
-  if (periods.length < 5 || longestPeriodNs === 0) return { longestPeriodNs, irregularity: 0 };
-  const mean = periods.reduce((a, b) => a + b, 0) / periods.length;
-  const sd = Math.sqrt(periods.reduce((a, b) => a + (b - mean) ** 2, 0) / periods.length);
-  return { longestPeriodNs, irregularity: sd / mean };
-}
 /** Above this irregularity a transducer's sound is reported as noise. */
 const NOISE_IRREGULARITY = 0.25;
 
@@ -3675,12 +3656,7 @@ export class BoardImpl {
   _piezoTone(edges, timing) {
     if (!edges || edges.length < 3) return { hz: 0, on: false };
     const last = edges[edges.length - 1];
-    const age = this.timeNs - last;
-    if (age > 100_000_000n) return { hz: 0, on: false };
-    // Allow two of the longest recent periods so asymmetric waveforms and
-    // irregular transducer signals can keep sounding through normal gaps.
-    const { longestPeriodNs } = timing ?? transducerTiming(edges);
-    if (Number(age) > 2 * longestPeriodNs) return { hz: 0, on: false };
+    if (expiredAudioCrossings(edges, this.timeNs, timing)) return { hz: 0, on: false };
     const periods = Math.min(AUDIO_PERIODS, Math.floor((edges.length - 1) / 2));
     const spanNs = Number(last - edges[edges.length - 1 - 2 * periods]);
     if (!(spanNs > 0)) return { hz: 0, on: false };

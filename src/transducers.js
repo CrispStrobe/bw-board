@@ -47,6 +47,34 @@ export const EARPHONE_DEFAULTS = Object.freeze({ ohms: 2000, henrys: 0.1, ratedW
     capacitance: 10e-9, leakOhms: 10e6 });
 export const COIL_PIN = 'coil';
 
+export const AUDIO_PERIODS = 4;
+
+/**
+ * Irregularity of a sound: the coefficient of variation of its last full
+ * periods in the pitch window (same-direction crossing to same-direction
+ * crossing). A tone's
+ * periods repeat (≈ 0); noise crosses at random intervals (≈ 0.5 and more).
+ * @param {bigint[]} edges alternating crossing times
+ */
+export function transducerTiming(edges) {
+  const periods = [];
+  const start = Math.max(0, edges.length - (2 * AUDIO_PERIODS + 1));
+  for (let i = start + 2; i < edges.length; i++) periods.push(Number(edges[i] - edges[i - 2]));
+  const longestPeriodNs = Math.max(0, ...periods);
+  if (periods.length < 5 || longestPeriodNs === 0) return { longestPeriodNs, irregularity: 0 };
+  const mean = periods.reduce((a, b) => a + b, 0) / periods.length;
+  const sd = Math.sqrt(periods.reduce((a, b) => a + (b - mean) ** 2, 0) / periods.length);
+  return { longestPeriodNs, irregularity: sd / mean };
+}
+/** Two full periods leave room for an irregular or asymmetric waveform. */
+export function expiredAudioCrossings(edges, timeNs, timing) {
+    if (!edges.length) return false;
+    const age = timeNs - edges.at(-1);
+    if (age > 100_000_000n) return true;
+    return edges.length >= 3 && Number(age) > 2 * (timing ?? transducerTiming(edges)).longestPeriodNs;
+}
+
+
 /** Coil resistance and rated current for a transducer part. */
 export function transducerCard(part) {
     const D = part.kind === 'earphone' ? EARPHONE_DEFAULTS : SPEAKER_DEFAULTS;
