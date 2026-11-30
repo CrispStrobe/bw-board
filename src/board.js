@@ -3672,10 +3672,15 @@ export class BoardImpl {
    * a 567 Hz gate) -- so the period is taken between crossings of the same
    * direction, averaged over up to the last four periods.
    */
-  _piezoTone(edges) {
+  _piezoTone(edges, timing) {
     if (!edges || edges.length < 3) return { hz: 0, on: false };
     const last = edges[edges.length - 1];
-    if (this.timeNs - last > 100_000_000n) return { hz: 0, on: false };
+    const age = this.timeNs - last;
+    if (age > 100_000_000n) return { hz: 0, on: false };
+    // Allow two of the longest recent periods so asymmetric waveforms and
+    // irregular transducer signals can keep sounding through normal gaps.
+    const { longestPeriodNs } = timing ?? transducerTiming(edges);
+    if (Number(age) > 2 * longestPeriodNs) return { hz: 0, on: false };
     const periods = Math.min(AUDIO_PERIODS, Math.floor((edges.length - 1) / 2));
     const spanNs = Number(last - edges[edges.length - 1 - 2 * periods]);
     if (!(spanNs > 0)) return { hz: 0, on: false };
@@ -3696,14 +3701,12 @@ export class BoardImpl {
     const card = state._card ?? transducerCard(part);
     const rms = state.rms ?? 0;
     const level = Math.min(1, card.crystal ? rms : rms / card.ratedAmps);
-    const tone = this._piezoTone(state._edges);
+    const timing = transducerTiming(state._edges ?? []);
+    const tone = this._piezoTone(state._edges, timing);
     const amps = card.crystal ? 0 : rms;
     const quiet = { hz: 0, on: false, level: 0, amps, irregularity: 0, noise: false };
     if (!tone.on) return quiet;
-    const { longestPeriodNs, irregularity } = transducerTiming(state._edges);
-    // Allow two of the longest recent full periods so uneven pulses and
-    // noise can keep playing through gaps that are normal for that signal.
-    if (Number(this.timeNs - state._edges.at(-1)) > 2 * longestPeriodNs) return quiet;
+    const { irregularity } = timing;
     return { ...tone, level, amps, irregularity, noise: irregularity > NOISE_IRREGULARITY };
   }
 

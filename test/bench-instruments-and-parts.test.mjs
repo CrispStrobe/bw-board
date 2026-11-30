@@ -92,6 +92,25 @@ test('a piezo driven by a 555 at 2 kHz still sounds at 2 kHz (buzzerTone)', () =
   assert.ok(Math.abs(tone.hz - 2000) < 20, `${tone.hz} Hz`);
 });
 
+test('a piezo stops reporting a tone when its periodic drive ends', () => {
+  const b = new BoardImpl(5);
+  b.setNetlist([{ id: 'F', kind: 'function_gen', params: { wave: 'square', freq: 500,
+    amplitude: 2.5, offset: 2.5, duty: 0.25 }, terminals: ['out', 'gnd'] },
+    { id: 'G', kind: 'gnd', params: {}, terminals: ['gnd'] },
+    { id: 'P', kind: 'piezo', params: {}, terminals: ['a', 'b'] }],
+  [net('o', ['F', 'out'], ['P', 'a']), net('g', ['F', 'gnd'], ['P', 'b'], ['G', 'gnd'])]);
+  b.setPower(true);
+  const until = t => assert.equal(b.advanceToLive(t, {maxSteps: 128}).completed, true);
+  until(12_000_000n);
+  assert.ok(b.buzzerTone('P').on && Math.abs(b.buzzerTone('P').hz - 500) < 1);
+  b.setPartParam('F', 'amplitude', 0);
+  until(20_000_000n);
+  assert.deepEqual(b.buzzerTone('P'), { hz: 0, on: false });
+  b.setPartParam('F', 'amplitude', 2.5);
+  until(32_000_000n);
+  assert.ok(b.buzzerTone('P').on && Math.abs(b.buzzerTone('P').hz - 500) < 1);
+});
+
 test('stacked sources and no gnd part: the reference is the bottom of the stack, whatever the net order, and it is announced', () => {
   // B1 (bottom, 3 V) and B2 (on top, 6 V) in series: 0 / 3 / 9 V from the
   // bottom. The old rule took the first vsource neg in NET order — the middle
