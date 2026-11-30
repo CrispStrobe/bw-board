@@ -20,6 +20,30 @@ const ref = JSON.parse(readFileSync(new URL('./golden/ngspice_meissner_squegg.js
 const ms = (b, t) => b.advanceTo(BigInt(Math.round(t * 1e6)));
 const tankAmp = (b) => Math.max(0, ...b._radio.bandAmplitudes(fx.tank).map(x => x.volts));
 
+it('the strongly coupled Meissner starts steadily on the live clock with the small bypass', () => {
+    // The redesigned gallery circuit uses this coupling ratio and distance.
+    // Its carrier-resolved reference gives 8.541–8.544 V once settled.
+    const parts = structuredClone(fx.parts);
+    const tx = parts.find(part => part.id === 'ferrite_coil_4');
+    const rx = parts.find(part => part.id === 'ferrite_coil_14');
+    tx.params.couplingRatio = 0.2;
+    rx.params.distanceM = 0.22;
+    for (const quantumNs of [40_000n, 100_000n]) {
+        const board = new BoardImpl(fx.vcc);
+        board.setNetlist(structuredClone(parts), structuredClone(fx.nets));
+        board.setPower(true);
+        for (let t = quantumNs; t <= 2_500_000n; t += quantumNs) {
+            assert.ok(board.advanceToLive(t, {maxSteps: 128}).completed);
+            assert.equal(board.radioFailure(), null, `${quantumNs} ns quantum at ${t} ns`);
+            if (t >= 1_500_000n) {
+                const volts = tankAmp(board);
+                assert.ok(Math.abs(volts - 8.54) < 0.1, `${quantumNs} ns quantum: ${volts} V at ${t} ns`);
+                assert.equal(board.buzzerTone('earphone_19').on, false);
+            }
+        }
+    }
+});
+
 /** Swing over 5–6 ms, the first `warm` ms advanced in `chunk` ms calls. */
 function swing(warm, chunk) {
     const b = new BoardImpl(fx.vcc);
