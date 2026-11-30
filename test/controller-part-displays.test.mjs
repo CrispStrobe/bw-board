@@ -12,6 +12,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { ControllerPanel } from '../src/controller.js';
 import { bindPanelToBoard } from '../src/controller-binding.js';
+import { MC6845 } from '../src/mc6845.js';
 
 describe('part-bound displays mirror device state', () => {
     test('an oled widget bound to an ssd1306-shaped part receives its framebuffer', () => {
@@ -67,6 +68,60 @@ describe('part-bound displays mirror device state', () => {
         assert.match(w.state.text, /HELLO/);
         assert.match(w.state.text, /WORLD/);
         binding.dispose();
+    });
+
+    test('CRTC geometry and signal changes mirror before the next video frame', () => {
+        const panel = new ControllerPanel();
+        const widget = panel.addWidget('CRTC Screen', 'simplevga');
+        widget.binding = {target: 'part', partId: 'crtc1'};
+        const crtc = new MC6845({requireDisplaySetup: true});
+        const binding = bindPanelToBoard(panel, {getDeviceState: () => crtc});
+        const setRegister = (register, value) => {
+            crtc.write(0, register);
+            crtc.write(1, value);
+        };
+        try {
+            binding.pumpDisplays();
+            assert.equal(widget.state.signal, false);
+            setRegister(1, 80);
+            setRegister(6, 32);
+            binding.pumpDisplays();
+            assert.equal(widget.state.signal, true);
+            assert.equal(widget.config.width, 640);
+
+            setRegister(1, 40);
+            binding.pumpDisplays();
+            assert.equal(widget.config.width, 320);
+            const pixels = widget.state.rgba;
+            binding.pumpDisplays();
+            assert.equal(widget.state.rgba, pixels, 'unchanged frames are not copied again');
+
+            setRegister(6, 0);
+            binding.pumpDisplays();
+            assert.equal(widget.state.signal, false);
+            assert.equal(widget.state.rgba, null);
+            assert.equal(crtc.frame, 0, 'all display changes occur within one frame');
+        } finally {
+            binding.dispose();
+        }
+    });
+
+    test('video sources without a frame number still paint updated pixels', () => {
+        const panel = new ControllerPanel();
+        const widget = panel.addWidget('Screen', 'simplevga');
+        widget.binding = {target: 'part', partId: 'vga'};
+        const rgba = new Uint8Array([0, 0, 0, 255]);
+        const board = {getDeviceState: () => ({videoFrame: () => ({width: 1, height: 1, rgba})})};
+        const binding = bindPanelToBoard(panel, board);
+        try {
+            binding.pumpDisplays();
+            assert.equal(widget.state.rgba[0], 0);
+            rgba[0] = 100;
+            binding.pumpDisplays();
+            assert.equal(widget.state.rgba[0], 100);
+        } finally {
+            binding.dispose();
+        }
     });
 
     test('a part that is not a device breaks nothing', () => {
