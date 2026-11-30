@@ -49,54 +49,46 @@ for(const [name,change] of cuts)test('diagnostic scope refuses '+name,()=>{
 const workflow=readFileSync(new URL('../.github/workflows/ci-tier-gate.yml',import.meta.url),'utf8');
 const shell=workflow.split('        run: |\n')[1].split('\n').map(line=>line.startsWith('          ')?line.slice(10):line).join('\n');
 assert.match(shell,/set -euo pipefail/);
-const controls='node --test test/motion-diagnostic-scope.test.mjs test/labwired-motion-source-diagnostic.test.mjs test/wasm-motion-profile.test.mjs test/motion-ab-receipt.test.mjs || exit 1';
-function runGate({rows=files(),hasFull='false',apiError=false,body=shell}={}) {
+function runGate({rows=files(),hasFull='false',hasLocal='false',prBody='',apiError=false}={}) {
     const temp=mkdtempSync(join(tmpdir(),'bw-motion-gate-'));mkdirSync(join(temp,'bin'));
-    const p=packet();p.files=rows;p.before.changed_files=p.after.changed_files=rows.length;
+    const p=packet();p.before.body=prBody;
     writeFileSync(join(temp,'pull.json'),JSON.stringify(p.before));writeFileSync(join(temp,'files.json'),JSON.stringify(rows));
-    writeFileSync(join(temp,'bin','gh'),`#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(process.env.API_ERROR==='1')process.exit(45);const p=a.find(x=>x.startsWith('repos/'));if(!p)process.exit(46);const rows=JSON.parse(fs.readFileSync(process.env.FAKE_FILES));if(p.endsWith('/files'))console.log(a.includes('--jq')?rows.map(r=>r.filename).join('\\n'):JSON.stringify([rows]));else console.log(fs.readFileSync(process.env.FAKE_PULL,'utf8'));`,{mode:0o755});
-    // The production gate runs this suite. This fixture also executes that gate,
-    // so its child launcher suppresses only this suite's recursive re-entry;
-    // the other three genuine suites still execute. No production path is changed.
-    writeFileSync(join(temp,'bin','node'),`#!${process.execPath}\nconst fs=require('node:fs');const cp=require('node:child_process');const requested=process.argv.slice(2);const own='test/motion-diagnostic-scope.test.mjs';const executed=requested[0]==='--test'&&requested.includes(own)?requested.filter(x=>x!==own):requested;if(executed.length!==requested.length)fs.writeFileSync(process.env.NESTED_RECORD,JSON.stringify({requested,executed}));const result=cp.spawnSync(process.env.REAL_NODE,executed,{stdio:'inherit'});process.exit(result.status??1);`,{mode:0o755});
+    writeFileSync(join(temp,'bin','gh'),`#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(process.env.API_ERROR==='1')process.exit(45);const p=a.find(x=>x.startsWith('repos/'));if(!p)process.exit(46);const rows=JSON.parse(fs.readFileSync(process.env.FAKE_FILES));if(p.endsWith('/files'))console.log(a.includes('--jq')?rows.map(r=>r.filename).join('\\n'):JSON.stringify([rows]));else console.log(JSON.parse(fs.readFileSync(process.env.FAKE_PULL,'utf8')).body);`,{mode:0o755});
     try {
-        const r=spawnSync('/bin/bash' ,['-c',body],{cwd:root,encoding:'utf8',timeout:15000,maxBuffer:512*1024,
+        const r=spawnSync('/bin/bash' ,['-c',shell],{cwd:root,encoding:'utf8',timeout:15000,maxBuffer:512*1024,
             env:{PATH:join(temp,'bin')+':'+process.env.PATH,RUNNER_TEMP:temp,GH_TOKEN:'fixture-no-network',
-                REPO:'CrispStrobe/bw-board',PR:'731',HAS_FULL:hasFull,EXPECTED_HEAD:head,
-                FAKE_FILES:join(temp,'files.json'),FAKE_PULL:join(temp,'pull.json'),API_ERROR:apiError?'1':'0',
-                REAL_NODE:process.execPath,NESTED_RECORD:join(temp,'nested-record.json')}});
+                REPO:'CrispStrobe/bw-board',PR:'731',HAS_FULL:hasFull,HAS_LOCAL:hasLocal,EXPECTED_HEAD:head,
+                FAKE_FILES:join(temp,'files.json'),FAKE_PULL:join(temp,'pull.json'),API_ERROR:apiError?'1':'0'}});
         assert.ifError(r.error);
-        try {r.nestedRecord=JSON.parse(readFileSync(join(temp,'nested-record.json'),'utf8'));} catch {}
         return r;
     } finally {rmSync(temp,{recursive:true,force:true});}
 }
-test('actual gate shell runs genuine focused controls for exact diagnostic scope',()=>{
-    assert.equal(shell.split(controls).length-1,1);
-    const r=runGate();assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/57/);
-    assert.match(r.stdout,/focused controls passed/);
-    assert.ok(r.nestedRecord.requested.includes('test/motion-diagnostic-scope.test.mjs'));
-    assert.ok(!r.nestedRecord.executed.includes('test/motion-diagnostic-scope.test.mjs'));
-    assert.equal(r.nestedRecord.executed.length,4,'three genuine suites plus --test');
-});
-test('actual gate keeps docs-only and existing full-label behavior; API/empty/mixed refuse',()=>{
-    assert.equal(runGate({rows:[{filename:'docs/example.md',status:'added'}]}).status,0);
-    assert.equal(runGate({hasFull:'true',apiError:true}).status,0);
+test('CI tier gate accepts basic code changes and still rejects missing changed-file evidence',()=>{
+    for (const rows of [files(), [{filename:'src/board.js',status:'modified'}]]) {
+        const r=runGate({rows});
+        assert.equal(r.status,0,r.stderr);
+        assert.match(r.stdout,/Basic tier selected/);
+    }
     assert.notEqual(runGate({rows:[]}).status,0);
     assert.notEqual(runGate({rows:[{filename:'',status:'added'}]}).status,0);
     assert.notEqual(runGate({apiError:true}).status,0);
     assert.notEqual(runGate({hasFull:''}).status,0);
     assert.notEqual(runGate({hasFull:'invalid'}).status,0);
-    const mixed=[...files(),{filename:'src/board.js',status:'modified'}];assert.notEqual(runGate({rows:mixed}).status,0);
 });
-test('actual gate cannot turn failed focused controls into admission',()=>{
-    const failed=runGate({body:shell.replace(controls,"node -e 'process.exit(7)' || exit 1")});
-    assert.equal(failed.status,1);assert.doesNotMatch(failed.stdout,/focused controls passed/);
+
+test('CI tier gate retains docs and opt-in full CI behavior',()=>{
+    assert.match(runGate({rows:[{filename:'docs/example.md',status:'added'}]}).stdout,/Docs-only PR/);
+    const full=runGate({hasFull:'true',apiError:true});
+    assert.equal(full.status,0,full.stderr);
+    assert.match(full.stdout,/ci:full label present/);
 });
-test('actual source scope branch is load-bearing against unconditional-admission mutation',()=>{
-    const anchor='if node scripts/check-motion-diagnostic-scope.mjs "$RUNNER_TEMP/motion-before.json" "$RUNNER_TEMP/motion-pages.json" "$RUNNER_TEMP/motion-after.json" "$EXPECTED_HEAD" "$PR"; then';
-    assert.equal(shell.split(anchor).length-1,1);
-    const rows=[...files(),{filename:'src/board.js',status:'modified'}];
-    assert.notEqual(runGate({rows}).status,0);
-    const mutant=runGate({rows,body:shell.replace(anchor,'if true; then')});
-    assert.equal(mutant.status,0,'mutation actually admits mixed production; unchanged refusal control detects it');
+
+test('CI tier gate requires a matching local validation record when ci:local is selected',()=>{
+    for (const prBody of ['', `Local-validation: ${'f'.repeat(40)} PASS node --test`,
+        `Local-validation: ${head} FAIL node --test`]) {
+        assert.notEqual(runGate({hasLocal:'true',prBody}).status,0);
+    }
+    const local=runGate({hasLocal:'true',prBody:`Local-validation: ${head} PASS node --test`});
+    assert.equal(local.status,0,local.stderr);
+    assert.match(local.stdout,/exact-head validation present/);
 });
