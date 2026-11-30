@@ -227,3 +227,21 @@ segment's current change. The keyed-transmitter control passed. The
 large-bypass Meissner still failed at about 1.13 ms with a 37 kV band swing
 and transient non-convergence. Both controls remain necessary for a repair
 to the RF model.
+
+## Live-clock reproduction
+
+The redesigned gallery circuit can also fail with the small bypass and the
+feedback switches in their default positions. On bw-board `7e7bd94d`, advancing
+the powered circuit in 100 µs live quanta stopped the 59.7548 MHz band at
+0.3973 ms after it reached 19.5 kV in the model. The coarse settle-and-sample
+test above took a different trajectory. Both schedules need to pass to
+qualify the gallery controls.
+
+The full-carrier reference remains the acceptance target. Exercise all three
+switch configurations from power-on with the live clock and repeat with a
+different advance partition. Check the ~8.54 V steady tank swing, the quiet
+reversed winding, and the large-bypass tank gaps, 12.5–12.9 V peaks, 0.56 V
+detector swing and ~1.057 kHz repetition. Run the keyed off-centre transmitter
+and the untuned switched-coil controls alongside them. A carrier-resolved
+solve of the coupled windings, transistor and detector is a reference for
+separating real feedback from energy the impulse path introduces.
