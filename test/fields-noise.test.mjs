@@ -283,6 +283,22 @@ describe('fields: a finger', () => {
 });
 
 describe('fields: noise in a loudspeaker is reported as noise', () => {
+    it('a tone that has settled is audible while startup crossings are still buffered', () => {
+        const {b} = board({bat: ['battery', {volts: 9}], g: ['gnd'], ep: ['earphone', {type: 'magnetic'}]},
+            [['bat.pos', 'ep.a'], ['bat.neg', 'g.gnd', 'ep.b']]);
+        b.advanceTo(45_000_000n);
+        // The Dawn Radio earphone's crossings just after it starts and
+        // through the last four cycles of the now-settled AM station.
+        b.getDeviceState('ep')._edges = [
+            20094042n, 24983507n, 28202064n, 29833860n, 30824401n, 32294586n,
+            33335860n, 34789133n, 35843926n, 37285171n, 38349051n, 39782893n,
+            40851851n, 42281630n, 43353849n, 44780766n
+        ];
+        const tone = b.buzzerTone('ep');
+        assert.ok(tone.on && Math.abs(tone.hz - 400) < 1, JSON.stringify(tone));
+        assert.equal(tone.noise, false, JSON.stringify(tone));
+    });
+
     it('an amplified breakdown junction is irregular; a sine is not', () => {
         const amp = (src) => board({
             bat: ['battery', { volts: 9 }], g: ['gnd'], ...src.parts,
