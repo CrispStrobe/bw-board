@@ -99,6 +99,21 @@ describe('bounded transient numerical-analysis profile', () => {
     assert.throws(()=>board.configureTransientAnalysis('interactive-v2',{maxStepSec:1e-16}),/at least/);
   });
 
+  it('samples fast sine sources inside an ordinary live quantum', () => {
+    const frequency = 20000;
+    const amplitude = 3;
+    const b = rcBoard({wave: 'sine', freq: frequency, amplitude});
+    const receipt = b.advanceToLive(100_000n, {maxSteps: 1});
+    assert.equal(receipt.completed, true, 'the inner sampling cap does not shrink the public quantum');
+    assert.deepEqual(b.transientAnalysisStatus().stepBound, {
+      maxStepSec: 1 / frequency / 4,
+      basis: ['profile-waveform-fidelity', 'fast-sine-fidelity']
+    });
+    const expected = sineRcExact(100e-6, amplitude, frequency, 1e-6);
+    assert.ok(Math.abs(b.nodeVoltage('out') - expected) < 0.005,
+      `capacitor voltage ${b.nodeVoltage('out')} V vs ${expected} V`);
+  });
+
   it('honours a bounded internal maximum step without inventing public advances', () => {
     const board = new BoardImpl(5);
     const selected = board.configureTransientAnalysis('precision-v1', { maxStepSec: 1e-6 });
