@@ -25,6 +25,7 @@ DSKCMD  EQU     15h                     ; OUT 0=read, 1=write; IN=result
 
 ; === BIOS jump table (17 entries) ===
         JP      CBOOT
+WBOOT_ENTRY:
         JP      WBOOT
         JP      BCONST
         JP      BCONIN
@@ -103,8 +104,8 @@ WBSK:   DJNZ    WBLP
 ; === Set up page zero and enter CCP ===
 GOCPM:  LD      A,0C3h                  ; JP opcode
         LD      (0),A
-        LD      HL,WBOOT
-        LD      (1),HL                  ; 0000: JP WBOOT
+        LD      HL,WBOOT_ENTRY
+        LD      (1),HL                  ; 0000: JP BIOS+3 (public WBOOT vector)
         LD      (5),A
         LD      HL,BDOSE
         LD      (6),HL                  ; 0005: JP BDOS

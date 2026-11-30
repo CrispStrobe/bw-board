@@ -22,6 +22,28 @@ Written for the bw-board project.  MIT license.  No Digital Research code.
 Console: MC6850 ACIA at ports $80/$81.
 Disk: host-side RAM-disk controller via ports $10–$15.
 
+Page-zero WBOOT vector correction (2026-11-30)
+---------------------------------------------
+
+Cold and warm boot now write the address of the BIOS WBOOT jump-table slot
+(FA03h) to locations 0001h-0002h, rather than the address of the WBOOT
+implementation. This is the page-zero contract specified in the original
+CP/M 2.2 Operating System Manual, sections 6.6 and 6.9:
+https://www.cpm.z80.de/manuals/archive/cpm22htm/ch6.htm
+
+Both BIOS variants were rebuilt with Pasmo 0.5.3. The only binary change in
+each is the low byte of the LD HL operand used to initialize that vector;
+the jump-table and routine locations are unchanged. No CCP/BDOS bytes or
+third-party source were modified. Rebuild the serial BIOS with
+`pasmo bios.asm bios.bin` from roms/cpm, and the VDP variant using the command
+at the end of this file.
+
+test/cpm-bios-vectors.test.mjs contains an original hand-encoded COM witness
+that derives CONIN/CONOUT from page zero, echoes input, and warm-boots through
+the genuine CP/M loader on both variants. It also verifies seven-bit console
+input and the vector after cold and warm boot. Its four regressions fail
+against the previous BIOS binaries and pass against the rebuilt binaries.
+
 
 License — 2022 clarification by Bryan Sparks (DRDOS, Inc.)
 ==========================================================
