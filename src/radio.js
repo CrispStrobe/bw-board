@@ -614,7 +614,7 @@ export function expandRadio(parts, nets, opts) {
         const airRadiator = isLinked(p) && !isTuned(p, [netOf(p.id, 'a'), netOf(p.id, 'b')]);
         if (airRadiator) add({ id: `${p.id}_rd`, kind: 'resistor', params: { ohms: RADIATOR_DAMPING_OHMS }, terminals: ['a', 'b'] }, [[netOf(p.id, 'a'), 'a'], [netOf(p.id, 'b'), 'b']]);
         else outParts[inner] = { ...outParts[inner], kind: 'resistor', params: { ohms: 1e-3 } };
-        const c = { part: p, kind: 'air_coil', radiates: airRadiator, windings: [{ a: 'a', b: 'b', turns: 1, main: true }],
+        const c = { part: p, kind: 'air_coil', windings: [{ a: 'a', b: 'b', turns: 1, main: true }],
             // The short m–b is time-domain only: in the RF view the drawn
             // coil's copper branch a–m would otherwise sit across the winding.
             q: Math.max(0, num(p.params?.q, AIR_COIL_RF_Q)), hidden: [`${p.id}_l`], nets: [[netOf(p.id, 'a').id, netOf(p.id, 'b').id]] };
@@ -724,7 +724,7 @@ export function expandRadio(parts, nets, opts) {
             }
             currentIds.push(id);
         });
-        const entry = { part: p, kind: p.kind, radiates: radiator, windings: wn, L: fw.L, q: fw.q, hidden, currentIds,
+        const entry = { part: p, kind: p.kind, windings: wn, L: fw.L, q: fw.q, hidden, currentIds,
             nets: wn.map(w => [netOf(p.id, w.a).id, netOf(p.id, w.b).id]) };
         // A sliding coupling winding: its position is the rod's knob (live).
         if (p.kind === 'ferrite_coil' && rodControlIsSlide(p)) {
@@ -847,10 +847,9 @@ export function expandRadio(parts, nets, opts) {
             nets: cnets,
             rods,
             coilIds: group.map(g => g.part.id),
-            // Track the current of each time-domain radiator and the coil
-            // each winding belongs to, to radiate only into the other coil.
-            radiatingWindings: group.flatMap(g => g.windings.map((_, i) =>
-                partner && g.radiates ? ((g.currentIds ?? g.hidden)[i] ?? null) : null)),
+            // Per winding: the time-domain part carrying its current, and
+            // which coil of the group it belongs to (impulse radiation).
+            windingIds: group.flatMap(g => g.currentIds ?? g.hidden),
             owner: group.flatMap((g, gi) => g.windings.map(() => gi)),
         });
     }
@@ -1293,7 +1292,6 @@ export class RadioFrontEnd {
         this.antennas = antennas;
         this.detectors = detectors;
         this.coupled = coupled;
-        this._radiators = coupled.filter(group => group.radiatingWindings?.some(id => id !== null));
         this._controls = controls;
         this.stations = normalizeStations(DEFAULT_STATIONS);
         this.reset();
@@ -1771,15 +1769,11 @@ export class RadioFrontEnd {
      * network already.
      */
     _radiate(tSec, solution) {
-        if (!this._radiators.length) return;
+        const links = this.coupled.filter(c => c.owner && new Set(c.owner).size > 1);
+        if (!links.length) return;
         this._rad ??= new Map();
-        for (const c of this._radiators) {
-            // Only a winding with time-domain inductance owns a physical
-            // switched current here. The copper proxies of tuned windings
-            // also carry RF rectification transients, already coupled in the
-            // band matrix. Re-radiating those corners double-counts them.
-            const i = c.radiatingWindings.map(id =>
-                id === null ? 0 : solution?.branchCurrents?.get(id)?.get('a') ?? 0);
+        for (const c of links) {
+            const i = c.windingIds.map(id => solution?.branchCurrents?.get(id)?.get('a') ?? 0);
             const st = this._rad.get(c);
             if (!st) { this._rad.set(c, { t: tSec, i, s: null }); continue; }
             const dt = tSec - st.t;

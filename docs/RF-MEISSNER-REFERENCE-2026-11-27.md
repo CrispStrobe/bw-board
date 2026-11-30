@@ -212,18 +212,3 @@ spectral content the band network does not already carry. It is not
 attempted here. (2) An envelope band cannot follow a stage whose growth rate
 is a sizable fraction of its carrier frequency. No engine change was made.
 The scenario's "steady" and "reversed" checks pass on 818e0263 as before.
-
-## Follow-up: exclude tuned winding currents from impulse radiation
-
-The transient model of a tuned winding carries copper resistance. Its RF
-inductance and mutual coupling already live in the band matrix. Only an
-untuned radiator now contributes transient winding current to the impulse
-path. The switched untuned ferrite and air-coil controls still radiate. A
-pair of tuned windings acquires no extra impulse from its copper currents.
-
-On the redesigned Meissner bench at the gallery's advance schedule, the
-large-bypass run now reaches the 6–9 ms measurement window without the
-radio front-end error. The tank stays below 1 µV and the earphone stays
-silent. The full-carrier reference still predicts bursts. The small-bypass
-control stays near 8.59 V in the simulator and reversing the winding
-suppresses the carrier below 1 µV.

@@ -157,19 +157,13 @@ describe('links between any two RF coils', () => {
  * metres away, tuned by `pos` (a bare tank: linear, so the near field's
  * law shows undistorted by a detector's loading).
  */
-function sparkPair(pos, d = 0.3, tunedTransmitter = false) {
+function sparkPair(pos, d = 0.3) {
     const b = new BoardImpl(9);
-    const parts = [P('G', 'gnd', {}, ['gnd']), P('VS', 'vsource', { volts: 9 }, ['pos', 'neg']), P('RS', 'resistor', { ohms: 47 }, ['a', 'b']),
+    b.setNetlist([P('G', 'gnd', {}, ['gnd']), P('VS', 'vsource', { volts: 9 }, ['pos', 'neg']), P('RS', 'resistor', { ohms: 47 }, ['a', 'b']),
         P('S', 'switch', {}, ['a', 'b']), P('LT', 'ferrite_coil', { rodHeightM: 0 }, ['a', 'tap', 'b', 'c1', 'c2']),
-        P('LR', 'ferrite_coil', { rodHeightM: 0, linkTo: 'LT', distanceM: d }, ['a', 'tap', 'b', 'c1', 'c2']), P('TC', 'tuning_cap', { position: pos }, ['a', 'b'])];
-    const nets = [net('v', ['VS', 'pos'], ['RS', 'a']), net('c', ['RS', 'b'], ['S', 'a']), net('s', ['S', 'b'], ['LT', 'b']),
-        net('rx', ['LR', 'b'], ['TC', 'a']), net('g', ['G', 'gnd'], ['VS', 'neg'], ['LT', 'a'], ['LR', 'a'], ['TC', 'b'])];
-    if (tunedTransmitter) {
-        parts.push(P('CT', 'capacitor', { farads: 157e-12 }, ['a', 'b']));
-        nets.find(n => n.id === 's').terminals.push({ part: 'CT', terminal: 'a' });
-        nets.find(n => n.id === 'g').terminals.push({ part: 'CT', terminal: 'b' });
-    }
-    b.setNetlist(parts, nets);
+        P('LR', 'ferrite_coil', { rodHeightM: 0, linkTo: 'LT', distanceM: d }, ['a', 'tap', 'b', 'c1', 'c2']), P('TC', 'tuning_cap', { position: pos }, ['a', 'b'])],
+    [net('v', ['VS', 'pos'], ['RS', 'a']), net('c', ['RS', 'b'], ['S', 'a']), net('s', ['S', 'b'], ['LT', 'b']),
+        net('rx', ['LR', 'b'], ['TC', 'a']), net('g', ['G', 'gnd'], ['VS', 'neg'], ['LT', 'a'], ['LR', 'a'], ['TC', 'b'])]);
     b.setControl('S', 1);
     b.setBroadcast([]);
     b.setPower(true);
@@ -257,17 +251,6 @@ describe('a depletion-mode MOSFET at RF', () => {
 });
 
 describe('impulse radiation: only a driven coil radiates', () => {
-    it('tuned windings contribute through the RF network without radiating their copper-proxy current', () => {
-        const b = sparkPair(0.3, 0.3, true);
-        ms(b, 0.8);
-        const before = Math.abs(b.branchCurrent('LT', 'b'));
-        b.setControl('S', 0);
-        for (let i = 1; i <= 20; i++) ms(b, 0.8 + i * 0.001);
-        assert.ok(before > 0.1, `the tuned winding carried DC before opening: ${before} A`);
-        assert.equal(b._radio.error, null);
-        assert.equal(b._radio._events?.length ?? 0, 0, 'the two tuned coils are coupled only in the RF network');
-    });
-
     it('a pickup rod with a capacitor on its winding is no radiator: a passive tank linked to it stays at noise', () => {
         // Gap (2026-11-25, found building a mixer metal detector): the pickup
         // rod's coupling winding with a 100 nF bypass got its inductance in
