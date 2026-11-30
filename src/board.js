@@ -7548,16 +7548,20 @@ export class BoardImpl {
     return found && Number.isFinite(bound) ? bound : null;
   }
 
-  _fastestSinePeriodSec() {
+  _fastestAliasingWaveform() {
     let periodSec = Infinity;
+    let basis = null;
     for (const part of (this._solveParts ?? this.parts)) {
       if (part.kind !== 'vsource' && part.kind !== 'isource') continue;
       const { wave, freq = 1000 } = part.params ?? {};
-      if ((wave === 'sine' || wave === 'spice-sine') && Number.isFinite(freq) && freq > 0) {
-        periodSec = Math.min(periodSec, 1 / freq);
-      }
+      if (wave !== 'sine' && wave !== 'spice-sine' && wave !== 'triangle') continue;
+      if (!Number.isFinite(freq) || freq <= 0) continue;
+      const period = 1 / freq;
+      if (period >= periodSec) continue;
+      periodSec = period;
+      basis = wave === 'triangle' ? 'fast-triangle-fidelity' : 'fast-sine-fidelity';
     }
-    return periodSec;
+    return { periodSec, basis };
   }
 
   /**
@@ -7623,15 +7627,14 @@ export class BoardImpl {
         basis.push('scope-sample-grid');
       }
     }
-    // A full trial and both half trials can land on sine zero crossings
-    // when the default step spans a complete cycle. The error estimator
-    // then sees a flat source. Give fast sines at least four intervals per
-    // cycle to break the alias, without reducing the outer live quantum.
+    // Full and half trials can agree at recurring waveform phases while
+    // missing entire cycles. Sample within fast sine and triangle periods
+    // without reducing the outer live quantum.
     if (!forLiveChunk && profile.id === 'interactive-v2' && this._hasTimeVaryingSource()) {
-      const periodSec = this._fastestSinePeriodSec();
-      if (Number.isFinite(periodSec) && periodSec <= maxStepSec) {
-        maxStepSec = periodSec / 4;
-        basis.push('fast-sine-fidelity');
+      const waveform = this._fastestAliasingWaveform();
+      if (waveform.basis && waveform.periodSec <= maxStepSec) {
+        maxStepSec = waveform.periodSec / 4;
+        basis.push(waveform.basis);
       }
     }
     return { maxStepSec: Number.isFinite(maxStepSec) ? maxStepSec : null, basis };
