@@ -1,3 +1,17 @@
+## SvarDOS 386 ATA multi-sector writes — CLAIMED, 2026-11-30
+
+Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
+`a287b03fde35dc3677a86f8114b8fdba731a05a4`. Isolated branch:
+`fix/freedos-vga-ata-write`.
+
+Own the ATA inter-sector write policy in `src/experimental/ata16.js`, its
+selection by the named 386 FreeDOS VGA adapter and AT machine, and focused
+ATA/profile regressions. Keep the existing read delay and the generic
+read/write timing. The pinned Bochs BIOS checks write DRQ immediately
+after a sector, which returns BIOS status 0Ch after the first sector of
+a SvarDOS 20250427 115-sector write. Qualify the fix with the publisher
+installer and a fresh boot, and record Media Lab results separately.
+
 ## CP/M page-zero BIOS vector — CLAIMED, 2026-11-30
 
 Owner: ChatGPT Cowgol continuation requested by CrispStrobe; session
