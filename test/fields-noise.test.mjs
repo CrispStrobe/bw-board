@@ -297,6 +297,12 @@ describe('fields: noise in a loudspeaker is reported as noise', () => {
         const tone = b.buzzerTone('ep');
         assert.ok(tone.on && Math.abs(tone.hz - 400) < 1, JSON.stringify(tone));
         assert.equal(tone.noise, false, JSON.stringify(tone));
+        b.advanceTo(48_000_000n);
+        assert.equal(b.buzzerTone('ep').on, true, 'keep the tone through an uneven half-cycle');
+        b.advanceTo(55_000_000n);
+        const quiet = b.buzzerTone('ep');
+        assert.equal(quiet.on, false, 'a settled tone stops after its crossings end');
+        assert.equal(quiet.level, 0);
     });
 
     it('an amplified breakdown junction is irregular; a sine is not', () => {
