@@ -212,3 +212,18 @@ spectral content the band network does not already carry. It is not
 attempted here. (2) An envelope band cannot follow a stage whose growth rate
 is a sizable fraction of its carrier frequency. No engine change was made.
 The scenario's "steady" and "reversed" checks pass on 818e0263 as before.
+
+## Follow-up 2026-11-30
+
+Restricting impulse radiation to untuned windings brought the large-bypass
+run to 9 ms with no solver error. Its tank stayed below 1 µV and its earphone
+stayed silent. The same change prevented the off-centre keyed transmitter
+in `test/radio-envelope-bands.test.mjs` from starting. That control returned
+to passing when the established impulse path was restored in PR #800.
+
+A second prototype used the carrier-frequency integral of each linear
+current segment for tuned windings. Its radiation was bounded by the
+segment's current change. The keyed-transmitter control passed. The
+large-bypass Meissner still failed at about 1.13 ms with a 37 kV band swing
+and transient non-convergence. Both controls remain necessary for a repair
+to the RF model.
