@@ -2082,7 +2082,7 @@ export class BoardImpl {
         // failures still apply. Unbounded/static and nonreactive paths retain
         // their historical 1 ms span. Board clocks have nanosecond resolution.
         const reactiveBound = this._hasReactive() && this._needsMNA()
-          ? this._transientStepBound().maxStepSec : null;
+          ? this._transientStepBound({ forLiveChunk: true }).maxStepSec : null;
         const spanNs = reactiveBound === null ? 1_000_000n
           : BigInt(Math.max(1, Math.floor(Math.min(1e-3, reactiveBound) * 1e9)));
         const ceiling = this.timeNs + spanNs;
@@ -7548,6 +7548,18 @@ export class BoardImpl {
     return found && Number.isFinite(bound) ? bound : null;
   }
 
+  _fastestSinePeriodSec() {
+    let periodSec = Infinity;
+    for (const part of (this._solveParts ?? this.parts)) {
+      if (part.kind !== 'vsource' && part.kind !== 'isource') continue;
+      const { wave, freq = 1000 } = part.params ?? {};
+      if ((wave === 'sine' || wave === 'spice-sine') && Number.isFinite(freq) && freq > 0) {
+        periodSec = Math.min(periodSec, 1 / freq);
+      }
+    }
+    return periodSec;
+  }
+
   /**
    * Effective internal transient-step ceiling before the finite duration of a
    * particular advance is known. The profile ceiling is a trace-fidelity cap:
@@ -7559,7 +7571,7 @@ export class BoardImpl {
    *
    * @returns {{maxStepSec:number|null,basis:string[]}}
    */
-  _transientStepBound() {
+  _transientStepBound({ forLiveChunk = false } = {}) {
     const profile = this._transientAnalysisProfile;
     let maxStepSec = Infinity;
     const basis = [];
@@ -7609,6 +7621,17 @@ export class BoardImpl {
       if (ch.capture === 'sample' && (ch.type === 'voltage' || ch.currentClock === 'simulation')) {
         maxStepSec = Math.min(maxStepSec, Number(ch.intervalNs) / 1e9);
         basis.push('scope-sample-grid');
+      }
+    }
+    // A full trial and both half trials can land on sine zero crossings
+    // when the default step spans a complete cycle. The error estimator
+    // then sees a flat source. Give fast sines at least four intervals per
+    // cycle to break the alias, without reducing the outer live quantum.
+    if (!forLiveChunk && profile.id === 'interactive-v2' && this._hasTimeVaryingSource()) {
+      const periodSec = this._fastestSinePeriodSec();
+      if (Number.isFinite(periodSec) && periodSec <= maxStepSec) {
+        maxStepSec = periodSec / 4;
+        basis.push('fast-sine-fidelity');
       }
     }
     return { maxStepSec: Number.isFinite(maxStepSec) ? maxStepSec : null, basis };
