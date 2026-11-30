@@ -17,7 +17,7 @@ on the old pin and DRQ (58h) on the corrected named profile. Both initial
 and late ATA mounts pass, along with delayed read, generic multi-sector
 write, and HDD export tests. Focused local run: 59 passed.
 
-## CP/M page-zero BIOS vector — CLAIMED, 2026-11-30
+## CP/M page-zero BIOS vector — DONE CANDIDATE, 2026-11-30
 
 Owner: ChatGPT Cowgol continuation requested by CrispStrobe; session
 `9524347e1126`. Base: `15cabf4d54bc55e0aaa4fa58eaf7e4d15d0063dc`.
@@ -26,7 +26,7 @@ worktree: `/tmp/bw-board-cpm-vector-9524347e1126`; one implementation worker.
 
 Own only `roms/cpm/bios.asm`, its rebuilt `bios.bin` and `bios-vdp.bin`,
 `test/cpm-bios-vectors.test.mjs`, a scoped `roms/cpm/PROVENANCE` note, and this
-ownership entry. The boot code currently writes the WBOOT implementation
+ownership entry. The previous boot code wrote the WBOOT implementation
 address into page zero. CP/M specifies the WBOOT jump-table entry; programs
 derive subsequent console entries from that vector. A new authored COM
 witness reproduces the wrong indirect calls on the unchanged pinned BIOS.
@@ -37,6 +37,18 @@ original vector. Preserve the existing CP/M and VDP execution suites.
 Rebuild with Pasmo 0.5.3 and retain source/binary correspondence. The original
 CP/M 2.2 Operating System Manual, sections 6.6 and 6.9, is the contract:
 https://www.cpm.z80.de/manuals/archive/cpm22htm/ch6.htm .
+
+Claim [PR #813](https://github.com/CrispStrobe/bw-board/pull/813) merged at
+`7984c6a42fc804de356027f5a4caa2cbb11b993f` before implementation. The BIOS now
+publishes its existing WBOOT jump-table slot. Both variants were rebuilt with
+Pasmo 0.5.3; each binary changes exactly one immediate-operand byte without
+moving code or data. Four authored regressions pass for the serial and VDP
+variants, including actual derived CONIN/CONOUT calls, seven-bit input, and
+cold/warm vector preservation. Restoring the original operand in each rebuilt
+variant makes all four fail at the intended vector/echo assertions. The four
+existing CP/M and VDP execution checks also pass: eight tests, zero skips.
+Hosted qualification and upstream landing remain pending; no consumer adoption
+is claimed by this local result.
 
 No CPU implementation, unrelated device, guest application fixture, workflow
 or consumer-pin changes are owned. Publish the claim before implementation;
