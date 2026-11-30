@@ -245,3 +245,10 @@ detector swing and ~1.057 kHz repetition. Run the keyed off-centre transmitter
 and the untuned switched-coil controls alongside them. A carrier-resolved
 solve of the coupled windings, transistor and detector is a reference for
 separating real feedback from energy the impulse path introduces.
+
+With the accepted-segment integral and ordered event queue, the redesigned
+circuit starts steadily with the small bypass. From power-on, live chunks
+of 40 µs and 100 µs give 8.587–8.590 V at the tank after 1.5 ms, with a
+quiet earphone. The old slope-corner path failed before 0.4 ms on both
+partitions. The large-bypass case can still fail during a burst, and the
+earlier 2%-coupling reference still has the separate bias-coupling defect.

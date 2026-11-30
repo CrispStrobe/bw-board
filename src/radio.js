@@ -1757,18 +1757,14 @@ export class RadioFrontEnd {
      * A coil's time-domain current radiates what it has at RF into the coil
      * it is linked to (the near field, M = k·√(L1·L2)): a button dumping a
      * capacitor through a rod, a transistor chopping its current. The EMF in
-     * each winding of the OTHER coil is M·di/dt. The transient solve knows the
-     * current as a piecewise-linear waveform; its Fourier content at a band's
-     * ω is, summed by parts, Σ_k Δs_k·e^{−jωt_k}/(jω)² · jω over its CORNERS
-     * (Δs_k the change of slope at t_k): a smooth audio current, whose slope
-     * changes by s″·dt per step, radiates nothing worth counting, a step does
-     * — and a step is broadband, so it rings every tuned band at once (the
-     * spark transmitter heard at every setting of the dial). Each corner is an
-     * impulse of envelope area 2·M·Δs·e^{−jωt_k}/(jω) on the receiving
-     * windings, given to the band at its next substep (one accepted step
-     * late at most, far inside a tank's envelope time 2Q/ω). A coil does not
-     * radiate into itself here: its own tank sees its own current through the
-     * network already.
+     * each winding of the other coil is M·di/dt. The transient solve knows the
+     * current as a piecewise-linear waveform. Integrating the EMF of each
+     * accepted segment in the band's rotating frame gives envelope area
+     * 2·M·Δi·sinc(ω·dt/2)·exp(−jω·tc), with tc at the segment midpoint.
+     * Each segment's area is bounded by its current change. Emitting slope
+     * corners separately instead relied on impulses cancelling at the same
+     * time, which variable steps could split and turn into a false RF burst.
+     * A coil's own tank sees its current through the band network.
      */
     _radiate(tSec, solution) {
         const links = this.coupled.filter(c => c.owner && new Set(c.owner).size > 1);
@@ -1777,54 +1773,48 @@ export class RadioFrontEnd {
         for (const c of links) {
             const i = c.windingIds.map(id => solution?.branchCurrents?.get(id)?.get('a') ?? 0);
             const st = this._rad.get(c);
-            if (!st) { this._rad.set(c, { t: tSec, i, s: null }); continue; }
+            if (!st) { this._rad.set(c, { t: tSec, i }); continue; }
             const dt = tSec - st.t;
             if (!(dt > 0)) continue;
-            const sl = i.map((x, w) => (x - st.i[w]) / dt);
-            if (st.s) {
-                const ds = sl.map((x, w) => x - st.s[w]);
-                if (ds.some(x => x !== 0)) {
-                    // Kept on the front end, not on a band: a refresh may
-                    // replace the bands between now and their next substep,
-                    // and a corner lost from a pair that nearly cancels would
-                    // leave the other one ringing alone.
-                    const events = this._events;
-                    events.push({ c, ds, tc: st.t });
-                    if (events.length - this._eventHead > 64) {
-                        const cutoff = tSec - 2e-3;
-                        while (events[this._eventHead]?.tc <= cutoff) this._eventHead++;
-                        if (this._eventHead >= 64 && this._eventHead * 2 >= events.length) {
-                            this._events = events.slice(this._eventHead);
-                            this._eventOffset += this._eventHead;
-                            this._eventHead = 0;
-                        }
+            const delta = i.map((x, w) => x - st.i[w]);
+            const events = this._events;
+            if (delta.some(x => x !== 0)) {
+                events.push({ c, delta, dt, tc: (st.t + tSec) / 2 });
+                if (events.length - this._eventHead > 64) {
+                    const cutoff = tSec - 2e-3;
+                    while (events[this._eventHead]?.tc <= cutoff) this._eventHead++;
+                    if (this._eventHead >= 64 && this._eventHead * 2 >= events.length) {
+                        this._events = events.slice(this._eventHead);
+                        this._eventOffset += this._eventHead;
+                        this._eventHead = 0;
                     }
                 }
             }
-            st.t = tSec; st.i = i; st.s = sl;
+            st.t = tSec; st.i = i;
         }
     }
 
-    /** A radiated corner's impulse area as a Norton vector of `band` (A·s), or null. */
+    /** A radiated segment's envelope area as a Norton vector of `band` (A·s), or null. */
     _kickVector(band, e) {
-        const { c, ds, tc } = e;
+        const { c, delta, dt, tc } = e;
         if (!this._sys || !band.X) return null;
         const wins = this._sys.windings.filter(x => x.c === c);
         if (!wins.length) return null;
         const L = c.part.params.L;
         const K = L.length;
         const w = band.omega;
-        // EMF area per winding: 2·Σ_m M·Δs_m/ω · (−j)·e^{−jωt_c}.
+        const halfPhase = w * dt / 2;
+        const sinc = DMath.sin(halfPhase) / halfPhase;
         const ph = -w * tc;
         const c0 = DMath.cos(ph), s0 = DMath.sin(ph);
         const Er = new Float64Array(K), Ei = new Float64Array(K);
         let any = false;
         for (let k = 0; k < K; k++) {
             let a = 0;
-            for (let m = 0; m < K; m++) if (c.owner[k] !== c.owner[m] && ds[m]) a += L[k][m] * ds[m];
+            for (let m = 0; m < K; m++) if (c.owner[k] !== c.owner[m] && delta[m]) a += L[k][m] * delta[m];
             if (!a) continue;
-            a *= 2 / w;
-            Er[k] = a * s0; Ei[k] = -a * c0;
+            a *= 2 * sinc;
+            Er[k] = a * c0; Ei[k] = a * s0;
             any = true;
         }
         if (!any) return null;
@@ -2948,9 +2938,9 @@ class RfBand {
                 // Radiated impulses (_kick) whose instant falls in this
                 // substep: their area spread over it.
                 const hNow = H_UNIT * DMath.pow(2, k);
-                // Accepted circuit times order the corners, including ties
+                // Accepted circuit times order the segments, including ties
                 // from multiple linked coils. A surviving band resumes at
-                // its first unapplied corner even after queue compaction.
+                // its first unapplied segment even after queue compaction.
                 // Newly created bands only see the last 20 µs before birth.
                 const events = r._events;
                 let next = Math.max(r._eventHead, this._nextEvent - r._eventOffset);
