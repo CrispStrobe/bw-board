@@ -93,9 +93,13 @@ export function createI80386Adapter(opts = {}) {
     throw new Error(`unknown 386 adapter profile: ${opts.profile}`);
   const config = opts.config ?? (opts.profile === 'freedos-vga'
     ? browserFreeDosVgaConfig() : PCAT80386_EXPERIMENTAL);
+  // The bundled Bochs BIOS polls for read readiness but expects write DRQ
+  // immediately after each sector of a PIO write.
+  const immediateWriteDrq = opts.profile === 'freedos-vga';
   const machine = new ExperimentalI80386ATMachine(config, {
     ataImage: opts.ataImage, ataGeometry: opts.ataGeometry,
     ataIntersectorDelayCycles: opts.ataIntersectorDelayCycles,
+    ataImmediateWriteDrq: immediateWriteDrq,
     onInterrupt: opts.onInterrupt, onPortAccess: opts.onPortAccess,
   });
   let board = null;
@@ -143,7 +147,11 @@ export function createI80386Adapter(opts = {}) {
       if (!machine.ata) {
         const geometry = { heads: 4, sectors: 17, cylinders: image.length / (4 * 17 * 512) };
         if (!Number.isInteger(geometry.cylinders)) throw new Error('ATA image size is not divisible by the default 4x17 geometry');
-        machine.ata = new ExperimentalATA16(image, geometry, { onIRQ: active => machine.chips.pic2?.setIRQ(6, active ? 1 : 0), intersectorDelayCycles: 8192 });
+        machine.ata = new ExperimentalATA16(image, geometry, {
+          onIRQ: active => machine.chips.pic2?.setIRQ(6, active ? 1 : 0),
+          intersectorDelayCycles: 8192,
+          immediateWriteDrq,
+        });
         machine.attachDevice('ata', machine.ata);
         return;
       }

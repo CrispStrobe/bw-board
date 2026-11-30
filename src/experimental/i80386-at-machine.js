@@ -112,6 +112,7 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
           else this.chips.pic2?.setIRQ(6, active ? 1 : 0);
         },
         intersectorDelayCycles: hooks.ataIntersectorDelayCycles ?? 8192,
+        immediateWriteDrq: hooks.ataImmediateWriteDrq,
         slaveImage: hooks.ataSlaveImage,
       });
       this.attachDevice('ata', this.ata);

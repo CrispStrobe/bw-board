@@ -18,6 +18,7 @@ export class ExperimentalATA16 {
   constructor(image, {cylinders, heads, sectors}, {
     onIRQ = null,
     intersectorDelayCycles = 8192,
+    immediateWriteDrq = false,
     slaveImage = null,
   } = {}) {
     if (!(image instanceof Uint8Array)) throw new Error('ATA image must be a Uint8Array');
@@ -37,6 +38,7 @@ export class ExperimentalATA16 {
     if (!Number.isInteger(intersectorDelayCycles) || intersectorDelayCycles < 1)
       throw new Error('ATA inter-sector delay must be a positive integer');
     this.intersectorDelayCycles = intersectorDelayCycles;
+    this.immediateWriteDrq = immediateWriteDrq;
     this.reset();
   }
 
@@ -117,6 +119,7 @@ export class ExperimentalATA16 {
     this._intersector = direction;
     this._intersectorRemaining = this.intersectorDelayCycles;
     this.status = STATUS_BSY;
+    if (direction === 'write' && this.immediateWriteDrq) this._completeIntersector();
   }
 
   _completeIntersector() {
