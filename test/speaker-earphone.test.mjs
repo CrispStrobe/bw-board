@@ -78,6 +78,31 @@ describe('speaker: sound follows the coil current', () => {
         close(run(1, 300).hz, 300, 3, 'a 300 Hz drive');
     });
 
+    for (const [kind, params] of [['speaker', {}], ['earphone', {}], ['earphone', {type: 'crystal'}]]) {
+        it(`a ${params.type || 'moving-coil'} ${kind} measures a new note after silence`, () => {
+            const hz = 500;
+            const b = drive(kind, params, {wave: 'sine', freq: hz, amplitude: 1});
+            b.advanceTo(25_000_000n);
+            close(b.buzzerTone('SPK').hz, hz, 8, 'first note');
+            b.setPartParam('SIG', 'amplitude', 0);
+            b.advanceTo(65_000_000n);
+            assert.equal(b.buzzerTone('SPK').on, false);
+
+            b.setPartParam('SIG', 'amplitude', 1);
+            for (let t = 65_500_000n; t <= 74_000_000n; t += 500_000n) {
+                b.advanceTo(t);
+                const tone = b.buzzerTone('SPK');
+                if (tone.on) {
+                    close(tone.hz, hz, 50, 'restarted note');
+                    assert.equal(tone.noise, false);
+                }
+            }
+            assert.equal(b.buzzerTone('SPK').on, true);
+            b.advanceTo(82_000_000n);
+            close(b.buzzerTone('SPK').hz, hz, 8, 'settled note');
+        });
+    }
+
     it('a steady DC through the coil makes no sound', () => {
         const b = drive('speaker', {}, { volts: 1 });
         b.advanceTo(40_000_000n);
