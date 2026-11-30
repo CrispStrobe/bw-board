@@ -66,6 +66,7 @@ export function bindPanelToBoard(panel, board) {
   // showed nothing forever (owner report, 2026-08-25). Polled like the
   // variable pump; the change hash keeps an idle screen free.
   const shown = new Map();
+  const videoShown = new WeakMap();
   function pumpDisplays() {
     for (const w of panel.getWidgets()) {
       if (!w.binding || w.binding.target !== 'part' || !DISPLAYS.has(w.type)) continue;
@@ -93,11 +94,17 @@ export function bindPanelToBoard(panel, board) {
       } else if (w.type === 'simplevga' && typeof st.videoFrame === 'function' &&
                  typeof panel.setVgaFrame === 'function') {
         const frame = st.videoFrame();
-        const generation = frame && frame.frame;
-        if (frame && shown.get(w.name) !== generation) {
-          shown.set(w.name, generation);
-          panel.setVgaFrame(w.name, frame);
-        }
+        if (!frame) continue;
+        const { frame: generation, width, height } = frame;
+        const signal = frame.signal !== false;
+        const { partId } = w.binding;
+        const previous = videoShown.get(w);
+        // Register writes can change the picture geometry or signal before
+        // the next video interrupt increments the frame counter.
+        if (typeof generation === 'number' && previous?.generation === generation && previous.partId === partId &&
+            previous.width === width && previous.height === height && previous.signal === signal) continue;
+        panel.setVgaFrame(w.name, frame);
+        videoShown.set(w, { generation, partId, width, height, signal });
       }
     }
     // PIN-bound numeric displays: mirror a board pin's DIGITAL LEVEL (1/0).
