@@ -1315,7 +1315,9 @@ export class RadioFrontEnd {
         this._lastBandAmp = null;
         this._rand = mulberry32(NOISE_SEED);
         this._rad = null;
-        this._events = null;
+        this._events = [];
+        this._eventHead = 0;
+        this._eventOffset = 0;
         this.error = null;
         this.refreshes = 0;
         this.scans = 0;
@@ -1786,8 +1788,17 @@ export class RadioFrontEnd {
                     // replace the bands between now and their next substep,
                     // and a corner lost from a pair that nearly cancels would
                     // leave the other one ringing alone.
-                    (this._events ??= []).push({ c, ds, tc: st.t });
-                    if (this._events.length > 64) this._events = this._events.filter(e => e.tc > tSec - 2e-3);
+                    const events = this._events;
+                    events.push({ c, ds, tc: st.t });
+                    if (events.length - this._eventHead > 64) {
+                        const cutoff = tSec - 2e-3;
+                        while (events[this._eventHead]?.tc <= cutoff) this._eventHead++;
+                        if (this._eventHead >= 64 && this._eventHead * 2 >= events.length) {
+                            this._events = events.slice(this._eventHead);
+                            this._eventOffset += this._eventHead;
+                            this._eventHead = 0;
+                        }
+                    }
                 }
             }
             st.t = tSec; st.i = i; st.s = sl;
@@ -2632,6 +2643,7 @@ class RfBand {
         this.hist = [];
         this._tUnstable = -Infinity;
         this._born = tSec;
+        this._nextEvent = 0;
     }
 
     configure(hz, members, stations, tSec) {
@@ -2936,12 +2948,18 @@ class RfBand {
                 // Radiated impulses (_kick) whose instant falls in this
                 // substep: their area spread over it.
                 const hNow = H_UNIT * DMath.pow(2, k);
-                this._applied ??= new WeakSet();
-                // (A band created after a corner takes it only if it was born
-                // within 20 µs of it: the refresh that the switching itself
-                // triggered.)
-                const due = (r._events ?? []).filter(e => e.tc <= this.t + hNow && e.tc >= this._born - 20e-6 && !this._applied.has(e));
-                const vecs = due.map(e => r._kickVector(this, e)).filter(Boolean);
+                // Accepted circuit times order the corners, including ties
+                // from multiple linked coils. A surviving band resumes at
+                // its first unapplied corner even after queue compaction.
+                // Newly created bands only see the last 20 µs before birth.
+                const events = r._events;
+                let next = Math.max(r._eventHead, this._nextEvent - r._eventOffset);
+                while (events[next]?.tc < this._born - 20e-6) next++;
+                const vecs = [];
+                while (events[next]?.tc <= this.t + hNow) {
+                    const vector = r._kickVector(this, events[next++]);
+                    if (vector) vecs.push(vector);
+                }
                 const src = vecs.length ? (t) => {
                     const J = this._source(t);
                     for (const q of vecs) for (let i = 0; i < J.re.length; i++) { J.re[i] += q.re[i] / hNow; J.im[i] += q.im[i] / hNow; }
@@ -2971,7 +2989,7 @@ class RfBand {
                 else this.k = k;
                 this.X = { re: res.re, im: res.im };
                 this.t = res.t;
-                for (const e of due) this._applied.add(e);
+                this._nextEvent = r._eventOffset + next;
                 let peak = 0;
                 for (const p of v1) { const m = Math.hypot(p[0], p[1]); if (!(m <= peak)) peak = m; }
                 if (!(peak < RF_RUNAWAY_VOLTS)) { this._refuse(`its swing ran away (${peak.toExponential(2)} V at ${(this.t * 1e3).toFixed(4)} ms)`); return; }
