@@ -2485,7 +2485,7 @@ export class RadioFrontEnd {
     }
 
     /** Per port at time t: Σ_b ln I0(A_b/nVt) and Σ_b A_b². */
-    _ports(tSec) {
+    _ports(tSec, advance = true) {
         const c = this._portCache;
         if (c.t === tSec) return c;
         if (this._assembling > 0) {
@@ -2496,14 +2496,14 @@ export class RadioFrontEnd {
         const K = this._sys?.K ?? 0;
         const L = new Float64Array(K), A2 = new Float64Array(K);
         if (K) {
-            this._advance(tSec);
+            if (advance) this._advance(tSec);
             const add = (a, A) => {
                 if (!(A > 0)) return;
                 L[a] += lnI0(A / this._sys.portOwner[a].nVt);
                 A2[a] += A * A;
             };
             for (const b of this._bands) {
-                const vp = b.portsAt(tSec);
+                const vp = b.portsAt(tSec, advance);
                 for (let a = 0; a < K; a++) add(a, Math.hypot(vp[a][0], vp[a][1]));
             }
             for (const st of this._static) {
@@ -2512,6 +2512,7 @@ export class RadioFrontEnd {
                 for (let a = 0; a < K; a++) add(a, m * Math.hypot(st.H[a][0], st.H[a][1]));
             }
         }
+        if (!advance) return { t: tSec, L, A2 };
         c.t = tSec; c.L = L; c.A2 = A2;
         return c;
     }
@@ -2564,6 +2565,12 @@ export class RadioFrontEnd {
 
     report(tSec) {
         const st = this._stationList ?? this.allStations();
+        // Do not add points to the RF bands' history from an instrument read.
+        const ports = this._sys ? this._ports(tSec, false) : null;
+        const envelopes = new Map();
+        this._sys?.portOwner.forEach(({ d }, a) => {
+            if (!envelopes.has(d)) envelopes.set(d, Math.sqrt(ports.A2[a]));
+        });
         return {
             stations: st.map(s => ({ ...s })),
             refreshes: this.refreshes,
@@ -2574,8 +2581,7 @@ export class RadioFrontEnd {
             bands: this._bands.map(b => ({ hz: b.hz, stations: b.members.map(k => st[k]?.id), substepSec: H_UNIT * DMath.pow(2, b.k),
                 products: (b.products ?? []).map(t => (t.type === 'harm' ? `${t.k}×${(t.p.hz / 1e3).toFixed(1)} kHz`
                     : `${(t.p.hz / 1e3).toFixed(1)} ${t.sign === 1 ? '+' : '−'} ${(t.q.hz / 1e3).toFixed(1)} kHz`)) })),
-            detectors: this.detectors.map((d, i) => {
-                const drive = this._sys ? this.junctionDrive(i, tSec) : null;
+            detectors: this.detectors.map(d => {
                 return {
                     id: d.partId, kind: d.kind,
                     carriers: st.map((s, k) => {
@@ -2583,7 +2589,7 @@ export class RadioFrontEnd {
                         const a = m?.get(d.nets[0]) ?? [0, 0], b = m?.get(d.nets[1]) ?? [0, 0];
                         return { id: s.id, hz: s.hz, volts: Math.hypot(a[0] - b[0], a[1] - b[1]) };
                     }),
-                    envelope: drive?.[0]?.A ?? 0,
+                    envelope: envelopes.get(d) ?? 0,
                 };
             }),
         };
@@ -2980,17 +2986,17 @@ class RfBand {
      * Port swing magnitudes at t: a C¹ (Catmull–Rom) interpolation of the
      * magnitudes on the integrator's grid, so the rectified current the
      * transient solve sees is smooth in time (a kink at every substep would
-     * make its step controller crawl). One substep of look-ahead.
+     * make its step controller crawl). The solver can look ahead one
+     * substep. Readouts interpolate the points already available.
      */
-    portsAt(tSec) {
-        let h = this.hist;
-        if (h.length && h[h.length - 1].t > tSec && h.length >= 2) {
-            // ensure one point beyond the bracket
-            let j = h.length - 1;
-            while (j > 0 && h[j - 1].t >= tSec) j--;
-            if (j === h.length - 1) this._stepOnce();
-        } else this._stepOnce();
-        h = this.hist;
+    portsAt(tSec, lookAhead = true) {
+        if (lookAhead) {
+            const h = this.hist;
+            // One point after the interpolation bracket supplies its tangent.
+            const previous = h[h.length - 2];
+            if (!previous || previous.t < tSec) this._stepOnce();
+        }
+        const h = this.hist;
         let i = h.length - 1;
         while (i > 0 && h[i - 1].t >= tSec) i--;
         if (i === 0) return h[0].vp.map(p => [Math.hypot(p[0], p[1]), 0]);

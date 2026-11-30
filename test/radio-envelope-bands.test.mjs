@@ -184,6 +184,26 @@ describe('radio bands: oscillation', () => {
         close(swing(meissner()), amp, 1e-9, 'deterministic');
     });
 
+    it('reading a live RF report leaves the envelope solver state alone', () => {
+        const b = meissner();
+        ms(b, 2);
+        const radio = b._radio;
+        const now = Number(b.getTime()) / 1e9;
+        radio.refresh(b, now, b._mnaCache);
+        const cache = { ...radio._portCache };
+        const times = radio._bands.map(band => band.t);
+        const histories = radio._bands.map(band => band.hist.length);
+        const substeps = radio.substeps;
+        const report = b.radioReport();
+        assert.ok(report.detectors.some(detector => detector.envelope > 0), 'a running oscillator has measurable RF');
+        assert.deepEqual(b.radioReport(), report);
+        assert.deepEqual(radio._portCache, cache);
+        assert.deepEqual(radio._bands.map(band => band.t), times);
+        assert.deepEqual(radio._bands.map(band => band.hist.length), histories);
+        assert.equal(radio.substeps, substeps);
+        assert.equal(b.radioFailure(), null);
+    });
+
     it('the tank capacitor is an RF part: not in the time-domain solve, so an oscillator stays cheap', () => {
         // Gap found building the AM transmitter: a capacitor across a winding
         // (whose time-domain view is its copper resistance) is a

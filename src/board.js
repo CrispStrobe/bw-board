@@ -3735,6 +3735,11 @@ export class BoardImpl {
     return this._radio ? this._radio.report(Number(this.timeNs) / 1e9) : null;
   }
 
+  /** Latched failure of the RF solver while the board is powered. */
+  radioFailure() {
+    return this.powered ? this._radio?.error ?? null : null;
+  }
+
   /**
    * Per-station RF voltage (V peak) at a net from the last RF solve, e.g.
    * the top of the tuned circuit; null without an antenna or before the
@@ -6368,11 +6373,12 @@ export class BoardImpl {
     if (!this.powered) return warnings;
 
     // An RF band the radio front end had to stop (src/radio.js RfBand._refuse).
-    if (this._radio?.error) {
+    const rfFailure = this.radioFailure();
+    if (rfFailure) {
       warnings.push({
         severity: 'danger',
         type: 'rf-refused',
-        message: `Radio front end: ${this._radio.error}. The RF there is not simulated from that point on.`,
+        message: `Radio front end: ${rfFailure}. The RF there is not simulated from that point on.`,
       });
     }
 
