@@ -263,15 +263,15 @@ const AUDIO_PERIODS = 4;
  * periods repeat (≈ 0); noise crosses at random intervals (≈ 0.5 and more).
  * @param {bigint[]} edges alternating crossing times
  */
-function edgeIrregularity(edges) {
-  if (!edges || edges.length < 7) return 0;
+function transducerTiming(edges) {
   const periods = [];
   const start = Math.max(0, edges.length - (2 * AUDIO_PERIODS + 1));
   for (let i = start + 2; i < edges.length; i++) periods.push(Number(edges[i] - edges[i - 2]));
+  const longestPeriodNs = Math.max(0, ...periods);
+  if (periods.length < 5 || longestPeriodNs === 0) return { longestPeriodNs, irregularity: 0 };
   const mean = periods.reduce((a, b) => a + b, 0) / periods.length;
-  if (!(mean > 0)) return 0;
   const sd = Math.sqrt(periods.reduce((a, b) => a + (b - mean) ** 2, 0) / periods.length);
-  return sd / mean;
+  return { longestPeriodNs, irregularity: sd / mean };
 }
 /** Above this irregularity a transducer's sound is reported as noise. */
 const NOISE_IRREGULARITY = 0.25;
@@ -3697,9 +3697,14 @@ export class BoardImpl {
     const rms = state.rms ?? 0;
     const level = Math.min(1, card.crystal ? rms : rms / card.ratedAmps);
     const tone = this._piezoTone(state._edges);
-    const irregularity = tone.on ? edgeIrregularity(state._edges) : 0;
-    return { ...tone, level: tone.on ? level : 0, amps: card.crystal ? 0 : rms,
-      irregularity, noise: irregularity > NOISE_IRREGULARITY };
+    const amps = card.crystal ? 0 : rms;
+    const quiet = { hz: 0, on: false, level: 0, amps, irregularity: 0, noise: false };
+    if (!tone.on) return quiet;
+    const { longestPeriodNs, irregularity } = transducerTiming(state._edges);
+    // Allow two of the longest recent full periods so uneven pulses and
+    // noise can keep playing through gaps that are normal for that signal.
+    if (Number(this.timeNs - state._edges.at(-1)) > 2 * longestPeriodNs) return quiet;
+    return { ...tone, level, amps, irregularity, noise: irregularity > NOISE_IRREGULARITY };
   }
 
   /**
