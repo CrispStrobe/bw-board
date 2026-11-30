@@ -6,7 +6,7 @@
  */
 
 import { registerDevice } from '../devices.js';
-import { expiredAudioCrossings } from '../transducers.js';
+import { recordAudioCrossing } from '../transducers.js';
 import { rose } from './edge-detect.js';
 
 const R_OUT = 50;
@@ -241,15 +241,7 @@ export function registerDigitalICs() {
           if (nsPrev !== null && nsPrev < ns && (vPrev - threshold) * (v - threshold) < 0) {
             at = nsPrev + (ns - nsPrev) * (threshold - vPrev) / (v - vPrev);
           }
-          const edge = BigInt(Math.round(at));
-          if (expiredAudioCrossings(state._edges, edge)) {
-            // This first crossing can be the switching transient at onset.
-            // Start measuring with the oscillation that follows it.
-            state._edges.length = 0;
-          } else {
-            state._edges.push(edge);
-            if (state._edges.length > 16) state._edges.shift();
-          }
+          recordAudioCrossing(state._edges, BigInt(Math.round(at)));
         }
         state._level = level;
       }

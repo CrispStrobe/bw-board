@@ -74,6 +74,17 @@ export function expiredAudioCrossings(edges, timeNs, timing) {
     return edges.length >= 3 && Number(age) > 2 * (timing ?? transducerTiming(edges)).longestPeriodNs;
 }
 
+/** Record a crossing, returning the previous train's gap limit when it expires. */
+export function recordAudioCrossing(edges, edge) {
+    const timing = transducerTiming(edges);
+    if (expiredAudioCrossings(edges, edge, timing)) {
+        edges.length = 0;
+        return 2 * timing.longestPeriodNs;
+    }
+    edges.push(edge);
+    if (edges.length > 16) edges.shift();
+    return null;
+}
 
 /** Coil resistance and rated current for a transducer part. */
 export function transducerCard(part) {
@@ -175,7 +186,7 @@ export function coneSignal(card, read, emf = 0) {
 /** Device state for the tone tracker. */
 export function initToneTracker() {
     return { drives: {}, _lastX: 0, _lastNs: null, _lo: 0, _hi: 0, _level: 0, _edges: [],
-        _mean: 0, _msq: 0, rms: 0 };
+        _restartGapNs: 0, _mean: 0, _msq: 0, rms: 0 };
 }
 
 const RMS_TAU_S = 0.02;
@@ -224,8 +235,15 @@ export function trackTone(state, x, ns, minSwing) {
             if (nsPrev !== null && nsPrev < ns && (xPrev - threshold) * (x - threshold) < 0) {
                 at = nsPrev + (ns - nsPrev) * (threshold - xPrev) / (x - xPrev);
             }
-            state._edges.push(BigInt(Math.round(at)));
-            if (state._edges.length > 16) state._edges.shift();
+            const edge = BigInt(Math.round(at));
+            const edges = state._edges;
+            if (edges.length === 1 && state._restartGapNs) {
+                // A bias transient can leave a single crossing before oscillation begins.
+                if (edge - edges[0] > state._restartGapNs) edges.length = 0;
+                state._restartGapNs = 0;
+            }
+            const restartGapNs = recordAudioCrossing(edges, edge);
+            if (restartGapNs !== null) state._restartGapNs = restartGapNs;
         }
         state._level = level;
     }
