@@ -1,4 +1,4 @@
-## XT firmware POST wiring — CLAIM, 2026-12-01
+## XT firmware POST wiring — DONE CANDIDATE, 2026-12-01
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
 `85a8a1a0`. Implementation branch: `fix/xt-firmware-post`.
@@ -9,6 +9,19 @@ and PIT-to-DMA refresh wiring for an explicit firmware profile, plus focused
 CGA and keyboard behavior with the pinned GLaBIOS 0.4.2 XT release. Preserve
 existing machine presets and media routes. Brickwright adoption and exact
 media qualification are separate changes.
+
+Claim #825 landed before source edits. The opt-in XT profile supplies both
+switch banks, drives PIT channel 1 into DMA channel 0, and returns keyboard
+BAT through the enabled PPI latch after a long clock hold. The original XT
+profile continues to use its existing wiring. One-byte PIT programming now
+clears the old other byte, which otherwise left the GLaBIOS refresh
+divisor near 30,000 instead of 18.
+
+126 focused controls passed. The pinned upstream GLaBIOS 0.4.2 8X ROM booted
+the Media Lab fixture directly with neither its Key nor DMA POST warning
+and no host key to advance POST. INT 13h read the second sector and the guest
+echoed three host keys using INT 16h and INT 10h. Hosted qualification and
+downstream adoption remain pending.
 
 ## xv6 CLI filesystem export — DONE candidate, 2026-12-01
 

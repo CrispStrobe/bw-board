@@ -196,10 +196,10 @@ class Counter {
 
     writeData(val) {
         if (this.rw === 1) {
-            this.reload = (this.reload & 0xff00) | val;
+            this.reload = val;
             this.armed = true;
         } else if (this.rw === 2) {
-            this.reload = (this.reload & 0x00ff) | (val << 8);
+            this.reload = val << 8;
             this.armed = true;
         } else if (this.rw === 3) {
             if (this.rwPhase === 0) {

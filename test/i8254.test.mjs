@@ -172,6 +172,19 @@ test('rw=2 writes/reads only MSB', () => {
     assert.equal(t.read(0), 0);   // MSB: (250 >> 8) = 0
 });
 
+test('single-byte programming clears the other byte of a previous divisor', () => {
+    const t = pit();
+    t.write(3, 0x74);  // counter 1, two-byte mode 2
+    t.write(1, 0x74);
+    t.write(1, 0x74);
+    t.write(3, 0x54);  // LSB-only refresh divisor
+    t.write(1, 18);
+    assert.equal(t.counters[1].ce, 18);
+    t.write(3, 0x64);  // MSB-only divisor
+    t.write(1, 2);
+    assert.equal(t.counters[1].ce, 512);
+});
+
 test('count of zero means 65536 (0x10000)', () => {
     const t = pit();
     t.write(3, 0x30);

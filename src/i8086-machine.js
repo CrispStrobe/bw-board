@@ -46,6 +46,7 @@ import {
 } from './machine-checkpoint.js';
 import { installI8086RamWordAccess } from './i8086-ram-words.js';
 import { I8255 } from './i8255.js';
+import { XTFirmwareIO } from './xt-firmware-io.js';
 import { NS16C550 } from './ns16c550.js';
 import { MC6850 } from './mc6850.js';
 import { I8254 } from './i8254.js';
@@ -290,6 +291,9 @@ export const PCXT8086 = Object.freeze({
         { kind: 'cga', name: 'cga1', at: 0x3d0 },                      // CGA at 3D0-3DFh (text page at B800:0000)
     ],
 });
+
+/** Functional XT motherboard wiring for externally supplied firmware. */
+export const PCXT8086_FIRMWARE = Object.freeze({...PCXT8086, xtFirmware: true});
 
 /** Opt-in, bounded original-AT device profile; it is not a complete PC/AT. */
 export const PCAT80286 = Object.freeze({
@@ -1099,6 +1103,17 @@ export class I8086Machine {
         // uses and which would then double-fire against 'irq'/'nmi'.
         this.cpu.onInterrupt = (ev) => { if (this.hooks.onInterrupt) this.hooks.onInterrupt(ev); };
         if (config.fastWords !== false && this.cpuBackend === 'default') installI8086RamWordAccess(this);
+        if (config.xtFirmware) {
+            const {ppi1, pit1, dma1} = this.chips;
+            if (!(ppi1 instanceof I8255 && pit1 instanceof I8254 && dma1 instanceof I8237 && this._pic)) {
+                throw new Error('XT firmware wiring requires the XT PPI, PIT, DMA and PIC');
+            }
+            this._xtFirmware = this.attachDevice('xt-firmware-io', new XTFirmwareIO({
+                ppi: ppi1, pit: pit1, dma: dma1, clockHz: this.clockHz,
+                setIRQ1: active => this._pic.setIRQ(1, active ? 1 : 0),
+                readByte: address => this._read(address)
+            }));
+        }
     }
 
     /**
@@ -1304,9 +1319,13 @@ export class I8086Machine {
                 // The clear happens on the RISING edge — a program that sets bit 7
                 // and leaves it there has still acknowledged — so edge, not level.
                 if (w.chip === this._kbdPpi && reg === 1 && this._pic) {
-                    const hi = (val & 0x80) !== 0;
-                    if (hi && !this._kbdStrobe) this._pic.setIRQ(1, 0);
-                    this._kbdStrobe = hi;
+                    if (this._xtFirmware) {
+                        this._xtFirmware.writeControl(val);
+                    } else {
+                        const hi = (val & 0x80) !== 0;
+                        if (hi && !this._kbdStrobe) this._pic.setIRQ(1, 0);
+                        this._kbdStrobe = hi;
+                    }
                 }
                 break;
             }
@@ -1388,6 +1407,7 @@ export class I8086Machine {
             if(channel===(config.refreshChannel??1))system.setRefresh(level);
             if(channel===2)system.setTimer2(level);
         }
+        if (config.name === 'pit1') this._xtFirmware?.timerOutput(channel, level);
         if (this.hooks.onPitOutput) this.hooks.onPitOutput(config.name, channel, level);
     }
 
@@ -1935,6 +1955,7 @@ export class I8086Machine {
         if (!this._pic) return false;
         if(this._a20Controller)return this._a20Controller.injectSet1(scancode);
         if (!this._kbdPpi) return false;
+        if (this._xtFirmware) return this._xtFirmware.keyIn(scancode);
         this._kbdPpi.setInputPort('a', scancode & 0xff);   // scancode latched at port A (0x60)
         this._pic.setIRQ(1, 1);                             // the keyboard's IRQ1
         return true;
