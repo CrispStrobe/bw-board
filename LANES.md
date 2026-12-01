@@ -8224,3 +8224,15 @@ Source implementation is complete as a candidate. Runtime and test bytes are
 identical to the locally qualified `1d58edb6dd331fba9bc33f864a93f3aacacaaf9b`;
 only this ledger changed afterward. Required exact-head hosted qualification,
 upstream merge and Brickwright production adoption remain pending.
+
+## xv6 two-disk browser profile — CLAIM, 2026-12-01
+
+Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
+`104231591e2bbb57a662b15154a5a62ed8f819ee`. Isolated worktree recorded
+in the session. Implementation branch: `feat/xv6-browser-profile`.
+
+Scope: a named 4 MiB xv6 path in the 386 adapter, with the established
+Bochs firmware configuration and both raw ATA images, plus adapter tests.
+Prove a stock shell and COM1 command through the public debug factory
+against the reviewed Media Lab disks. Keep the existing CLI export probe
+and its separate qualification lane unchanged.
