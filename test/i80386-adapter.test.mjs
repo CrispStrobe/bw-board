@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDebugTarget, getTargetKinds } from '../src/debug-target-factory.js';
+import { createI80386Adapter } from '../src/i80386-adapter.js';
 import { applyMedia } from '../src/machine-media.js';
 import { resolveDosboxMedia } from '../src/dosbox-config.js';
 import { PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP,
@@ -236,4 +237,40 @@ test('invalid native block options fail target creation', async () => {
     createDebugTarget('i80386', {nativeBlocks: {blockInstructions: 0}}),
     /invalid native dispatcher cache or block budget/,
   );
+});
+
+test('xv6 media builds the extended AT with both raw disks and no Node Buffer global', () => {
+  const bios = new Uint8Array(65536).fill(0xf4);
+  const vgaRom = new Uint8Array(38400).fill(0x5a);
+  const bootDisk = new Uint8Array(512).fill(0x31);
+  const filesystem = new Uint8Array(1024).fill(0x32);
+  const make = changes => createI80386Adapter({profile: 'xv6-4m',
+    xv6Media: {bios, vgaRom, bootDisk, filesystem, ...changes}});
+  assert.throws(() => make({filesystem: null}), /filesystem disk.*sector-aligned/);
+  assert.throws(() => make({bootDisk: new Uint8Array(513)}), /boot disk.*sector-aligned/);
+  assert.throws(() => make({bios: new Uint8Array(512)}), /Bochs legacy BIOS/);
+  const buffer = globalThis.Buffer;
+  let adapter;
+  try {
+    globalThis.Buffer = undefined;
+    adapter = make();
+  } finally {
+    globalThis.Buffer = buffer;
+  }
+  const {machine} = adapter;
+  assert.equal(machine.config.experimentalXv6Mp, true);
+  assert.equal(machine._read386(0xc0000), 0x5a);
+  assert.equal(machine._read386(0xfffffff0), 0xf4);
+  assert.equal(machine.ata.image[511], 0x31);
+  assert.equal(machine.ata.image[512], 0);
+  assert.equal(machine.ata.slaveImage[1023], 0x32);
+  assert.equal(machine.ata.slaveImage[1024], 0);
+  machine.ata.slaveImage[0] = 0xff;
+  assert.equal(filesystem[0], 0x32);
+  const received = [];
+  adapter.onSerial(byte => received.push(byte));
+  machine._out386(0x3f8, 0x58, 8);
+  assert.deepEqual(received, [0x58]);
+  assert.equal(adapter.sendSerial(0x59), true);
+  assert.equal(machine._in386(0x3f8, 8), 0x59);
 });

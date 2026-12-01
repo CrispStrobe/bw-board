@@ -1,6 +1,6 @@
 /** Browser-safe adapter for the opt-in experimental 80386 AT machine. */
 import { ExperimentalI80386ATMachine, PCAT80386_EXPERIMENTAL,
-  PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA } from './experimental/i80386-at-machine.js';
+  PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA, PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP } from './experimental/i80386-at-machine.js';
 import ExperimentalATA16 from './experimental/ata16.js';
 import { parseDosboxConfig } from './dosbox-config.js';
 
@@ -41,6 +41,48 @@ function browserFreeDosVgaConfig() {
       if (!initialCmos.some(([present]) => present === index)) initialCmos.push([index, cmos[index]]);
     return {...chip, initialCmos};
   })};
+}
+
+const xv6Geometry = Object.freeze({cylinders: 306, heads: 4, sectors: 17});
+const xv6DriveBytes = xv6Geometry.cylinders * xv6Geometry.heads * xv6Geometry.sectors * 512;
+
+function browserXv6Config() {
+  const base = PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP;
+  return {
+    ...base,
+    experimentalVgaMemory: 'vga1',
+    regions: [
+      ...base.regions.filter(region => !(region.kind === 'ram' && region.start === 0xb8000)),
+      {kind: 'rom', start: 0xc0000, end: 0xc9fff},
+    ],
+    chips: [
+      ...base.chips.filter(chip => chip.kind !== 'cga').map(chip => {
+        if (chip.kind !== 'rtc') return chip;
+        const registers = new Map(chip.initialCmos);
+        const {cylinders, heads, sectors} = xv6Geometry;
+        for (const [index, value] of [
+          [0x12, 0xf0], [0x14, 0x01], [0x19, 47], [0x1b, cylinders & 0xff], [0x1c, cylinders >> 8],
+          [0x1d, heads], [0x1e, 0xff], [0x1f, 0xff], [0x20, 0xc0], [0x21, cylinders & 0xff],
+          [0x22, cylinders >> 8], [0x23, sectors], [0x39, 0], [0x3d, 0x21],
+        ]) registers.set(index, value);
+        const cmos = new Uint8Array(0x40);
+        for (const [index, value] of registers) cmos[index] = value;
+        updateCmosChecksum(cmos);
+        for (const index of [0x2e, 0x2f]) registers.set(index, cmos[index]);
+        return {...chip, initialCmos: [...registers]};
+      }),
+      {kind: 'vga', name: 'vga1', at: 0x3c0},
+    ],
+  };
+}
+
+function xv6Drive(image, name) {
+  if (!(image instanceof Uint8Array) || image.length < 512 ||
+      image.length > xv6DriveBytes || image.length % 512 !== 0)
+    throw new Error(`xv6 ${name} must be a non-empty sector-aligned raw disk within the AT geometry`);
+  const drive = new Uint8Array(xv6DriveBytes);
+  drive.set(image);
+  return drive;
 }
 
 const typedArrayLength = Object.getOwnPropertyDescriptor(
@@ -89,18 +131,27 @@ export function captureI80386AtaMaster(machine) {
 
 export function createI80386Adapter(opts = {}) {
   if (opts.config && opts.profile) throw new Error('386 adapter accepts config or profile, not both');
-  if (opts.profile && opts.profile !== 'freedos-vga')
+  if (opts.profile && !['freedos-vga', 'xv6-4m'].includes(opts.profile))
     throw new Error(`unknown 386 adapter profile: ${opts.profile}`);
-  const config = opts.config ?? (opts.profile === 'freedos-vga'
-    ? browserFreeDosVgaConfig() : PCAT80386_EXPERIMENTAL);
+  const xv6 = opts.profile === 'xv6-4m';
+  const config = opts.config ?? (xv6 ? browserXv6Config() :
+    opts.profile === 'freedos-vga' ? browserFreeDosVgaConfig() : PCAT80386_EXPERIMENTAL);
+  const {bootDisk, filesystem, bios, vgaRom} = opts.xv6Media ?? {};
+  if (xv6 && (!(bios instanceof Uint8Array) || bios.length !== 0x10000 ||
+      !(vgaRom instanceof Uint8Array) || vgaRom.length !== 38400))
+    throw new Error('xv6 needs the Bochs legacy BIOS and its 38400-byte VGA BIOS');
   // The bundled Bochs BIOS polls for read readiness but expects write DRQ
   // immediately after each sector of a PIO write.
   const immediateWriteDrq = opts.profile === 'freedos-vga';
+  let serialListener = null;
   const machine = new ExperimentalI80386ATMachine(config, {
-    ataImage: opts.ataImage, ataGeometry: opts.ataGeometry,
+    ataImage: xv6 ? xv6Drive(bootDisk, 'boot disk') : opts.ataImage,
+    ataGeometry: xv6 ? xv6Geometry : opts.ataGeometry,
+    ataSlaveImage: xv6 ? xv6Drive(filesystem, 'filesystem disk') : undefined,
     ataIntersectorDelayCycles: opts.ataIntersectorDelayCycles,
     ataImmediateWriteDrq: immediateWriteDrq,
     onInterrupt: opts.onInterrupt, onPortAccess: opts.onPortAccess,
+    onSerial: xv6 ? byte => serialListener?.(byte) : undefined,
   });
   let board = null;
   let unloggedBoardInputs = false;
@@ -118,9 +169,17 @@ export function createI80386Adapter(opts = {}) {
     else machine.advanceToMs(targetMs);
     board?.advanceTo?.(timeNs()); stats.advanceToCount++;
   }
-  if (opts.rom) machine.loadRom(opts.rom, opts.romAt);
+  if (xv6) {
+    machine.loadRom(bios, 0xf0000);
+    machine.loadRom(bios);
+    machine.loadRom(vgaRom, 0xc0000);
+  } else if (opts.rom) machine.loadRom(opts.rom, opts.romAt);
   return {
     machine, clockHz: config.clockHz, attachBoard, advanceNs, timeNs, stats,
+    ...(xv6 ? {
+      onSerial(callback) { serialListener = callback; },
+      sendSerial(byte) { return machine.serialIn(byte & 0xff); },
+    } : {}),
     get nativeDispatcher() { return nativeDispatcher; },
     captureAtaMaster() { return captureI80386AtaMaster(machine); },
     async enableNativeBlocks(options = {}) {

@@ -8225,7 +8225,7 @@ identical to the locally qualified `1d58edb6dd331fba9bc33f864a93f3aacacaaf9b`;
 only this ledger changed afterward. Required exact-head hosted qualification,
 upstream merge and Brickwright production adoption remain pending.
 
-## xv6 two-disk browser profile — CLAIM, 2026-12-01
+## xv6 two-disk browser profile — DONE candidate, 2026-12-01
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
 `104231591e2bbb57a662b15154a5a62ed8f819ee`. Isolated worktree recorded
@@ -8236,3 +8236,8 @@ Bochs firmware configuration and both raw ATA images, plus adapter tests.
 Prove a stock shell and COM1 command through the public debug factory
 against the reviewed Media Lab disks. Keep the existing CLI export probe
 and its separate qualification lane unchanged.
+
+Claim #821 landed first. Fifty adjacent adapter, ATA and AT machine tests
+passed. The actual debug factory booted the downloaded Media Lab #93 disks,
+delivered the COM1 command through the target and received the result through
+the adapter callback. The profile does not need Node's Buffer global.
