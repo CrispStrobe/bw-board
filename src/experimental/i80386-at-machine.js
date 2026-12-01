@@ -10,19 +10,20 @@ const IOAPIC_BASE = 0xfec00000;
 
 function xv6MpTable() {
   const bytes = new Uint8Array(0x200);
+  const encoder = new TextEncoder();
   const put16 = (at, value) => { bytes[at] = value & 0xff; bytes[at + 1] = value >>> 8; };
   const put32 = (at, value) => { put16(at, value); put16(at + 2, value >>> 16); };
-  bytes.set(Buffer.from('PCMP'), 0);
+  bytes.set(encoder.encode('PCMP'), 0);
   put16(4, 80); bytes[6] = 4; bytes[7] = 0;
-  bytes.set(Buffer.from('BWXV6           '), 8);
+  bytes.set(encoder.encode('BWXV6           '), 8);
   put32(28, 0); put16(32, 0); put16(34, 3); put32(36, LAPIC_BASE);
   put16(40, 0); bytes[42] = 0; bytes[43] = 0;
   let at = 44;
   bytes[at] = 0; bytes[at + 1] = 0; bytes[at + 2] = 0x14; bytes[at + 3] = 2; at += 20;
-  bytes[at] = 1; bytes[at + 1] = 0; bytes.set(Buffer.from('ISA     '), at + 2); at += 8;
+  bytes[at] = 1; bytes[at + 1] = 0; bytes.set(encoder.encode('ISA     '), at + 2); at += 8;
   bytes[at] = 2; bytes[at + 1] = 2; bytes[at + 2] = 0x11; bytes[at + 3] = 1; put32(at + 4, IOAPIC_BASE);
   let sum = 0; for (let i = 0; i < 80; i++) sum = (sum + bytes[i]) & 0xff; bytes[7] = (-sum) & 0xff;
-  bytes.set(Buffer.from('_MP_'), 0x100); put32(0x104, MP_TABLE_BASE); bytes[0x108] = 1; bytes[0x109] = 4;
+  bytes.set(encoder.encode('_MP_'), 0x100); put32(0x104, MP_TABLE_BASE); bytes[0x108] = 1; bytes[0x109] = 4;
   sum = 0; for (let i = 0; i < 16; i++) sum = (sum + bytes[0x100 + i]) & 0xff; bytes[0x10a] = (-sum) & 0xff;
   return {float: bytes.slice(0x100, 0x110), config: bytes.slice(0, 80)};
 }
