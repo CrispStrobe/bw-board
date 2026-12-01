@@ -1,4 +1,4 @@
-## xv6 CLI filesystem export — CLAIM, 2026-12-01
+## xv6 CLI filesystem export — DONE candidate, 2026-12-01
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
 `7ae919fdd9c88901617d0379bb537152154868de`. Implementation branch:
@@ -10,6 +10,12 @@ Verify a guest file write, a raw slave-disk export and a fresh guest readback
 with the same Bochs profile. Preserve existing behavior without export and
 reject output if the expected guest transcript never appears. Keep CPU, ATA
 emulation and media catalog pins outside this change.
+
+Claim #819 landed before script edits. A local Bochs boot saved a guest-written
+file to a 512,000-byte image. A separate boot mounted those exact exported
+bytes and read the marker without writing it again. The probe refused missing
+transcript controls and an existing destination, and left no image after an
+unreached marker. No browser was started. Hosted qualification is pending.
 
 ## SvarDOS 386 ATA multi-sector writes — IMPLEMENTED, 2026-11-30
 

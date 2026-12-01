@@ -139,13 +139,41 @@ jobs:
           XV6_SRC: /tmp/xv6-public
           XV6_PHYSTOP: '0xE00000'
           XV6_STOCK_OUT: /tmp/xv6-stock-14m
-      - name: Boot stock xv6 with redistributable Bochs BIOS and exercise filesystem
+      - name: Boot stock xv6 with redistributable Bochs BIOS and save its filesystem
         run: |
           XV6_FIRMWARE=bochs XV6_STEPS=30000000 XV6_STOP_ON_EXPECT=1 \
-            XV6_COMMAND=$'echo BW_XV6_FREE_BIOS_FS_OK > bwfile; cat bwfile; rm bwfile\r' \
+            XV6_COMMAND=$'echo BW_XV6_FREE_BIOS_FS_OK > bwfile; cat bwfile\r' \
             XV6_EXPECT_SERIAL=$'\nBW_XV6_FREE_BIOS_FS_OK\n$ ' \
+            XV6_SAVE_FS_IMG="$RUNNER_TEMP/xv6-saved-fs.img" \
             node scripts/probe-xv6-stock.mjs > /tmp/xv6-stock-free-bios-boot.json
           node -e "let r=require('/tmp/xv6-stock-free-bios-boot.json'); if (r.firmware!=='bochs' || !r.milestones.exec || !r.userModeEntries.length || !r.postBootInterrupts.some(i=>i.irq===14)) process.exit(1)"
+      - name: Reopen the saved xv6 filesystem without writing the marker again
+        run: |
+          export XV6_FIRMWARE=bochs XV6_STOP_ON_EXPECT=1
+          export XV6_COMMAND=$'cat bwfile\r' XV6_EXPECT_SERIAL=$'\nBW_XV6_FREE_BIOS_FS_OK\n$ '
+          XV6_STEPS=30000000 XV6_FS_IMG="$RUNNER_TEMP/xv6-saved-fs.img" \
+            node scripts/probe-xv6-stock.mjs > /tmp/xv6-stock-free-bios-reopen.json
+          node - <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const write = require('/tmp/xv6-stock-free-bios-boot.json');
+          const reopen = require('/tmp/xv6-stock-free-bios-reopen.json');
+          assert.equal(write.savedFilesystem.bytes, fs.statSync(write.slaveImage.path).size);
+          assert.notEqual(write.savedFilesystem.sha256, write.slaveImage.sha256);
+          assert.equal(reopen.slaveImage.sha256, write.savedFilesystem.sha256);
+          assert.ok(reopen.serial.endsWith('$ cat bwfile\nBW_XV6_FREE_BIOS_FS_OK\n$ '));
+          JS
+          if XV6_STEPS=1000 XV6_SAVE_FS_IMG="$RUNNER_TEMP/xv6-unreached-fs.img" \
+            node scripts/probe-xv6-stock.mjs > /tmp/xv6-stock-failed-export.json 2>&1; then
+            exit 1
+          fi
+          grep -q 'serial output did not contain expected text' /tmp/xv6-stock-failed-export.json
+          test ! -e "$RUNNER_TEMP/xv6-unreached-fs.img"
+          if XV6_SAVE_FS_IMG="$RUNNER_TEMP/xv6-saved-fs.img" \
+            node scripts/probe-xv6-stock.mjs > /tmp/xv6-stock-existing-export.json 2>&1; then
+            exit 1
+          fi
+          grep -q 'The filesystem export already exists' /tmp/xv6-stock-existing-export.json
       - name: Boot 14 MiB stock xv6 with redistributable Bochs BIOS
         run: |
           XV6_FIRMWARE=bochs XV6_PROFILE=14m XV6_STEPS=30000000 XV6_STOP_ON_EXPECT=1 \
@@ -167,5 +195,6 @@ jobs:
             /tmp/xv6-stock-4m/bw-xv6-stock-4m-receipt.json
             /tmp/xv6-stock-14m/bw-xv6-stock-14m-receipt.json
             /tmp/xv6-stock-free-bios-boot.json
+            /tmp/xv6-stock-free-bios-reopen.json
             /tmp/xv6-stock-14m-free-bios-boot.json
             /tmp/xv6-stock-free-bios-forktest.json
