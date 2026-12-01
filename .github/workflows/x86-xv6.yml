@@ -34,7 +34,9 @@ jobs:
   x86-xv6:
     # THOROUGH tier: master push, on demand, or a PR labelled ci:full.
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
-    runs-on: ubuntu-latest
+    # The historical fixture hashes bind the toolchain used on Ubuntu 24.04.
+    # Moving ubuntu-latest to 26.04 changed their GNU binutils output.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch fixed compatible historical source context

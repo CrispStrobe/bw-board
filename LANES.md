@@ -16,6 +16,11 @@ file to a 512,000-byte image. A separate boot mounted those exact exported
 bytes and read the marker without writing it again. The probe refused missing
 transcript controls and an existing destination, and left no image after an
 unreached marker. No browser was started. Hosted qualification is pending.
+The first hosted run stopped in historical CPU tests after ubuntu-latest
+moved to Ubuntu 26.04 and GNU binutils 2.46 changed two fixture hashes.
+The workflow now selects Ubuntu 24.04 and retains both expected hashes and
+all historical tests.
+
 
 ## SvarDOS 386 ATA multi-sector writes — IMPLEMENTED, 2026-11-30
 
