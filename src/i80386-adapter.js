@@ -90,43 +90,58 @@ const typedArrayLength = Object.getOwnPropertyDescriptor(
 const typedArrayByteLength = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
 
-/** Copy an idle ATA master only. This does not prove execution is paused. */
-export function captureI80386AtaMaster(machine) {
+// Only the owner of the execution session can guarantee a paused boundary.
+function captureAtaDisk(machine, drive, rawBytes) {
   const refuse = (code, reason) => ({refused: {code, reason}});
   const ata = machine?.ata;
-  if (!ata) return refuse('snapshot-no-master', 'No ATA master is attached');
-  const image = ata.image;
+  const slave = drive === 'slave';
+  const image = slave ? ata?.slaveImage : ata?.image;
+  if (!ata || (slave && (!image || !ata.slaveEnabled)))
+    return refuse(`snapshot-no-${drive}`, `No ATA ${drive} is attached`);
   const geometry = ata.geometry;
   if (!(image instanceof Uint8Array) || !ArrayBuffer.isView(image) || !geometry)
-    return refuse('snapshot-invalid-media', 'ATA master storage or geometry is invalid');
+    return refuse('snapshot-invalid-media', `ATA ${drive} storage or geometry is invalid`);
   const {cylinders, heads, sectors} = geometry;
   if (!Number.isInteger(cylinders) || cylinders < 1 || cylinders > 65536 ||
       !Number.isInteger(heads) || heads < 1 || heads > 16 ||
       !Number.isInteger(sectors) || sectors < 1 || sectors > 255)
-    return refuse('snapshot-invalid-media', 'ATA master CHS is not representable');
+    return refuse('snapshot-invalid-media', `ATA ${drive} CHS is not representable`);
   const byteLength = typedArrayLength.call(image);
   const expected = cylinders * heads * sectors * 512;
   if (!Number.isSafeInteger(byteLength) || byteLength !== expected ||
       typedArrayByteLength.call(image) !== byteLength)
-    return refuse('snapshot-invalid-media', 'ATA master extent does not match CHS');
+    return refuse('snapshot-invalid-media', `ATA ${drive} extent does not match CHS`);
   if (byteLength > 64 * 1024 * 1024)
-    return refuse('snapshot-too-large', 'ATA master exceeds the 64 MiB copy limit');
+    return refuse('snapshot-too-large', `ATA ${drive} exceeds the 64 MiB copy limit`);
   if (!Number.isInteger(ata.status) || ata.status < 0 || ata.status > 255 ||
       !Number.isInteger(ata.control) || ata.control < 0 || ata.control > 255 ||
       (ata.status & 0x88) || (ata.control & 0x04) || ata.buffer !== null ||
       ata.direction !== null || ata._intersector !== null || ata._intersectorRemaining !== 0)
-    return refuse('snapshot-ata-busy', 'ATA master is not at an idle copy boundary');
+    return refuse('snapshot-ata-busy', `ATA ${drive} is not at an idle copy boundary`);
   const cpuCycles = machine.cpu?.cycles;
   const machineCycles = machine.cycles;
   if (!Number.isSafeInteger(cpuCycles) || cpuCycles < 0 ||
       !Number.isSafeInteger(machineCycles) || machineCycles < 0)
     return refuse('snapshot-invalid-media', 'Machine boundary counters are invalid');
+  if (slave) {
+    if (!Number.isSafeInteger(rawBytes) || rawBytes < 512 || rawBytes > byteLength || rawBytes % 512 !== 0)
+      return refuse('snapshot-invalid-media', 'xv6 filesystem extent is invalid');
+    if (image.subarray(rawBytes).some(byte => byte !== 0))
+      return refuse('snapshot-expanded-media', 'ATA slave contains data outside the xv6 filesystem extent');
+    return {schema: 'bw.i80386-xv6-filesystem-copy.v1', drive, bytes: new Uint8Array(image.subarray(0, rawBytes)),
+      byteLength: rawBytes, boundary: {cpuCycles, machineCycles}};
+  }
   const bytes = new Uint8Array(image);
   if (typedArrayLength.call(bytes) !== byteLength || typedArrayByteLength.call(bytes) !== byteLength)
     return refuse('snapshot-invalid-media', 'ATA copied extent is inconsistent');
   return {schema: 'bw.i80386-master-hdd-copy.v1', drive: 'master', bytes,
     geometry: {cylinders, heads, sectors}, byteLength,
     boundary: {cpuCycles, machineCycles}};
+}
+
+/** Copy the idle ATA master. The caller owns the execution boundary. */
+export function captureI80386AtaMaster(machine) {
+  return captureAtaDisk(machine, 'master');
 }
 
 export function createI80386Adapter(opts = {}) {
@@ -153,6 +168,7 @@ export function createI80386Adapter(opts = {}) {
     onInterrupt: opts.onInterrupt, onPortAccess: opts.onPortAccess,
     onSerial: xv6 ? byte => serialListener?.(byte) : undefined,
   });
+  const filesystemBytes = xv6 ? filesystem.length : 0;
   let board = null;
   let unloggedBoardInputs = false;
   let nativeDispatcher = null;
@@ -177,6 +193,7 @@ export function createI80386Adapter(opts = {}) {
   return {
     machine, clockHz: config.clockHz, attachBoard, advanceNs, timeNs, stats,
     ...(xv6 ? {
+      captureXv6Filesystem() { return captureAtaDisk(machine, 'slave', filesystemBytes); },
       onSerial(callback) { serialListener = callback; },
       sendSerial(byte) { return machine.serialIn(byte & 0xff); },
     } : {}),
