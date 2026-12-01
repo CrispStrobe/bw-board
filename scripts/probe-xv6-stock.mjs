@@ -71,6 +71,13 @@ const stepsLimit = Number(process.env.XV6_STEPS ?? 76_000_000);
 const command = process.env.XV6_COMMAND ?? '';
 const expectedSerial = process.env.XV6_EXPECT_SERIAL ?? '';
 const stopOnExpected = process.env.XV6_STOP_ON_EXPECT === '1';
+const saveFilesystemPath = process.env.XV6_SAVE_FS_IMG;
+if (saveFilesystemPath !== undefined) {
+  if (!saveFilesystemPath || !command || !expectedSerial || !stopOnExpected)
+    throw new Error('XV6_SAVE_FS_IMG requires a path, XV6_COMMAND, XV6_EXPECT_SERIAL and XV6_STOP_ON_EXPECT=1');
+  if (fs.lstatSync(saveFilesystemPath, {throwIfNoEntry: false}))
+    throw new Error(`The filesystem export already exists: ${saveFilesystemPath}`);
+}
 const progressEvery = Number(process.env.XV6_PROGRESS_EVERY ?? 0);
 // Skip per-instruction diagnostic records when measuring the machine hot path.
 // Serial, command injection, stopping condition and final state stay intact.
@@ -382,6 +389,12 @@ const receipt = {
     cycles:machine.cpu.cycles,
     instructionSnapshot:machine.cpu._snapshotInstruction()},
 };
+if (saveFilesystemPath && expectedObserved) {
+  const saved = machine.ata.slaveImage.subarray(0, slave.length);
+  fs.writeFileSync(saveFilesystemPath, saved, {flag: 'wx'});
+  receipt.savedFilesystem = {path: path.resolve(saveFilesystemPath), bytes: saved.length,
+    sha256: crypto.createHash('sha256').update(saved).digest('hex')};
+}
 console.log(JSON.stringify(receipt, null, 2));
 if (expectedSerial && !receipt.serial.includes(expectedSerial))
   throw new Error(`xv6 serial output did not contain expected text ${JSON.stringify(expectedSerial)}`);
