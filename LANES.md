@@ -1,3 +1,15 @@
+## XT firmware POST wiring — CLAIM, 2026-12-01
+
+Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
+`85a8a1a0`. Implementation branch: `fix/xt-firmware-post`.
+
+Own the functional XT motherboard's keyboard reset, equipment switch inputs
+and PIT-to-DMA refresh wiring for an explicit firmware profile, plus focused
+8086 integration controls. Verify clean cold POST and original BIOS floppy,
+CGA and keyboard behavior with the pinned GLaBIOS 0.4.2 XT release. Preserve
+existing machine presets and media routes. Brickwright adoption and exact
+media qualification are separate changes.
+
 ## xv6 CLI filesystem export — DONE candidate, 2026-12-01
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
