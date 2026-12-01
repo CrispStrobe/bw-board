@@ -1,3 +1,16 @@
+## xv6 CLI filesystem export — CLAIM, 2026-12-01
+
+Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
+`7ae919fdd9c88901617d0379bb537152154868de`. Implementation branch:
+`feat/xv6-filesystem-export`.
+
+Own the optional filesystem image output of `scripts/probe-xv6-stock.mjs`,
+its focused controls, and an extension to the existing xv6 hosted workflow.
+Verify a guest file write, a raw slave-disk export and a fresh guest readback
+with the same Bochs profile. Preserve existing behavior without export and
+reject output if the expected guest transcript never appears. Keep CPU, ATA
+emulation and media catalog pins outside this change.
+
 ## SvarDOS 386 ATA multi-sector writes — IMPLEMENTED, 2026-11-30
 
 Owner: Codex Media Lab continuation requested by CrispStrobe. Base:
