@@ -8252,3 +8252,14 @@ Claim #821 landed first. Fifty adjacent adapter, ATA and AT machine tests
 passed. The actual debug factory booted the downloaded Media Lab #93 disks,
 delivered the COM1 command through the target and received the result through
 the adapter callback. The profile does not need Node's Buffer global.
+
+## xv6 adapter filesystem copy — IN PROGRESS, 2026-12-01
+
+Owner: Codex Media Lab continuation for CrispStrobe. Base:
+`d9f73c1207f9d9c16d2d10a9f4175e88a2068b8e`. Implementation branch:
+`feat/xv6-adapter-filesystem-copy`.
+
+Own the xv6 adapter's bounded copy of its second ATA disk and focused tests.
+Keep the ATA master export contract and original raw filesystem extent.
+Refuse copies during ATA transfers, and qualify a shell write, copy and fresh
+shell readback through the public xv6 adapter against Media Lab's reviewed disks.
