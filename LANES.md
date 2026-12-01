@@ -8263,3 +8263,9 @@ Own the xv6 adapter's bounded copy of its second ATA disk and focused tests.
 Keep the ATA master export contract and original raw filesystem extent.
 Refuse copies during ATA transfers, and qualify a shell write, copy and fresh
 shell readback through the public xv6 adapter against Media Lab's reviewed disks.
+
+Claim #823 landed before source edits. The focused adapter, AT, ATA and HDD
+export suite passes 62 tests. A live boot of the verified Media Lab disks
+wrote a file over COM1, copied 512,000 bytes from the idle ATA slave, and
+read the same file from a fresh machine using those exact bytes. The source
+image retained its published hash.

@@ -274,3 +274,40 @@ test('xv6 media builds the extended AT with both raw disks and no Node Buffer gl
   assert.equal(adapter.sendSerial(0x59), true);
   assert.equal(machine._in386(0x3f8, 8), 0x59);
 });
+
+test('xv6 copies the idle filesystem disk at its original extent', () => {
+  const bios = new Uint8Array(65536);
+  const vgaRom = new Uint8Array(38400);
+  const bootDisk = new Uint8Array(512).fill(0x31);
+  const filesystem = new Uint8Array(1024).fill(0x32);
+  const adapter = createI80386Adapter({profile: 'xv6-4m',
+    xv6Media: {bios, vgaRom, bootDisk, filesystem}});
+  const {ata} = adapter.machine;
+  adapter.attachBoard();
+
+  ata.slaveEnabled = true;
+  ata.slaveImage[0] = 0xff;
+  const copy = adapter.captureXv6Filesystem();
+  assert.equal(copy.schema, 'bw.i80386-xv6-filesystem-copy.v1');
+  assert.equal(copy.drive, 'slave');
+  assert.equal(copy.byteLength, filesystem.length);
+  assert.equal(copy.bytes.length, filesystem.length);
+  assert.equal(copy.bytes[0], 0xff);
+  assert.equal(copy.bytes.at(-1), 0x32);
+  assert.equal(filesystem[0], 0x32);
+  copy.bytes[0] = 0;
+  assert.equal(ata.slaveImage[0], 0xff);
+  assert.equal(adapter.captureAtaMaster().bytes[0], 0x31);
+
+  const idle = ata.status;
+  for (const busy of [0x80, 0x08]) {
+    ata.status = idle | busy;
+    assert.equal(adapter.captureXv6Filesystem().refused.code, 'snapshot-ata-busy');
+  }
+  ata.status = idle;
+  ata.slaveImage[filesystem.length] = 1;
+  assert.equal(adapter.captureXv6Filesystem().refused.code, 'snapshot-expanded-media');
+  ata.slaveEnabled = false;
+  assert.equal(adapter.captureXv6Filesystem().refused.code, 'snapshot-no-slave');
+  assert.equal(createI80386Adapter().captureXv6Filesystem, undefined);
+});
