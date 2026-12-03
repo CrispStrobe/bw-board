@@ -149,12 +149,11 @@ export function createZ80Adapter(opts = {}) {
     // ── Interactive CP/M console (opts.cpm = { com }) ────────────────
     // BBCBASIC.COM (zlib, rtrussell/BBCZ80) or any .COM boots at $0100
     // over the minimal BDOS shim the BbcZ80Runner proved — here wired
-    // to the ADAPTER's serial surface, so the app's console face talks
-    // to a live interpreter. The 'waiting' trick is the runner's own:
-    // a dry blocking read RETs and re-enters the $0005 JP, so the
-    // machine spins politely until sendSerial() feeds a key.
+    // to the ADAPTER's serial surface. A pending read stays at the BDOS
+    // trap with its return address intact while the machine advances.
     const rxKeys = [];
     let cpmExited = false;
+    let cpmLineLength = 0;
     if (opts.cpm) {
         const BDOS = 0xfe00;
         machine.load(opts.cpm.com, 0x0100);
@@ -167,19 +166,18 @@ export function createZ80Adapter(opts = {}) {
         const emit = (b) => { stats.serialCount++; if (serialListener) serialListener(b & 0xff); };
         const setA = (v) => { cpu.a = v & 0xff; cpu.l = v & 0xff; };
         const ret = () => { cpu.pc = cpu._pop16(); };
-        const wait = () => { ret(); cpu.pc = 0x0005; };
         machine.pcTraps.set(BDOS, () => {
             switch (cpu.c) {
                 case 0: cpmExited = true; cpu.halted = 1; break;
                 case 1:
-                    if (!rxKeys.length) { wait(); return 40; }
+                    if (!rxKeys.length) return 40;
                     setA(rxKeys.shift()); break;
                 case 2: emit(cpu.e); break;
                 case 6:
                     if (cpu.e === 0xff) setA(rxKeys.length ? rxKeys.shift() : 0);
                     else if (cpu.e === 0xfe) setA(rxKeys.length ? 0xff : 0);
                     else if (cpu.e === 0xfd) {
-                        if (!rxKeys.length) { wait(); return 40; }
+                        if (!rxKeys.length) return 40;
                         setA(rxKeys.shift());
                     } else emit(cpu.e);
                     break;
@@ -196,18 +194,16 @@ export function createZ80Adapter(opts = {}) {
                 case 10: {
                     const buf = cpu.de;
                     const max = mem[buf];
-                    let count = 0;
-                    let ok = true;
-                    while (count < max) {
-                        if (!rxKeys.length) { wait(); ok = false; break; }
+                    while (cpmLineLength < max) {
+                        if (!rxKeys.length) return 40;
                         const ch = rxKeys.shift();
                         if (ch === 13) break;
-                        mem[(buf + 2 + count) & 0xffff] = ch;
+                        mem[(buf + 2 + cpmLineLength) & 0xffff] = ch;
                         emit(ch);
-                        count++;
+                        cpmLineLength++;
                     }
-                    if (!ok) return 40;
-                    mem[(buf + 1) & 0xffff] = count;
+                    mem[(buf + 1) & 0xffff] = cpmLineLength;
+                    cpmLineLength = 0;
                     emit(13); emit(10);
                     break;
                 }
@@ -243,8 +239,10 @@ export function createZ80Adapter(opts = {}) {
             unloggedBoardInputs = bufferChips.length > 0 && typeof b?.readPin === 'function';
             bridgePS2(b);
             machine.cpu.pc = opts.pc ?? (opts.cpm ? 0x0100 : (opts.cpmSystem ? CPM_BIOS : 0));
-            if (opts.cpm) machine.cpu.sp = 0xfdff;
-            else if (opts.cpmSystem) machine.cpu.sp = 0x80;
+            if (opts.cpm) {
+                machine.cpu.sp = 0xfdff;
+                cpmLineLength = 0;
+            } else if (opts.cpmSystem) machine.cpu.sp = 0x80;
             seatLatchPins();
             syncInputs();
         },
