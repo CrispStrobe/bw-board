@@ -1,3 +1,29 @@
+## Circuit Check: remaining false findings and solver stalls — DONE CANDIDATE, 2026-12-03
+
+Owner: Circuit Check review requested by CrispStrobe. Branch:
+`fix/circuit-check-remaining`. Base: `76669a25`.
+Own: the backward-LED check and `_backwardLedExempt` in `src/board.js`; the
+stall-triggered refinement in `src/mna.js` (`solveAssembledRefined`,
+`NR_STALL_V`); `polarized_cap.update` in `src/devices/misc-parts.js`; the
+unseen-pole seeding in `restore()`. Tests: `test/warnings-teaching.test.js`,
+`test/power-on-stall-refinement.test.mjs`, `test/passives-instruments-motor.test.mjs`,
+`test/restore-seeds-lm386-pole.test.mjs` and two netlist fixtures.
+1. "LED wired backward" fired on LEDs that are reverse biased by design: light
+   sensors (`photoSensitivity`), anti-parallel pairs and diode-steered
+   oscillators, and any reverse bias below the LED's own forward voltage.
+   11 lab benches; 0 after.
+2. A Newton run that stalls just above NR_TOL (rounding on a node held only by
+   junction leakage and GMIN) now solves with one iterative-refinement step.
+   54-motor-driver on STC12/STC15 failed its cold power-on through every
+   ladder; it converges now. A run that never stalls is bit-identical.
+3. An electrolytic is flagged only when HELD reversed (reverseHoldSec, 0.5 s):
+   coupling caps charging through the wrong polarity at power-up were flagged
+   (lab-555-mic-fm, lab-charge-pump).
+4. restore() seeds LM386 poles as setNetlist and reset() do: a designer load
+   left them at 0 V while every run (which resets) started at the bias point.
+   Benches whose state after reset differs from a fresh load: 134 -> 17
+   (bistables, optics benches whose light the reset clears, microvolt noise).
+
 ## Powered reset solves like a power-on — DONE CANDIDATE, 2026-12-03
 
 Owner: Circuit Check review requested by CrispStrobe. Branch:

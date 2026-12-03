@@ -146,6 +146,21 @@ let _luCache = null; // { lu: SparseLU, values: Float64Array }
 // factor() copies the pattern. Only the synchronous solve reads these buffers.
 const cscWorkspace = {};
 
+/**
+ * solveAssembled plus one step of iterative refinement (r = b - Ax, solve
+ * A dx = r on the same factors, x += dx). Only a stalled Newton run asks for
+ * it; see NR_STALL_V.
+ */
+function solveAssembledRefined(A, b) {
+  const r = Float64Array.from(b);
+  const x = solveAssembled(A, b);
+  const { ri, ci, v } = A;
+  for (let s = 0; s < v.length; s++) r[ri[s]] -= v[s] * x[ci[s]];
+  const dx = solveAssembled(A, r);
+  for (let i = 0; i < x.length; i++) x[i] += dx[i];
+  return x;
+}
+
 function solveAssembled(A, b) {
   const csc = toCSC(A, cscWorkspace);
   const c = _luCache;
@@ -2225,6 +2240,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
 
   // Newton–Raphson iterations
   const NR_TOL = 1e-6;
+  const NR_STALL_V = 1e-4;
+  const NR_STALL_ITERS = 3;
   // Junction-voltage damping: an exponential nonlinearity can fling NR across
   // volts per iteration and oscillate forever; classic per-step limiting keeps
   // every update inside the model's trust region.
@@ -2489,6 +2506,20 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // read back from the final linearization then close KCL to the same
   // precision either way.
   let polishPending = warmStarted;
+  // A STALL JUST ABOVE NR_TOL IS ROUNDING, NOT PHYSICS. A node held only by
+  // junction leakage and GMIN (an LED cathode on an unwritten MCU pin, an NPN
+  // base behind 1 kOhm on another) puts conductances from 1e-3 to 1e-12 S in
+  // one matrix, and LU's rounding-level residual is then microvolts on those
+  // nodes. 54-motor-driver on STC12/STC15 two-cycled its base at +/-4.5 uV
+  // (maxDelta 9.1e-6, every iteration, until MAX_NR_ITER) through Newton,
+  // GMIN stepping, source stepping and pseudo-transient alike, and reported
+  // "did not converge at t = 0". Once maxDelta has stopped shrinking below
+  // NR_STALL_V for NR_STALL_ITERS iterations, the rest of this run solves
+  // with one refinement step. A run that converges without stalling never
+  // gets there, so its answer is bit for bit what it was.
+  let refine = false;
+  let stalled = 0;
+  let prevDelta = Infinity;
   for (let iter = 0; iter < MAX_NR_ITER; iter++) {
     newtonIterationsTotal++;
     // Clear values; the assembled pattern survives for factor reuse.
@@ -2989,7 +3020,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     // Solve
     const bcopy = new Float64Array(b);
     try {
-      solution = solveAssembled(A, bcopy);
+      solution = refine ? solveAssembledRefined(A, bcopy) : solveAssembled(A, bcopy);
     } catch {
       // Singular matrix — bail
       return false;
@@ -3473,6 +3504,13 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         }
       }
     }
+
+    if (!refine && maxDelta >= NR_TOL && maxDelta < NR_STALL_V && maxDelta >= 0.5 * prevDelta) {
+      if (++stalled >= NR_STALL_ITERS) refine = true;
+    } else {
+      stalled = 0;
+    }
+    prevDelta = maxDelta;
 
     // If nothing nonlinear, or everything settled, stop.
     const deviceCheck = nonlinearDevicesValid();
