@@ -75,3 +75,55 @@ test("declaring a coprocessor never fabricates x87 execution", () => {
   assert.throws(() => cpu.step(), UnsupportedI80386);
   assert.equal(cpu.eip, 0);
 });
+
+test("the opt-in guest guard refuses 32-bit protected x87 without consuming the instruction", () => {
+  for (const bytes of [
+    [0xdd, 0x43, 0x04],  // FLD qword [EBX+4]
+    [0xd9, 0x7b, 0x04],  // FNSTCW word [EBX+4]
+    [0xdf, 0xe0],        // FNSTSW AX
+  ]) {
+    const f = fixture(bytes, {rejectUnsupportedX87: true});
+    f.cpu.cr0 = 1;
+    f.cpu.segmentCaches[1].default32 = true;
+    f.cpu.ebx = 0x100;
+    f.cpu.eax = 0x13572468;
+
+    assert.throws(() => f.cpu.step(), error => error instanceof UnsupportedI80386 &&
+      /no x87 floating-point coprocessor/.test(error.message));
+    assert.equal(f.cpu.eip, 0);
+    assert.equal(f.cpu.eax, 0x13572468);
+    assert.equal(f.cpu.cycles, 0);
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("the guard preserves firmware probes and the guest's architectural #NM", () => {
+  const f = fixture([
+    0xdb, 0xe3,              // FNINIT
+    0xd9, 0x3e, 0x67, 0x00,  // FNSTCW word [0067]
+    0xdf, 0xe0,              // FNSTSW AX
+  ], {rejectUnsupportedX87: true});
+  f.cpu.step();
+  f.cpu.step();
+  f.cpu.step();
+  assert.equal(f.cpu.eip, 8);
+  assert.deepEqual(f.reads, []);
+  assert.deepEqual(f.writes, []);
+
+  const {cpu} = fixture([0xd9, 0xc0], {rejectUnsupportedX87: true});
+  cpu.cr0 = 0x05;
+  cpu.segmentCaches[1].default32 = true;
+  assert.throws(() => cpu.step(), error => error instanceof I80386Fault && error.vector === 7);
+  assert.equal(cpu.eip, 0);
+});
+
+test("the default still executes absent-NPX ESC in 32-bit protected code", () => {
+  const f = fixture([0xdd, 0x43, 0x04]);
+  f.cpu.cr0 = 1;
+  f.cpu.segmentCaches[1].default32 = true;
+  f.cpu.step();
+  assert.equal(f.cpu.eip, 3);
+  assert.deepEqual(f.reads, []);
+  assert.deepEqual(f.writes, []);
+});

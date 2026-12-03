@@ -864,6 +864,7 @@ export class ExperimentalI80386 {
       throw new TypeError("cpuProfile must be compatibility or strict386");
     this._strict386 = this.cpuProfile === "strict386";
     if (this._strict386) this._translate = this._translateStrict386;
+    this._rejectUnsupportedX87 = options.rejectUnsupportedX87 === true;
     this.read = bus.read ?? (() => 0);
     this.read32 = bus.read32 ?? null;
     this.fetch = bus.fetch ?? this.read;
@@ -5152,6 +5153,8 @@ export class ExperimentalI80386 {
         throw new UnsupportedI80386(
           "x87 execution requires an external coprocessor backend",
         );
+      if (this._rejectUnsupportedX87 && this.protectedMode && !this.virtual8086 && default32)
+        throw new UnsupportedI80386("This 386 machine has no x87 floating-point coprocessor");
       // With no external NPX, the CPU decodes the ESC and its effective
       // address but no coprocessor exists to consume or produce operand data.
       // In particular, store-form ESC instructions leave memory unchanged.

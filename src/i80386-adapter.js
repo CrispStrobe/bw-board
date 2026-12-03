@@ -160,6 +160,7 @@ export function createI80386Adapter(opts = {}) {
   const immediateWriteDrq = opts.profile === 'freedos-vga';
   let serialListener = null;
   const machine = new ExperimentalI80386ATMachine(config, {
+    rejectUnsupportedX87: opts.rejectUnsupportedX87,
     ataImage: xv6 ? xv6Drive(bootDisk, 'boot disk') : opts.ataImage,
     ataGeometry: xv6 ? xv6Geometry : opts.ataGeometry,
     ataSlaveImage: xv6 ? xv6Drive(filesystem, 'filesystem disk') : undefined,

@@ -10,8 +10,8 @@ import {createI80386NativeDispatcher} from '../src/experimental/i80386-native-di
 const CODE=0x80120000, DATA=0x80130000;
 const CODE_PHYS=0x120000, DATA_PHYS=0x130000;
 
-async function fixture(shared) {
-  const machine=new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP);
+async function fixture(shared, hooks) {
+  const machine=new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP, hooks);
   let bridge;
   if (shared) {bridge=await createI80386RamBridge();bridge.attach(machine);}
   const put32=(address,value)=>{
@@ -44,6 +44,19 @@ function state(machine) {
     eip:cpu.eip,eflags:cpu.eflags,cpuCycles:cpu.cycles,
     boardCycles:machine.cycles,chipDebt:machine._chipDebt};
 }
+
+test('native byte dispatch returns to the guarded CPU at the x87 instruction', async () => {
+  const {machine} = await fixture(false, {rejectUnsupportedX87: true});
+  const bytes = [0x90, 0x90, 0xd9, 0x7b, 0x04]; // NOP; NOP; FNSTCW word [EBX+4].
+  bytes.forEach((value, index) => machine._write386(CODE_PHYS + index, value));
+  const dispatcher = await createI80386NativeDispatcher(machine);
+  assert.equal(dispatcher.run(2), 2);
+  assert.equal(dispatcher.stats.instructions, 2);
+  assert.equal(machine.cpu.eip, CODE + 2);
+  assert.throws(() => dispatcher.run(1), /no x87 floating-point coprocessor/);
+  assert.equal(machine.cpu.eip, CODE + 2);
+  assert.equal(dispatcher.stats.instructions, 2);
+});
 
 test('real paged bytes execute a linked native loop with AT cycle accounting',async()=>{
   const fast=await fixture(true),slow=await fixture(false);

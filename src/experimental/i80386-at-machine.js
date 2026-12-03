@@ -64,6 +64,7 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
       outPort: (port, value, width) => this._out386(port, value, width),
     };
     this.cpu = new ExperimentalI80386(bus, {deliverFaults: true,
+      rejectUnsupportedX87: hooks.rejectUnsupportedX87,
       translationCache: true, translationCacheWritesTrackedExternally: true});
     this.cpu.onInterrupt = event => { if (this.hooks.onInterrupt) this.hooks.onInterrupt(event); };
     this.ata = null;
