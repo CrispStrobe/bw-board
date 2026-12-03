@@ -1,3 +1,19 @@
+## Powered reset solves like a power-on — DONE CANDIDATE, 2026-12-03
+
+Owner: Circuit Check review requested by CrispStrobe. Branch:
+`fix/reset-solves-like-power-on`. Base: `66ca0fd8`.
+Scope: the end of `reset()` in `src/board.js`, a new test and its fixture
+(the engine netlist of Brickwright's 54-motor-driver STC15 bench).
+reset() solved once from a cold Newton seed. On that bench (NPN motor switch,
+flyback diode, base fed from an MCU pin) the solve did not converge after a
+run had advanced, and the next advance threw "measurement unavailable".
+The designer resets on every green flag. A powered reset now solves the board at
+rest and then powers it on, as a fresh board is solved. Measured over all
+2,902 Brickwright bench files: unconverged after reset 4 -> 0 (all
+54-motor-driver variants), and no bench changed its post-reset voltages except
+those 4. Not fixed here: a cold first power-on of the raw netlist still fails
+all three continuation ladders. The Circuit path happens to converge, but the
+operating point is fragile.
 ## Idle quasi pins are not "driving" — DONE CANDIDATE, 2026-12-03
 
 Owner: Circuit Check review requested by CrispStrobe. Worktree:
