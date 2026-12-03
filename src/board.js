@@ -6699,7 +6699,20 @@ export class BoardImpl {
     this._resetThermal();
     this._seedOpampPoles();
 
-    this._solve();
+    // A powered reset is a power-on from rest, so solve it as a fresh board
+    // is solved: the unpowered board first, then the supplies through the
+    // power-on path. A single cold solve here (no Newton seed, cleared
+    // inductor currents) did not converge on 54-motor-driver's NPN + motor +
+    // flyback bench, and the first advance of the run then threw
+    // "measurement unavailable: circuit solve failed" — the designer resets
+    // on every green flag, so the run stopped before the program wrote a pin.
+    if (this.powered) {
+      this.powered = false;
+      try { this._solve(); } finally { this.powered = true; }
+      this._solvePowerOn();
+    } else {
+      this._solve();
+    }
     this._recordLedSamples();
     for (const ch of this._scopeChannels.values()) {
       if (ch.type === 'digital') this._feedDigital(ch, 0n);
