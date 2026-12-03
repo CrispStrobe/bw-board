@@ -14,6 +14,20 @@ rest and then powers it on, as a fresh board is solved. Measured over all
 those 4. Not fixed here: a cold first power-on of the raw netlist still fails
 all three continuation ladders. The Circuit path happens to converge, but the
 operating point is fragile.
+## Idle quasi pins are not "driving" — DONE CANDIDATE, 2026-12-03
+
+Owner: Circuit Check review requested by CrispStrobe. Worktree:
+`~/code/local/bw-board-circuit-check`. Base: `66ca0fd8`.
+Scope: `getWarnings()`' unconnected-output check in `src/board.js`, the
+`_activelyDriven` record it reads, and `test/warnings-teaching.test.js`.
+A seated STC12 blink listed 37 Circuit Check warnings, 36 of them "output pin
+is driving but nothing is connected" for unused leads. Every 8051 port pin
+idles quasi-high from reset and the designer arms each GPIO to that level, so
+"has a non-input state" matched every unused pin. Only a pin actively driven
+since the last reset (push-pull, or quasi/open-drain pulled low) now counts;
+the record is sticky so a blinking pin does not flicker, cleared by reset(),
+carried by snapshot()/restore(). Message text is unchanged (the German
+pattern in bw-circuit-ui still matches).
 
 ## Live 386 planar VGA scanout — DONE CANDIDATE, 2026-12-03
 

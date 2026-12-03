@@ -121,3 +121,66 @@ describe('warnings: unconnected output pin', () => {
     assert.equal(w.length, 0, 'input pin alone is fine');
   });
 });
+
+// An 8051 port pin powers up quasi-bidirectional with its latch at 1 (weak
+// pull-up), and the designer arms every GPIO to that level before a run. That
+// is the idle, input-ready state, not a drive: a seated 40-pin STC12 blink
+// listed all 37 unused leads as "output pin is driving but nothing is
+// connected". Only a pin the program actively drives may say so.
+describe('warnings: unconnected output pin — idle is not driving', () => {
+  const lonePin = () => {
+    const board = new BoardImpl(5.0);
+    board.setNetlist(
+      [
+        { id: 'VCC', kind: 'vcc', params: {}, terminals: ['vcc'] },
+        { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+        { id: 'MCU', kind: 'mcu', params: {}, terminals: ['P1.0', 'P1.1', 'RST'] },
+      ],
+      [
+        { id: 'nv', terminals: [{ part: 'VCC', terminal: 'vcc' }] },
+        { id: 'np0', terminals: [{ part: 'MCU', terminal: 'P1.0' }] },
+        { id: 'np1', terminals: [{ part: 'MCU', terminal: 'P1.1' }] },
+        { id: 'nr', terminals: [{ part: 'MCU', terminal: 'RST' }] },
+        { id: 'ng', terminals: [{ part: 'GND', terminal: 'gnd' }] },
+      ],
+    );
+    return board;
+  };
+  const lone = board => board.getWarnings()
+    .filter(w => w.message.includes('nothing is connected')).map(w => w.message.split(':')[0]);
+
+  it('quasi-high (reset level) and released open-drain → no warning', () => {
+    const board = lonePin();
+    board.setPin('P1.0', 'quasi', true);
+    board.setPin('P1.1', 'opendrain', true);
+    board.setPin('P4.7', 'quasi', true); // reaches RST through the dual-function alias
+    assert.deepEqual(lone(board), []);
+  });
+
+  it('quasi pulled low → warning, and it stays when the pin goes back high', () => {
+    const board = lonePin();
+    board.setPin('P1.0', 'quasi', true);
+    assert.deepEqual(lone(board), []);
+    board.setPin('P1.0', 'quasi', false);
+    assert.deepEqual(lone(board), ['P1.0']);
+    board.setPin('P1.0', 'quasi', true); // a blink must not flicker the warning
+    assert.deepEqual(lone(board), ['P1.0']);
+  });
+
+  it('a drive through the alias names the declared terminal', () => {
+    const board = lonePin();
+    board.setPin('P4.7', 'pushpull', false);
+    assert.deepEqual(lone(board), ['RST']);
+  });
+
+  it('reset clears it; snapshot/restore keeps it', () => {
+    const board = lonePin();
+    board.setPin('P1.0', 'pushpull', true);
+    const snap = board.snapshot();
+    board.reset();
+    board.setPin('P1.0', 'quasi', true);
+    assert.deepEqual(lone(board), []);
+    board.restore(snap);
+    assert.deepEqual(lone(board), ['P1.0']);
+  });
+});
