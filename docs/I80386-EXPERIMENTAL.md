@@ -360,6 +360,12 @@ memory unchanged. A reset profile that declares a coprocessor still refuses
 ESC execution unless an external coprocessor backend is added; it does not
 invent x87 results.
 
+An application runner can pass `rejectUnsupportedX87: true` to the 386 adapter
+to stop on x87 instructions in protected 32-bit guest code with no coprocessor.
+The host receives an unsupported-CPU exception at the instruction address.
+Real-mode firmware probes and the guest's architectural #NM handling continue
+to work with this option. The default retains the absent-coprocessor behavior.
+
 Direct 32-bit TSS CALL/JMP and nested-task IRET implement the original-386
 busy, backlink, NT, TS, register, selector, and CR3 transitions. The owned
 roundtrip keeps the GDT, TSS, code, and page tables mapped in both address
