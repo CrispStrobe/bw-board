@@ -2,11 +2,12 @@ import {renderMode} from '../i8086-cga.js';
 
 const sixToEight = value => (value << 2) | (value >>> 4);
 
-/** The Windows 3.11 mode observed by the external QEMU oracle. Other planar
- * timings remain with the existing renderer until independently qualified. */
+/** The 640×480 planar timing observed in Windows 3.11 and OpenGEM.
+ * The Sequencer map mask controls CPU writes. Scanout reads the planes
+ * selected by the Attribute Controller. */
 function isObserved480(r) {
   return r.misc === 0xe3 && r.seq[0] === 3 && r.seq[1] === 1 &&
-    r.seq[2] === 15 && r.seq[4] === 6 && (r.gc[5] & 0x60) === 0 &&
+    r.seq[4] === 6 && (r.gc[5] & 0x60) === 0 &&
     r.gc[6] === 5 && r.crtc[1] === 79 && r.crtc[6] === 0x0b &&
     r.crtc[7] === 0x3e && r.crtc[8] === 0 && r.crtc[9] === 0x40 &&
     r.crtc[0x0c] === 0 && r.crtc[0x0d] === 0 && r.crtc[0x12] === 0xdf &&

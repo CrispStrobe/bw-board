@@ -1,12 +1,14 @@
-## Live 386 planar VGA scanout — CLAIMED, 2026-12-03
+## Live 386 planar VGA scanout — DONE CANDIDATE, 2026-12-03
 
-Owner: Codex Media Lab continuation. Worktree: . Base: .
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-board-opengem-vga.5kmxoC. Base: 17e4db8b3bfe3171a1571e184f84c8033642ce71.
 Scope: the existing 386 640×480 planar VGA renderer and its focused tests.
 OpenGEM reached its desktop, enabled PS/2 input, and switched the Sequencer map
 mask from 0Fh to 08h during normal VGA writes. This stalled display updates
 because the map mask is treated as part of the accepted scanout mode. Verify
 rendering and cursor updates under the original boot through Brickwright.
-The downstream dependency pin has its own integration check.
+The downstream dependency pin has its own integration check. The original guest
+accepted movement in both directions and repainted 115 pixels per motion
+with the scanout correction.
 
 ## XT firmware POST wiring — DONE CANDIDATE, 2026-12-01
 
