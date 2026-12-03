@@ -415,6 +415,19 @@ function pwmNextEdgeNs(e) {
  * @param {Array<{vTh: number, rTh: number}>} sources
  * @returns {{ vTh: number, rTh: number } | null}
  */
+/**
+ * Is this pin state a program actively driving the pin? Push-pull at either
+ * level, or a quasi-bidirectional / open-drain pin pulled LOW. A quasi pin at
+ * latch 1 (weak pull-up) and a released open-drain pin are the idle,
+ * input-ready state, not a drive; the input modes never drive.
+ * @param {string} mode
+ * @param {boolean} driveHigh
+ */
+export function isActiveDrive(mode, driveHigh) {
+  if (mode === 'pushpull') return true;
+  return (mode === 'quasi' || mode === 'opendrain') && !driveHigh;
+}
+
 function combineThevenin(sources) {
   if (sources.length === 0) return null;
   if (sources.length === 1) return sources[0];
@@ -500,6 +513,21 @@ export class BoardImpl {
      *   periodNs: bigint, highNs: bigint, riseNs: bigint, high: boolean}>}
      */
     this.drivenPwm = new Map();
+
+    /**
+     * Pins (lowercase) the program has ACTIVELY driven since the last reset:
+     * push-pull at either level, or any output mode pulled low. An 8051
+     * quasi-bidirectional pin at its reset level (latch 1, weak pull-up) or a
+     * released open-drain pin is not driving anything — it is the idle,
+     * input-ready state every port pin powers up in, and the designer arms
+     * every GPIO to exactly that before a run. Counting it as "driving" made
+     * the unconnected-output warning fire on every unused pin of a seated
+     * 40-pin bench (37 warnings on the STC12 blink). Sticky rather than
+     * read from the current level, so a blinking pin does not make the
+     * warning flicker in and out. Survives setNetlist like pinStates.
+     * @type {Set<string>}
+     */
+    this._activelyDriven = new Set();
 
     /**
      * Cached node voltages from last solve.
@@ -1609,6 +1637,7 @@ export class BoardImpl {
     if (!this._pwmEdge && this.drivenPwm.size > 0) this.drivenPwm.delete(pin);
     const prev = this.pinStates.get(pin);
     this.pinStates.set(pin, { mode, driveHigh, as: asGiven });
+    if (isActiveDrive(mode, driveHigh)) this._activelyDriven.add(pin);
     // A device sees an edge at its next update; until then the edge is owed
     // to it (see dueDeviceDeadline).
     if (!prev || prev.mode !== mode || prev.driveHigh !== driveHigh) this._unseenEdge = true;
@@ -6526,12 +6555,18 @@ export class BoardImpl {
       });
     }
 
-    // Check for output pins with nothing connected
+    // Check for output pins with nothing connected. Only a pin the program has
+    // actively driven counts (see _activelyDriven): every 8051 port pin idles
+    // quasi-high from reset, and so does every pin the designer arms before a
+    // run, so "has a non-input state" flagged all unused pins of a bench.
     for (const part of this.parts) {
       if (part.kind !== 'mcu') continue;
       for (const terminal of part.terminals) {
         const state = this._pinStateFor(part.id, terminal);
         if (!state || state.mode === 'input') continue;
+        const key = String(terminal).toLowerCase();
+        const alias = this._pinAliases?.get(part.id)?.get(key);
+        if (!this._activelyDriven.has(this.pinStates.has(key) || alias === undefined ? key : alias)) continue;
 
         const net = this.nets.find(n => n.terminals.some(
           t => t.part === part.id && t.terminal === terminal
@@ -6630,6 +6665,7 @@ export class BoardImpl {
     this._bounces = null;
     this.pinStates.clear();
     this.drivenPwm.clear();
+    this._activelyDriven.clear();
     this.timeNs = 0n;
     // A new run from rest: the supplies rise again from zero.
     this._powerOnNs = this.powered ? 0n : null;
@@ -6722,6 +6758,7 @@ export class BoardImpl {
       timeNs: this.timeNs,
       powered: this.powered,
       pinStates: new Map(this.pinStates),
+      activelyDriven: new Set(this._activelyDriven),
       drivenPwm: new Map([...this.drivenPwm].map(([k, e]) => [k, { ...e }])),
       controls: new Map(this.controls),
       capVoltages: new Map(this.capVoltages),
@@ -6743,6 +6780,9 @@ export class BoardImpl {
     // this board's own setNetlist took.
     this._powerOnNs = snap.powerOnNs ?? this._powerOnNs;
     this.pinStates = new Map(snap.pinStates);
+    // An older snapshot has no record: treat what it holds as it is now.
+    this._activelyDriven = snap.activelyDriven ? new Set(snap.activelyDriven)
+      : new Set([...this.pinStates].filter(([, s]) => isActiveDrive(s.mode, s.driveHigh)).map(([k]) => k));
     // A driven PWM is a pin state and comes back with the pins: the designer
     // snapshots and restores around every edit (see below), and a program's
     // analogWrite must not stop because a wire was moved.
