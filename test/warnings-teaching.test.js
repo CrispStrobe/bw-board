@@ -5,6 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardImpl } from '../src/board.js';
+import { registerAllDevices } from '../src/register-all.js';
+
+registerAllDevices();
 
 describe('warnings: backward LED', () => {
   it('cathode at higher voltage than anode → warning', () => {
@@ -53,6 +56,86 @@ describe('warnings: backward LED', () => {
 
     const w = board.getWarnings().filter(w => w.message.includes('backward'));
     assert.equal(w.length, 0, 'correctly wired → no backward warning');
+  });
+});
+
+// A battery feeding a resistor into node X; `mid` sits between X and ground.
+function reverseLedBoard(extraParts, extraNets, ledParams = { color: 'red' }) {
+  const board = new BoardImpl(5.0);
+  board.setNetlist(
+    [
+      { id: 'BAT', kind: 'vsource', params: { volts: 9 }, terminals: ['pos', 'neg'] },
+      { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+      { id: 'R1', kind: 'resistor', params: { ohms: 1000 }, terminals: ['a', 'b'] },
+      { id: 'LED1', kind: 'led', params: ledParams, terminals: ['anode', 'cathode'] },
+      ...extraParts,
+    ],
+    [
+      { id: 'n9', terminals: [{ part: 'BAT', terminal: 'pos' }, { part: 'R1', terminal: 'a' }] },
+      { id: 'ng', terminals: [{ part: 'BAT', terminal: 'neg' }, { part: 'GND', terminal: 'gnd' }, ...(extraNets.ng ?? [])] },
+      { id: 'nx', terminals: [{ part: 'R1', terminal: 'b' }, { part: 'LED1', terminal: 'cathode' }, ...(extraNets.nx ?? [])] },
+      { id: 'na', terminals: [{ part: 'LED1', terminal: 'anode' }, ...(extraNets.na ?? [])] },
+      ...Object.entries(extraNets).filter(([id]) => !['ng', 'nx', 'na'].includes(id))
+        .map(([id, terminals]) => ({ id, terminals })),
+    ],
+  );
+  board.setPower(true);
+  return board.getWarnings().filter(w => w.partId === 'LED1' && w.message.includes('backward'));
+}
+
+describe('warnings: reverse-biased LED that is not wired backward', () => {
+  const R2 = { id: 'R2', kind: 'resistor', params: { ohms: 1000 }, terminals: ['a', 'b'] };
+  const toGround = { na: [{ part: 'R2', terminal: 'a' }], ng: [{ part: 'R2', terminal: 'b' }] };
+
+  it('a genuinely reversed LED (9 V across it, anode to ground) still warns', () => {
+    assert.equal(reverseLedBoard([R2], toGround).length, 1);
+  });
+
+  it('an LED used as a light sensor (photoSensitivity) does not warn', () => {
+    assert.equal(reverseLedBoard([R2], toGround, { color: 'ir', photoSensitivity: 1e-5 }).length, 0);
+  });
+
+  it('the dark half of an anti-parallel pair does not warn', () => {
+    const D2 = { id: 'LED2', kind: 'led', params: { color: 'green' }, terminals: ['anode', 'cathode'] };
+    const w = reverseLedBoard([R2, D2], {
+      na: [{ part: 'R2', terminal: 'a' }, { part: 'LED2', terminal: 'cathode' }],
+      nx: [{ part: 'LED2', terminal: 'anode' }],
+      ng: [{ part: 'R2', terminal: 'b' }],
+    });
+    assert.equal(w.length, 0);
+  });
+
+  it('a reverse voltage below the LED\'s own forward voltage does not warn', () => {
+    // A 2 V reverse bias: turning a blue LED (3.1 V) round would not light it.
+    const board = new BoardImpl(5.0);
+    board.setNetlist(
+      [
+        { id: 'BAT', kind: 'vsource', params: { volts: 2 }, terminals: ['pos', 'neg'] },
+        { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+        { id: 'R1', kind: 'resistor', params: { ohms: 1000 }, terminals: ['a', 'b'] },
+        { id: 'LED1', kind: 'led', params: { color: 'blue' }, terminals: ['anode', 'cathode'] },
+      ],
+      [
+        { id: 'n2', terminals: [{ part: 'BAT', terminal: 'pos' }, { part: 'LED1', terminal: 'cathode' }] },
+        { id: 'na', terminals: [{ part: 'LED1', terminal: 'anode' }, { part: 'R1', terminal: 'a' }] },
+        { id: 'ng', terminals: [{ part: 'BAT', terminal: 'neg' }, { part: 'GND', terminal: 'gnd' }, { part: 'R1', terminal: 'b' }] },
+      ],
+    );
+    board.setPower(true);
+    assert.equal(board.getWarnings().filter(w => w.message.includes('backward')).length, 0);
+  });
+
+  it('an LED steered by a diode that returns current around it through a resistor does not warn', () => {
+    // Charge through the LED, discharge through D2 + R3 back to the anode side.
+    const D2 = { id: 'D2', kind: 'diode', params: {}, terminals: ['anode', 'cathode'] };
+    const R3 = { id: 'R3', kind: 'resistor', params: { ohms: 4700 }, terminals: ['a', 'b'] };
+    const w = reverseLedBoard([R2, D2, R3], {
+      na: [{ part: 'R2', terminal: 'a' }, { part: 'R3', terminal: 'b' }],
+      nx: [{ part: 'D2', terminal: 'anode' }],
+      ng: [{ part: 'R2', terminal: 'b' }],
+      nd: [{ part: 'D2', terminal: 'cathode' }, { part: 'R3', terminal: 'a' }],
+    });
+    assert.equal(w.length, 0);
   });
 });
 

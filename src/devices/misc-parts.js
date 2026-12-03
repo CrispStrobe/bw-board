@@ -318,7 +318,7 @@ export function registerMiscParts() {
     terminals: ['pos', 'neg'],
 
     init() {
-      return { drives: {}, voltage: 0, reversed: false, _reversed: false };
+      return { drives: {}, voltage: 0, reversed: false, _reversed: false, reverseSinceNs: null };
     },
 
     stamp(ctx, part) {
@@ -326,12 +326,24 @@ export function registerMiscParts() {
       if (Number.isFinite(leak) && leak > 0) ctx.conductance('pos', 'neg', 1 / leak);
     },
 
-    update(part, state, read) {
+    update(part, state, read, tNs) {
       const vPos = read('pos');
       const vNeg = read('neg');
       state.voltage = vPos - vNeg;
       const limit = Number(part.params?.reverseVolts ?? 0.5);
-      state.reversed = state.voltage < -(Number.isFinite(limit) ? Math.abs(limit) : 0.5);
+      const reverse = state.voltage < -(Number.isFinite(limit) ? Math.abs(limit) : 0.5);
+      // HELD in reverse, not passing through it. A coupling electrolytic
+      // between two DC levels starts at 0 V and charges through the wrong
+      // polarity while the circuit powers up (lab-555-mic-fm: 1.9 V for the
+      // first ~80 ms, then +1.7 V for good; a charge pump's first half cycle),
+      // which a real part shrugs off. Only a reverse bias that lasts
+      // params.reverseHoldSec (default 0.5 s) is the mistake worth naming.
+      const now = typeof tNs === 'bigint' ? tNs : null;
+      if (!reverse) state.reverseSinceNs = null;
+      else if (state.reverseSinceNs == null) state.reverseSinceNs = now;
+      const holdSec = Number(part.params?.reverseHoldSec ?? 0.5);
+      const holdNs = BigInt(Math.round((Number.isFinite(holdSec) && holdSec >= 0 ? holdSec : 0.5) * 1e9));
+      state.reversed = reverse && (now === null || state.reverseSinceNs === null || now - state.reverseSinceNs >= holdNs);
       state._reversed = state.reversed;
       return false;
     },

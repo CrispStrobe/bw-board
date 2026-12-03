@@ -6525,7 +6525,10 @@ export class BoardImpl {
       }
     }
 
-    // Check for LED wired backward (cathode to VCC, anode to GND)
+    // Check for LED wired backward (cathode to VCC, anode to GND). A reverse
+    // bias alone is not that mistake (backwardLedExempt), and "swap anode and
+    // cathode" is only advice when the reverse voltage would light it the
+    // other way round, i.e. exceeds its own forward voltage.
     for (const part of this.parts) {
       if (part.kind !== 'led') continue;
       const anodeNet = this._netForTerminal(part.id, 'anode');
@@ -6534,7 +6537,7 @@ export class BoardImpl {
 
       const anodeV = this.nodeVoltages.get(anodeNet) ?? 0;
       const cathodeV = this.nodeVoltages.get(cathodeNet) ?? 0;
-      if (cathodeV > anodeV + 0.5) {
+      if (cathodeV > anodeV + Math.max(0.5, ledVf(part)) && !this._backwardLedExempt(part, anodeNet, cathodeNet)) {
         warnings.push({
           severity: 'warning',
           partId: part.id,
@@ -6828,7 +6831,10 @@ export class BoardImpl {
     for (const p of (this._solveParts ?? this.parts)) {
       if (p.kind === 'capacitor' && !this.capVoltages.has(p.id)) {
         this.capVoltages.set(p.id, 0);
-        if (isHiddenPoleCapacitor(p.id)) unseenPoles.add(p.id);
+        // LM386 poles too: setNetlist and reset() seed both kinds, and a load
+        // that left the LM386's at 0 V started 121 benches from another state
+        // than every green-flag run (which resets) does.
+        if (isHiddenPoleCapacitor(p.id) || isLm386PoleCapacitor(p.id)) unseenPoles.add(p.id);
       }
       if (p.kind === 'inductor' && !this.inductorCurrents.has(p.id)) {
         this.inductorCurrents.set(p.id, 0);
@@ -9810,6 +9816,54 @@ export class BoardImpl {
    * @param {string} terminal
    * @returns {string | undefined} net id
    */
+  /**
+   * A reverse-biased LED that is NOT wired backward:
+   *  - used as a light sensor (params.photoSensitivity): photodiodes run
+   *    reverse biased;
+   *  - a diode or LED carries current the other way round it, directly
+   *    anti-parallel (a bicolour pair, a polarity tester) or through
+   *    resistors and closed switch throws (the charge/discharge steering of
+   *    an oscillator): the LED is the one-way half of a pair by design.
+   */
+  _backwardLedExempt(part, anodeNet, cathodeNet) {
+    if (Number(part.params?.photoSensitivity) > 0) return true;
+    const nets = this._solveNets ?? this.nets;
+    const byId = new Map(nets.map(n => [n.id, n]));
+    // Nets joined by a resistive element or a closed slide-switch throw.
+    const neighbours = id => {
+      const out = [];
+      for (const t of byId.get(id)?.terminals ?? []) {
+        const p = this.partMap.get(t.part);
+        if (!p || p.id === part.id) continue;
+        let across = [];
+        if (p.kind === 'resistor' || p.kind === 'inductor') across = [t.terminal === 'a' ? 'b' : 'a'];
+        else if (p.kind === 'slide_switch') {
+          const control = this.getControl(p.id);
+          const pos = Number.isFinite(control) ? (control >= 0.5 ? 1 : 0) : (p.params?.position ?? 0);
+          const thrown = pos === 0 ? 'a' : 'b';
+          across = t.terminal === 'com' ? [thrown] : t.terminal === thrown ? ['com'] : [];
+        }
+        for (const term of across) {
+          const n = this._netForTerminal(p.id, term);
+          if (n) out.push(n);
+        }
+      }
+      return out;
+    };
+    const reach = new Set([anodeNet]);
+    let frontier = [anodeNet];
+    for (let hop = 0; hop < 3 && frontier.length; hop++) {
+      const next = [];
+      for (const id of frontier) for (const n of neighbours(id)) if (!reach.has(n)) { reach.add(n); next.push(n); }
+      frontier = next;
+    }
+    return (byId.get(cathodeNet)?.terminals ?? []).some(t => {
+      if (t.part === part.id || t.terminal !== 'anode') return false;
+      const k = this.partMap.get(t.part)?.kind;
+      return (k === 'led' || k === 'diode') && reach.has(this._netForTerminal(t.part, 'cathode'));
+    });
+  }
+
   _netForTerminal(partId, terminal) {
     // The SOLVER view: identical to the drawn netlist except that an
     // expanded motor's 'a' resolves to its hidden winding net, so device

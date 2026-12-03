@@ -104,13 +104,36 @@ describe('polarized_cap: an electrolytic is a capacitor', () => {
     assert.equal(b.getDeviceState('C1').reversed, false);
   });
 
-  it('reverse bias is flagged in device state and warnings', () => {
+  it('reverse bias is flagged in device state and warnings once it has been held', () => {
     const b = rc(100e-6, true);
     for (let ms = 10n; ms <= 300n; ms += 10n) b.advanceTo(ms * MS);
+    assert.equal(b.getDeviceState('C1').reversed, false, 'reversed for under reverseHoldSec (0.5 s): not yet');
+    for (let ms = 310n; ms <= 800n; ms += 10n) b.advanceTo(ms * MS);
     assert.equal(b.getDeviceState('C1').reversed, true);
     const w = b.getWarnings().find((x) => x.partId === 'C1');
     assert.ok(w, 'a warning names the part');
     assert.equal(w.type, 'polarized-cap-reversed');
+  });
+
+  it('a reverse bias that passes while the circuit powers up is not flagged', () => {
+    // 1 kOhm x 10 uF: the cap charges the wrong way for ~20 ms, then the
+    // supply steps the other way round and it sits forward for good.
+    const b = new BoardImpl(5);
+    const cap = { id: 'C1', kind: 'polarized_cap', params: { farads: 10e-6 }, terminals: ['pos', 'neg'] };
+    b.setNetlist([{ id: 'S', kind: 'vsource', params: { volts: -5 }, terminals: ['pos', 'neg'] }, G, R('R1', 1000), cap], [
+      { id: 'top', terminals: [t('S', 'pos'), t('R1', 'a')] },
+      { id: 'mid', terminals: [t('R1', 'b'), t('C1', 'pos')] },
+      { id: 'gnd', terminals: [t('G', 'gnd'), t('C1', 'neg'), t('S', 'neg')] },
+    ]);
+    b.setPower(true);
+    for (let ms = 1n; ms <= 20n; ms += 1n) b.advanceTo(ms * MS);
+    assert.ok(b.getDeviceState('C1').voltage < -0.5, 'it really was reverse biased');
+    assert.equal(b.getDeviceState('C1').reversed, false, 'but only for 20 ms');
+    assert.equal(b.getWarnings().filter((x) => x.type === 'polarized-cap-reversed').length, 0);
+    b.setControl('S', 5);
+    for (let ms = 30n; ms <= 1000n; ms += 10n) b.advanceTo(ms * MS);
+    assert.equal(b.getDeviceState('C1').reversed, false);
+    assert.equal(b.getWarnings().filter((x) => x.type === 'polarized-cap-reversed').length, 0);
   });
 });
 

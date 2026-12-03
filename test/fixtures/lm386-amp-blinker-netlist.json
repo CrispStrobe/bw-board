@@ -1,0 +1,387 @@
+{
+ "source": "Brickwright examples/lab-amp-blinker/circuit.json, engine netlist after Circuit.fromJSON",
+ "vcc": 9,
+ "parts": [
+  {
+   "id": "vsource_2",
+   "kind": "vsource",
+   "params": {
+    "volts": 9,
+    "variant": "9v"
+   },
+   "terminals": [
+    "pos",
+    "neg"
+   ]
+  },
+  {
+   "id": "lm386_3",
+   "kind": "lm386",
+   "params": {},
+   "terminals": [
+    "gain1",
+    "inn",
+    "inp",
+    "gnd",
+    "vout",
+    "vs",
+    "bypass",
+    "gain8"
+   ]
+  },
+  {
+   "id": "resistor_4",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "capacitor_5",
+   "kind": "capacitor",
+   "params": {
+    "farads": 1e-09
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_6",
+   "kind": "resistor",
+   "params": {
+    "ohms": 100000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_7",
+   "kind": "resistor",
+   "params": {
+    "ohms": 10000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "polarized_cap_8",
+   "kind": "polarized_cap",
+   "params": {
+    "farads": 1e-05
+   },
+   "terminals": [
+    "pos",
+    "neg"
+   ]
+  },
+  {
+   "id": "resistor_9",
+   "kind": "resistor",
+   "params": {
+    "ohms": 1000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "led_10",
+   "kind": "led",
+   "params": {
+    "color": "red"
+   },
+   "terminals": [
+    "anode",
+    "cathode"
+   ],
+   "_junctionModel": "shockley"
+  },
+  {
+   "id": "resistor_11",
+   "kind": "resistor",
+   "params": {
+    "ohms": 1000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "led_12",
+   "kind": "led",
+   "params": {
+    "color": "green"
+   },
+   "terminals": [
+    "anode",
+    "cathode"
+   ],
+   "_junctionModel": "shockley"
+  },
+  {
+   "id": "switch_13",
+   "kind": "switch",
+   "params": {},
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "polarized_cap_14",
+   "kind": "polarized_cap",
+   "params": {
+    "farads": 1e-05
+   },
+   "terminals": [
+    "pos",
+    "neg"
+   ]
+  },
+  {
+   "id": "resistor_15",
+   "kind": "resistor",
+   "params": {
+    "ohms": 33
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "speaker_16",
+   "kind": "speaker",
+   "params": {
+    "ohms": 8
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  }
+ ],
+ "nets": [
+  {
+   "id": "breadboard_1:n-col-b15",
+   "terminals": [
+    {
+     "part": "capacitor_5",
+     "terminal": "b"
+    },
+    {
+     "part": "lm386_3",
+     "terminal": "inp"
+    },
+    {
+     "part": "resistor_4",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_6",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b17",
+   "terminals": [
+    {
+     "part": "lm386_3",
+     "terminal": "inn"
+    },
+    {
+     "part": "polarized_cap_8",
+     "terminal": "pos"
+    },
+    {
+     "part": "resistor_7",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b21",
+   "terminals": [
+    {
+     "part": "led_10",
+     "terminal": "anode"
+    },
+    {
+     "part": "resistor_9",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b28",
+   "terminals": [
+    {
+     "part": "led_12",
+     "terminal": "anode"
+    },
+    {
+     "part": "resistor_11",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b3",
+   "terminals": [
+    {
+     "part": "lm386_3",
+     "terminal": "gain1"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b30",
+   "terminals": [
+    {
+     "part": "polarized_cap_14",
+     "terminal": "pos"
+    },
+    {
+     "part": "switch_13",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b32",
+   "terminals": [
+    {
+     "part": "polarized_cap_14",
+     "terminal": "neg"
+    },
+    {
+     "part": "resistor_15",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b34",
+   "terminals": [
+    {
+     "part": "resistor_15",
+     "terminal": "b"
+    },
+    {
+     "part": "speaker_16",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b8",
+   "terminals": [
+    {
+     "part": "capacitor_5",
+     "terminal": "a"
+    },
+    {
+     "part": "led_12",
+     "terminal": "cathode"
+    },
+    {
+     "part": "lm386_3",
+     "terminal": "vout"
+    },
+    {
+     "part": "resistor_4",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_7",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_9",
+     "terminal": "a"
+    },
+    {
+     "part": "switch_13",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-t3",
+   "terminals": [
+    {
+     "part": "lm386_3",
+     "terminal": "gain8"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-t4",
+   "terminals": [
+    {
+     "part": "lm386_3",
+     "terminal": "bypass"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:rail-b-",
+   "terminals": [
+    {
+     "part": "led_10",
+     "terminal": "cathode"
+    },
+    {
+     "part": "lm386_3",
+     "terminal": "gnd"
+    },
+    {
+     "part": "polarized_cap_8",
+     "terminal": "neg"
+    },
+    {
+     "part": "speaker_16",
+     "terminal": "b"
+    },
+    {
+     "part": "vsource_2",
+     "terminal": "neg"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:rail-b+",
+   "terminals": [
+    {
+     "part": "lm386_3",
+     "terminal": "vs"
+    },
+    {
+     "part": "resistor_11",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_6",
+     "terminal": "a"
+    },
+    {
+     "part": "vsource_2",
+     "terminal": "pos"
+    }
+   ]
+  }
+ ]
+}
