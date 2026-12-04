@@ -535,7 +535,7 @@ async function createI80386Target(opts) {
     // include the mode registers for reset/direct-state users as well.
     const key = `${machine.displayRevision >>> 0}:${r.misc}:${r.gc[5]}:${r.gc[6]}:`
       + `${r.seq[1]}:${r.seq[4]}:${r.crtc[1]}:${r.crtc[7]}:${r.crtc[9]}:`
-      + `${r.crtc[0x12]}:${r.crtc[0x13]}:${r.attr[0x10]}:${r.dacMask}`;
+      + `${r.crtc[0x0c]}:${r.crtc[0x0d]}:${r.crtc[0x12]}:${r.crtc[0x13]}:${r.attr[0x10]}:${r.dacMask}`;
     if (key === cachedKey && cachedFrame) return cachedFrame;
     cachedKey = key;
     cachedFrame = renderI80386VgaFrame(machine);

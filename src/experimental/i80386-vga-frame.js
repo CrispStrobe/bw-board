@@ -66,9 +66,10 @@ export function renderI80386VgaFrame(machine) {
   if ((r.gc[6] & 1) === 0) {
     // Text mode's CPU A0 selects character/attribute planes; both use the
     // even-address index after the VGA odd/even substitution.
+    const textStart = ((r.crtc[0x0c] << 8) | r.crtc[0x0d]) << 1;
     const frame = renderMode(0x03, address => {
       const offset = address - 0xb8000;
-      return planes[offset & 1][(offset & ~1) & 0xffff];
+      return planes[offset & 1][(offset + textStart) & 0xfffe];
     }, {...extendedTextGeometry(r), ...(r.dac.some(value => value !== 0) ? {dac: r.dac} : {})});
     return {...frame, frame: machine.displayRevision >>> 0, mode: 0x03,
       why: '386 VGA text planes'};

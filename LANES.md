@@ -1,7 +1,13 @@
-## PC text-mode hardware scrolling — CLAIMED, 2026-12-04
+## PC text-mode hardware scrolling — DONE CANDIDATE, 2026-12-04
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-at-text-scroll.qODIH1. Base: f3778019fc593d3f56402975c4b8904720e5e9f3.
 Scope: apply CRTC registers 12/13 to PC text-mode scanout in the CGA-compatible and experimental 386 VGA renderer. Add focused live-register tests. Keep graphics modes and the downstream pin outside this lane.
+
+Both 386 profiles latched an 80-cell display start without moving the
+raster. The regression writes the ports and checks the initial row, scroll,
+memory wrap and return to origin. Both new cases failed before the change.
+After the fix, 101 focused PC display and debugger tests passed. One
+optional external Doom receipt test was skipped.
 
 ## Circuit Check: remaining false findings and solver stalls — DONE CANDIDATE, 2026-12-03
 
