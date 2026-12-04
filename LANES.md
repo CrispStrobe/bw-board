@@ -1,3 +1,8 @@
+## PC text-mode hardware scrolling — CLAIMED, 2026-12-04
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-at-text-scroll.qODIH1. Base: f3778019fc593d3f56402975c4b8904720e5e9f3.
+Scope: apply CRTC registers 12/13 to PC text-mode scanout in the CGA-compatible and experimental 386 VGA renderer. Add focused live-register tests. Keep graphics modes and the downstream pin outside this lane.
+
 ## Circuit Check: remaining false findings and solver stalls — DONE CANDIDATE, 2026-12-03
 
 Owner: Circuit Check review requested by CrispStrobe. Branch:
