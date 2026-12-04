@@ -6,10 +6,6 @@ behaviour, updates device models, and exposes readings for a circuit editor or
 command-line instruments. It runs in the browser and in Node.js as an ES-module
 package.
 
-The [historical x86 checkpoint](docs/I80386-HISTORICAL-SOURCE-CONTEXTS.md)
-records qualified historical source isolation, current inventory controls and finite
-xv6 filesystem/boot/fork scenarios. Performance adoption remains a separate gate.
-
 The user interface lives in
 [bw-circuit-ui](https://github.com/CrispStrobe/bw-circuit-ui); this repository
 owns the shared engine behaviour, the component models, and the
@@ -28,8 +24,8 @@ Use Node.js 20 or newer. Consumers install the package at an exact Git revision:
 ```
 
 Replace the placeholder with a full commit SHA and commit your lockfile. The
-package has no JavaScript build step; its runtime dependencies are `avr8js` and
-`rp2040js`, and some backends require separately supplied artifacts.
+package loads directly as JavaScript modules. It depends on `avr8js`,
+`esp8266js`, and `rp2040js`. Some targets also require external artifacts.
 
 ```js
 import { BoardImpl, inferNetlist } from 'bw-board';
@@ -43,7 +39,7 @@ const { parts, nets } = inferNetlist({
 const board = new BoardImpl(5.0);
 board.setNetlist(parts, nets);
 board.setPin('P1.0', 'quasi', false);
-board.advanceTo(25_000_000n); // simulation time in nanoseconds, not wall time
+board.advanceTo(25_000_000n); // 25 ms of simulation time
 
 console.log(board.getRenderState().leds);
 ```
@@ -94,49 +90,14 @@ x86 work — the [80386 guide](docs/I80386-EXPERIMENTAL.md), the
 [x86 loading guide](docs/X86-LOADING-GUIDE.md) and the
 [x86 checkpoint and next lanes](docs/X86-NEXT-LANES.md).
 
-## Performance
+## Choose a workflow
 
-The engine and its native-acceleration experiments are measured against a
-plain-JavaScript baseline on fixed fixtures, and the baseline is kept unless a
-candidate clears an explicit, every-window real-time gate. Those measurements are
-host- and workload-specific and change constantly, so the exact numbers, the A/B
-candidates, and what was and was not adopted live in their own receipts under
-[`docs/receipts/`](docs/receipts) and in
-[the target handoff](docs/TARGET-NEXT-LANES.md) — not in this README. No benchmark
-in those documents is a universal or current-main speed guarantee.
-
-## Limits
-
-This is not a universal SPICE replacement or a calibrated model of every physical
-component. Supported parameters, nonlinear convergence, timing, parasitics and
-thermal behaviour depend on the selected model and analysis; strict
-operating-point APIs refuse unsupported domains or conflicting constraints, so
-inspect their result rather than treating a diagnostic as a valid solve.
-
-Instruction and machine tests do not establish universal peripheral coverage,
-silicon-exact timing or compatibility with every program, and simulation
-throughput depends on the circuit, observers, backend and host machine.
-
-## Develop and verify
-
-```sh
-npm ci
-npm test
-node scripts/oracle-census.mjs
-```
-
-The oracle census reports the independent tools available and the gates that
-require them; an explicit skip is not a successful oracle comparison. Some tests
-need external tools or backend artifacts, and heavy suites can run in
-[GitHub Actions](https://github.com/CrispStrobe/bw-board/actions).
-[VERIFICATION.md](VERIFICATION.md) explains the evidence and its limits,
-[ROADMAP.md](ROADMAP.md) tracks development, and [LANES.md](LANES.md) records
-contributor ownership and the upstream-first package regime.
-
-The [ACK language execution plan](docs/ACK-LANGUAGE-PLAN.md) coordinates real
-ANSI C, Pascal, Modula-2 and ACK BASIC program qualification with the existing
-compiler fork, media lab and Brickwright service. It records DOS/CP/M ABI
-boundaries and later platform prerequisites; it adds no engine capability claim.
+| I want to | Start here |
+| --- | --- |
+| Simulate a circuit in Node or in a browser host | [Build and read a netlist](docs/WORKFLOWS.md#build-and-read-a-netlist) |
+| Connect firmware to a circuit or run a guest artifact | [Select a machine and load an artifact](docs/WORKFLOWS.md#select-a-machine-and-load-an-artifact) |
+| Add a debugger or record and replay inputs | [Integrate a debugger](docs/WORKFLOWS.md#integrate-a-debugger) |
+| Reproduce an engine problem or compare a model against a reference | [Develop and verify](docs/WORKFLOWS.md#develop-and-verify) |
 
 ## License and affiliation
 
