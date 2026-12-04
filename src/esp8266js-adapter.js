@@ -143,9 +143,15 @@ export function createEsp8266jsAdapter (opts = {}) {
     /** Run the chip until `deltaNs` more of its time has passed, or it faults. */
     advanceNs (deltaNs) {
       syncInputs();
-      const target = esp.clock.nanos + Number(deltaNs);
-      while (esp.clock.nanos < target && !fault) {
-        if (esp.coresIdle) esp.clock.skipToNextEvent(target);
+      const { clock } = esp;
+      const duration = Number(deltaNs);
+      if (!Number.isFinite(duration)) throw new RangeError('ESP8266 advance requires finite nanoseconds');
+      // The clock jumps to whole cycles. A fractional deadline can round
+      // down when idle, leaving the nanosecond comparison stuck forever.
+      const targetCycle = esp.cycles + Math.ceil(duration * (clock.frequency / 1e9));
+      const deadline = (targetCycle / clock.frequency) * 1e9;
+      while (esp.cycles < targetCycle && !fault) {
+        if (esp.coresIdle) clock.skipToNextEvent(deadline);
         else { esp.step(); stats.steps++; }
       }
       if (board && board.advanceTo) { board.advanceTo(timeNs()); stats.advanceToCount++; }
