@@ -104,3 +104,35 @@ test('button: the board\'s level reaches the chip, and the chip\'s answer reache
     assert.ok(adapter.timeNs() >= before + 10n * 1_000_000n, 'and time goes on from where it was');
     assert.equal(adapter.fault, null);
 });
+
+test('idle deadlines between CPU cycles advance to the next whole cycle', {skip}, () => {
+    const adapter = createEsp8266jsAdapter({esp8266js: engine, image: image('blink.bin')});
+    const board = recordingBoard();
+    adapter.attachBoard(board);
+    const {esp} = adapter;
+    const {clock} = esp;
+    esp.cores[0].idle = true;
+    assert.equal(esp.coresIdle, true);
+    const before = esp.cycles;
+    let timerFired = false;
+    clock.createEvent(() => { timerFired = true; }).schedule(50);
+
+    // Reject a repeated zero-progress jump immediately, so regressing to a
+    // fractional deadline fails this test instead of wedging the test runner.
+    const realSkip = clock.skipToNextEvent.bind(clock);
+    clock.skipToNextEvent = deadline => {
+        const previousCycle = esp.cycles;
+        realSkip(deadline);
+        assert.ok(esp.cycles > previousCycle, 'idle deadline must advance the clock');
+    };
+    adapter.advanceNs(0);
+    assert.equal(esp.cycles, before);
+    adapter.advanceNs(1);
+    assert.equal(esp.cycles, before + 1);
+    assert.equal(timerFired, false);
+    adapter.advanceNs(38);
+    assert.equal(esp.cycles, before + 5);
+    assert.equal(timerFired, true);
+    assert.equal(board.now, adapter.timeNs());
+    assert.equal(adapter.fault, null);
+});
