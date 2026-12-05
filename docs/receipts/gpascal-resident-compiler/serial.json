@@ -30,5 +30,7 @@
   {"idleMs": 200, "rx": ""},
   {"event": "reset", "rx": "G-Pascal compiler, version 4.07.\nWritten by Nick Gammon.\nType H for help.\n: "},
   {"tx": "LIST ALL\n", "rx": "\n: "},
-  {"tx": "C\n", "rx": "No source file.\n: "}
+  {"tx": "C\n", "rx": "No source file.\n: "},
+  {"tx": "RECOVER\n", "rx": "Done\n: "},
+  {"tx": "LIST ALL\n", "rx": "   1  egin while 1 = 1 do begin end end.\n\n: "}
 ]
