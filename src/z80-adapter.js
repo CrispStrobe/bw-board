@@ -216,18 +216,17 @@ export function createZ80Adapter(opts = {}) {
         });
     }
 
-    // ── Real CP/M 2.2 system (opts.cpmSystem = { ccpBdos, bios, files }) ──
+    // ── Real CP/M 2.2 system (opts.cpmSystem = { ccpBdos, bios, files or diskImage }) ──
     // The genuine article, not the shim above: DRI's CCP+BDOS + our MIT BIOS
     // + a RAM-disk on this machine, booting to an A> prompt. The console is
     // the real MC6850 ACIA (onSerial / sendSerial already talk to it), so the
     // adapter surface is unchanged — only the boot differs.
-    if (opts.cpmSystem) {
-        installCpmSystem(machine, opts.cpmSystem);
-    }
+    const cpmDrive = opts.cpmSystem && installCpmSystem(machine, opts.cpmSystem);
 
     return {
         machine,
         clockHz: config.clockHz,
+        ...(cpmDrive && {captureCpmDisk: () => cpmDrive.disk.slice()}),
 
         load(bytes, at) { machine.load(bytes, at); },
 

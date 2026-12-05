@@ -1,7 +1,15 @@
-## CP/M drive A image handoff — ACTIVE, 2026-12-05
+## CP/M drive A image handoff — DONE CANDIDATE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-cpm-drive.C3aDNa/board. Base: d36b771665b017472bdbb240e86e4f9ead5fdd41.
 Scope: validate and mount saved CP/M RAM disks through the current installer, expose an owned snapshot on the Z80 adapter, and qualify guest save/reopen with the existing CP/M ROMs.
+
+The Z80 target now mounts a saved 256,256-byte CP/M image with matching
+CCP/BDOS bytes and exports a copy of the active drive. Thirteen focused tests
+passed, including a real guest `SAVE`, cold reopen, invalid size, invalid
+system tracks and ownership checks. The BBC BASIC Media Lab TMS9918A proof
+replayed through the adapter, including a second process that reopened the
+saved file and ran the edited BASIC program. The Controller controls and
+Brickwright pin are downstream work.
 
 ## PC text-mode hardware scrolling — DONE CANDIDATE, 2026-12-04
 
