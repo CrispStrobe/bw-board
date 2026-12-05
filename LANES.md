@@ -1,3 +1,8 @@
+## CP/M drive A image handoff — ACTIVE, 2026-12-05
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-cpm-drive.C3aDNa/board. Base: d36b771665b017472bdbb240e86e4f9ead5fdd41.
+Scope: validate and mount saved CP/M RAM disks through the current installer, expose an owned snapshot on the Z80 adapter, and qualify guest save/reopen with the existing CP/M ROMs.
+
 ## PC text-mode hardware scrolling — DONE CANDIDATE, 2026-12-04
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-at-text-scroll.qODIH1. Base: f3778019fc593d3f56402975c4b8904720e5e9f3.
