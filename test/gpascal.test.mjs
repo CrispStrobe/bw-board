@@ -20,6 +20,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { M6502Machine, GPASCAL } from '../src/m6502-machine.js';
@@ -99,4 +100,30 @@ test('a typed H round-trips through CB2 + the cycle-counted receive loop', () =>
     // proves the receive path decoded our byte and the shell answered.
     assert.ok(/[Hh]elp|List|Compile|Editor|Assemble/.test(reply),
         `no help text; got: ${JSON.stringify(reply.slice(0, 120))}`);
+});
+
+test('resident Pascal compiles, runs, replaces source, recovers from an error and resets a running loop', () => {
+    const session = JSON.parse(readFileSync(new URL(
+        '../docs/receipts/gpascal-resident-compiler/serial.json', import.meta.url), 'utf8'));
+    assert.equal(ROM.length, 32768);
+    assert.equal(createHash('sha256').update(ROM).digest('hex'),
+        '757d4396a25c066d4d1356b3300666bf0fa12ec1cb86a54a66d826c9dde6b89a');
+    const rx = [];
+    const m = bootedMachine(rx);
+    for (const step of session) {
+        const from = rx.length;
+        if (step.event === 'reset') m.reset();
+        if (step.idleMs) m.advanceToMs(m.tMs + step.idleMs);
+        for (const ch of step.tx || '') {
+            m.serialIn(ch.charCodeAt(0));
+            m.advanceToMs(m.tMs + 7);
+        }
+        // Only bytes received since this action can complete it. Bound the number
+        // of advances too: a CPU halted at STP cannot advance its simulated clock.
+        for (let poll = 0; poll < 100 && rx.length - from < step.rx.length; poll++) {
+            m.advanceToMs(m.tMs + 10);
+        }
+        assert.equal(text(rx.slice(from)), step.rx,
+            `serial mismatch at ${m.tMs.toFixed(1)} ms after ${JSON.stringify(step.tx ?? step.event ?? step.idleMs)}`);
+    }
 });
