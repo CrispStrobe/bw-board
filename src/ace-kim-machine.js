@@ -78,7 +78,8 @@ export class AceKimMachine {
 
   run(instructions) {
     for (let step = 0; step < instructions; step++) {
-      if (this.keyPending && (this.controls[0] & 1)) this.cpu.irq();
+      // The serial card and keypad PIA share the CPU's IRQ line.
+      if (this.serial.irqAsserted || (this.keyPending && (this.controls[0] & 1))) this.cpu.irq();
       this.cpu.step();
     }
   }
