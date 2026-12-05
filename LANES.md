@@ -6,7 +6,7 @@ Scope: opt-in 60 Hz VSYNC on the framebuffer's NMI wire in M6502Machine.
 Qualify normal advancement, WAI, and playback of the two published SD streams.
 Preserve existing VGA timing and leave app and Media Lab adoption separate.
 
-## ACE KIM serial interrupt — ACTIVE, 2026-12-05
+## ACE KIM serial interrupt — DONE CANDIDATE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-ace-kim-proof.qyg3Uh/board-repo.
 Base: cd3097f6b879d92550c39878749b47a97a9598ae. Implementation: fix/ace-kim-serial-irq-dec5.
@@ -14,6 +14,11 @@ Scope: ACE KIM CPU interrupt delivery and its focused unit regression.
 The actual KC Monitor reaches the prompt with an ACIA byte queued but never
 sees its interrupt. Preserve the existing keypad IRQ path. Media Lab and
 consumer changes remain separate.
+
+The focused regression failed on a serial-only receive before the fix and
+passes for both serial-only and simultaneous keypad and serial input.
+All 22 focused CPU and KIM-1 tests passed. The published ACE KIM ROMs also
+passed serial deposit, keypad execution and serial readback in Media Lab.
 
 ## CP/M drive A image handoff — DONE CANDIDATE, 2026-12-05
 
