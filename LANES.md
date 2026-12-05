@@ -1,3 +1,11 @@
+## 6502 shared-RAM framebuffer VSYNC interrupt — ACTIVE, 2026-12-05
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-framebuffer-nmi.dAOwY9/board.
+Base: 9e91d52074393db87eac6ba77524ab0fa058c615. Implementation: feat/framebuffer-vsync-dec5.
+Scope: opt-in 60 Hz VSYNC on the framebuffer's NMI wire in M6502Machine.
+Qualify normal advancement, WAI, and playback of the two published SD streams.
+Preserve existing VGA timing and leave app and Media Lab adoption separate.
+
 ## ACE KIM serial interrupt — ACTIVE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-ace-kim-proof.qyg3Uh/board-repo.
