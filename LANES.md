@@ -1,3 +1,11 @@
+## XT BIOS Alt-letter keyboard translation — ACTIVE, 2026-12-05
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-xt-alt-bios.Xsmbfr/board.
+Base: f2c77df. Implementation: fix/xt-alt-bios-dec5.
+Scope: port Brickwright’s shipped Alt-letter translation to rom/bios.asm
+and add a BIOS-level key regression. Exercise the same uHex guest with the
+rebuilt ROM. Leave downstream ROM generation and dependency pins separate.
+
 ## 6502 shared-RAM framebuffer VSYNC interrupt — DONE CANDIDATE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-framebuffer-nmi.dAOwY9/board.
