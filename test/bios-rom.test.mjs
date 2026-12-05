@@ -472,6 +472,37 @@ test('INT 09h translates a scancode and inserts it, shifted and unshifted', () =
     assert.equal(rd8(shifted, BDA + 0x17) & 0x02, 0, 'and the break code clears it');
 });
 
+test('INT 16h returns Alt-letter scan codes and normal typing resumes after release', () => {
+    const m = booted();
+    keystroke(m, 0x38); // Alt down
+    keystroke(m, 0x1f); // S
+    keystroke(m, 0x9f);
+    keystroke(m, 0x2a); // Shift down
+    keystroke(m, 0x2c); // Z
+    keystroke(m, 0xac);
+    keystroke(m, 0xaa); // Shift up
+    keystroke(m, 0x02); // 1 keeps its existing translation
+    keystroke(m, 0x82);
+    keystroke(m, 0xb8); // Alt up
+    keystroke(m, 0x1f); // plain s
+
+    run(m, ` mov ah, 0
+             int 16h
+             mov si, ax
+             mov ah, 0
+             int 16h
+             mov di, ax
+             mov ah, 0
+             int 16h
+             mov dx, ax
+             mov ah, 0
+             int 16h`);
+    assert.equal(m.cpu.si, 0x1f00, 'Alt+S returns a zero ASCII byte');
+    assert.equal(m.cpu.di, 0x2c00, 'Alt+Shift+Z also returns a scan code');
+    assert.equal(m.cpu.dx, 0x0231, 'Alt+1 retains the digit');
+    assert.equal(m.cpu.ax, 0x1f73, 'releasing Alt restores plain s');
+});
+
 test('INT 09h gives a function key AL=0 and the scancode, which is how F1 is told apart', () => {
     const m = booted();
     keystroke(m, 0x3b);                         // F1
