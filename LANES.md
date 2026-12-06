@@ -8438,10 +8438,17 @@ wrote a file over COM1, copied 512,000 bytes from the idle ATA slave, and
 read the same file from a fresh machine using those exact bytes. The source
 image retained its published hash.
 
-## Spectrum snapshots through the shared media slot — ACTIVE, 2026-12-06
+## Spectrum snapshots through the shared media slot — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-snapshot.PCAnlT/board.
 Base: 62d350531b9b7ae67e24059ba7a64d00ae2315f0. Implementation: fix/spectrum-snapshot-slot-dec6.
 Scope: join the existing Spectrum SNA and Z80 loaders to shared machine media,
 preserve the debugger's boolean contract, and qualify a cold OpenSE BASIC
 restore through the same slot. Tape formats and application pins are separate.
+
+The new slot tests reproduced “target takes no snapshots” before the fix.
+After it, 43 focused checks passed and eight external-ROM checks were skipped.
+The OpenSE BASIC Media Lab probe cold-restored both formats through the shared
+slot, matched the saved screen, listed the saved program, then edited and ran
+it without the TAP. The regression also verifies that a 128K Z80 image
+refused on a 48K machine leaves the CPU and border untouched.

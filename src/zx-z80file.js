@@ -23,6 +23,8 @@
  * every emulator since 1989 reads that.
  */
 
+import { loadSNA, SNA_SIZE } from './zx-sna.js';
+
 const RAM_BASE = 0x4000;
 const RAM_LEN = 49152;
 
@@ -101,7 +103,10 @@ export function parseZ80(buf) {
         // v1: one block, always 48K.
         const mem48k = new Uint8Array(RAM_LEN);
         if (flags12 & 0x20) decompress(buf, 30, mem48k, true);
-        else mem48k.set(buf.subarray(30, 30 + RAM_LEN));
+        else {
+            if (buf.length < 30 + RAM_LEN) throw new Error('truncated uncompressed .z80 RAM');
+            mem48k.set(buf.subarray(30, 30 + RAM_LEN));
+        }
         return { version: 1, regs, border, mem48k, is128: false };
     }
 
@@ -161,6 +166,9 @@ export function parseZ80(buf) {
  *  128K snapshots require machine._zx128 = true. */
 export function loadZ80(machine, buf) {
     const snap = parseZ80(buf);
+    if (snap.is128 && !machine._zx128) {
+        throw new Error('128K .z80 snapshot requires a zx128 machine (config.zx128 = true)');
+    }
     const cpu = machine.cpu;
     for (const [k, v] of Object.entries(snap.regs)) cpu[k] = v;
     cpu.halted = 0;
@@ -176,11 +184,6 @@ export function loadZ80(machine, buf) {
             machine.mem.set(snap.mem48k, RAM_BASE);
         }
         return;
-    }
-
-    // 128K loading
-    if (!machine._zx128) {
-        throw new Error('128K .z80 snapshot requires a zx128 machine (config.zx128 = true)');
     }
 
     // Load all 8 banks. Pages 5 and 2 are subarrays of machine.mem,
@@ -202,6 +205,13 @@ export function loadZ80(machine, buf) {
         // Byte 38: the register the last OUT $FFFD selected.
         machine.ay.select(snap.aySelected ?? 0);
     }
+}
+
+/** Restore the supported Spectrum snapshot formats after loading the machine ROM. */
+export function loadSpectrumSnapshot(machine, bytes) {
+    if (!machine?.ula) throw new Error('target takes no snapshots');
+    if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
+    else loadZ80(machine, bytes);
 }
 
 /** Serialize a machine: 48K → v1 compressed; zx128 → v3 with banks. */
