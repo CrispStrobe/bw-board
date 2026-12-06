@@ -65,8 +65,14 @@ export function loadSNA(machine, buf) {
     cpu.eiLatch = 0;
 }
 
-/** 128K SNA: 131103 bytes. */
-export const SNA128_SIZE = 27 + 49152 + 4 + 5 * 16384;
+/** 128K SNA size when the paged bank differs from the two fixed banks. */
+export const SNA128_SIZE = SNA_SIZE + 4 + 5 * 16384;
+
+// The $C000 bank is always stored in the visible 48K dump. If that
+// repeats bank 2 or 5, six distinct banks still have to follow the header.
+function sna128Size(bankedPage) {
+    return bankedPage === 2 || bankedPage === 5 ? SNA128_SIZE + 16384 : SNA128_SIZE;
+}
 
 /** Restore a 128K .SNA onto a zx128 machine. */
 export function loadSNA128(machine, buf) {
@@ -76,6 +82,13 @@ export function loadSNA128(machine, buf) {
     if (!machine._zx128) {
         throw new Error('128K .SNA requires a zx128 machine (config.zx128 = true)');
     }
+    const port7ffd = buf[SNA_SIZE + 2];
+    const bankedPage = port7ffd & 0x07;
+    const expectedSize = sna128Size(bankedPage);
+    if (buf.length !== expectedSize) {
+        throw new Error(`not a 128K .SNA: ${buf.length} bytes, expected ${expectedSize}`);
+    }
+
     const cpu = machine.cpu;
     const r16 = (off) => buf[off] | (buf[off + 1] << 8);
 
@@ -93,14 +106,8 @@ export function loadSNA128(machine, buf) {
     // 48K RAM: pages 5 ($4000), 2 ($8000), and the banked page at $C000
     machine.mem.set(buf.subarray(27, 27 + 49152), 0x4000);
 
-    // Extension header at 49179
-    const ext = 27 + 49152;
-    cpu.pc = r16(ext);
-    const port7ffd = buf[ext + 2];
-    // byte ext+3 = TRDOS flag (ignored)
-
-    // The banked page at $C000 in the 48K dump
-    const bankedPage = port7ffd & 0x07;
+    // The extension stores PC directly. Its TR-DOS flag is ignored.
+    cpu.pc = r16(SNA_SIZE);
 
     // Copy the $C000 portion of the 48K dump into the correct bank
     // (it's already in machine.mem at $C000, but we need it in pages[])
@@ -108,10 +115,9 @@ export function loadSNA128(machine, buf) {
         buf.subarray(27 + 32768, 27 + 49152) // $C000-$FFFF from the dump
     );
 
-    // Remaining 5 banks follow the extension, in order 0-7 skipping
-    // pages 5, 2, and the currently banked page
+    // The remaining banks follow the extension in ascending order.
     const skip = new Set([5, 2, bankedPage]);
-    let off = ext + 4;
+    let off = SNA_SIZE + 4;
     for (let b = 0; b < 8; b++) {
         if (skip.has(b)) continue;
         machine.pages[b].set(buf.subarray(off, off + 16384));
@@ -130,7 +136,8 @@ export function loadSNA128(machine, buf) {
 export function saveSNA128(machine) {
     if (!machine._zx128) throw new Error('saveSNA128 needs a zx128 machine');
     const cpu = machine.cpu;
-    const out = new Uint8Array(SNA128_SIZE);
+    const bankedPage = machine._bank.page;
+    const out = new Uint8Array(sna128Size(bankedPage));
     const w = (off, v) => { out[off] = v & 0xff; out[off + 1] = (v >> 8) & 0xff; };
 
     // Header (same as 48K but NO pushed PC — 128K stores it in the extension)
@@ -147,11 +154,10 @@ export function saveSNA128(machine) {
     // 48K RAM dump: pages 5 ($4000) + 2 ($8000) + banked ($C000)
     out.set(machine.mem.subarray(0x4000, 0x10000), 27);
     // $C000 region comes from the currently banked page
-    const bankedPage = machine._bank.page;
     out.set(machine.pages[bankedPage], 27 + 32768);
 
     // Extension
-    const ext = 27 + 49152;
+    const ext = SNA_SIZE;
     w(ext, cpu.pc);
     const port7ffd = bankedPage
         | (machine._bank.shadow << 3)
@@ -160,7 +166,7 @@ export function saveSNA128(machine) {
     out[ext + 2] = port7ffd;
     out[ext + 3] = 0; // TRDOS flag
 
-    // Remaining 5 banks
+    // Remaining banks in ascending order
     const skip = new Set([5, 2, bankedPage]);
     let off = ext + 4;
     for (let b = 0; b < 8; b++) {
