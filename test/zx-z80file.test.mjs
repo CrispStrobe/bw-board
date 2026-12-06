@@ -65,6 +65,40 @@ test('v1 round-trip: a booted Spectrum survives .z80 and keeps running', (t) => 
     assert.notEqual(zxScreenText(m2.mem).filter(Boolean).join('|'), before, 'restored machine reacted to a key');
 });
 
+test('48K at PC zero uses a paged header and preserves all RAM on restore', () => {
+    const m = zx();
+    m.cpu.pc = 0;
+    m.cpu.sp = 0xabcd;
+    m.ula.border = 6;
+    const ram = m.mem.subarray(0x4000);
+    for (let i = 0; i < ram.length; i++) ram[i] = (i ^ (i >> 7)) & 0xff;
+
+    const bytes = saveZ80(m);
+    assert.deepEqual([...bytes.slice(30, 35)], [23, 0, 0, 0, 0],
+        'v2 extension, real PC zero, 48K hardware');
+    let offset = 55;
+    for (const page of [8, 4, 5]) {
+        assert.equal(bytes[offset + 2], page);
+        const length = bytes[offset] | (bytes[offset + 1] << 8);
+        offset += 3 + (length === 0xffff ? 16384 : length);
+    }
+    assert.equal(offset, bytes.length);
+
+    const restored = zx();
+    restored.cpu.pc = 0x1234;
+    loadZ80(restored, bytes);
+    assert.equal(restored.cpu.pc, 0);
+    assert.equal(restored.cpu.sp, 0xabcd);
+    assert.equal(restored.ula.border, 6);
+    assert.deepEqual(restored.mem.subarray(0x4000), ram);
+
+    m.cpu.pc = 0x1234;
+    const legacy = parseZ80(saveZ80(m));
+    assert.equal(legacy.version, 1);
+    assert.equal(legacy.regs.pc, 0x1234);
+    assert.deepEqual(legacy.mem48k, ram);
+});
+
 test('v2 header: PC from the extra header, pages land, 128K refuses by mode', () => {
     // Synthetic v2: header PC=0, extra len 23, real PC $8123, hw mode 0,
     // one uncompressed page (page 8 → $4000) carrying a pattern.

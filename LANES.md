@@ -8446,9 +8446,17 @@ Scope: join the existing Spectrum SNA and Z80 loaders to shared machine media,
 preserve the debugger's boolean contract, and qualify a cold OpenSE BASIC
 restore through the same slot. Tape formats and application pins are separate.
 
-## Spectrum 48K snapshot writer at the reset vector — ACTIVE, 2026-12-06
+## Spectrum 48K snapshot writer at the reset vector — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-save.8DjtQI/board.
 Base: 6c5d72658983319fbebe10299be0b5504ca60e2a. Implementation: fix/spectrum-save-reset-vector-dec6.
 Scope: the .z80 writer in src/zx-z80file.js and its round-trip tests. Keep
 the shared snapshot loader and Brickwright's Controller download separate.
+
+The new regression failed on the old writer and passes after the change.
+The standard focused suite passed 29 tests with nine optional ROM cases
+skipped. A separate snapshot suite passed all 26 tests using the published,
+SHA-256-checked OpenSE BASIC ROM. A cold restore of an address-zero snapshot
+booted OpenSE and reproduced all memory and the screen of an uninterrupted
+boot. Two original-ROM tape/banner tests also reject OpenSE on the base, so
+the OpenSE suite uses the snapshot and debugger fixtures that support it.
