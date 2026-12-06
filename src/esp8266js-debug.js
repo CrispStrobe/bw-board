@@ -34,9 +34,21 @@ export function createEsp8266jsDebugTarget(adapter) {
     const core = () => adapter.esp.cores[0];
     const pc = () => core().PC >>> 0;
 
+    // LEAVING A BREAKPOINT (as i8086-debug.js). A code breakpoint is tested
+    // before the instruction at its address executes, so a Run issued while
+    // stopped ON that address re-hit it at once and retired nothing: the
+    // program could never resume from a breakpoint. run()/step() exempt the
+    // halt address, once, for the first instruction only; reaching it again
+    // later (the next pass of a loop) halts as before.
+    let haltPc = null;
+    let leavePc = null;
+    const armLeave = () => { leavePc = haltPc !== null && haltPc === pc() ? haltPc : null; };
+
     function halt(info) {
         runState = 'halted';
         pendingStep = null;
+        haltPc = pc();
+        leavePc = null;
         const why = {pc: pc(), ...info};
         for (const cb of haltListeners.slice()) cb(why);
     }
@@ -88,7 +100,7 @@ export function createEsp8266jsDebugTarget(adapter) {
             };
         },
 
-        run() { runState = 'running'; pendingStep = null; },
+        run() { runState = 'running'; pendingStep = null; armLeave(); },
 
         halt() { halt({cause: 'pause'}); },
 
@@ -99,6 +111,7 @@ export function createEsp8266jsDebugTarget(adapter) {
             if (kind !== 'insn') return {unsupported: `step kind '${kind}' not supported on ESP8266 (instruction steps only)`};
             runState = 'running';
             pendingStep = {remaining: Math.max(1, count | 0)};
+            armLeave();
             return undefined;
         },
 
@@ -128,7 +141,7 @@ export function createEsp8266jsDebugTarget(adapter) {
                 for (let i = 0; i < n; i++) {
                     const here = pc();
                     for (const [id, bp] of breakpoints) {
-                        if (bp.addr === here && !(pendingStep && i === 0)) {
+                        if (bp.addr === here && here !== leavePc && !(pendingStep && i === 0)) {
                             halt({cause: 'breakpoint', bp: id, bpKind: 'code'});
                             return 'halted';
                         }
@@ -139,6 +152,7 @@ export function createEsp8266jsDebugTarget(adapter) {
                         continue;
                     }
                     esp().step();
+                    leavePc = null;     // the exemption covers the first instruction only
                     adapter.stats.steps++;
                     if (pendingStep) pendingStep.remaining--;
                     if (adapter.fault) return faultHalt();
