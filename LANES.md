@@ -8468,3 +8468,11 @@ Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128.u
 Base: 5c155b514d071a4f27ea6fc98ef49a4418bf140e. Implementation: fix/spectrum-sna128-aliased-bank-dec6.
 Scope: 128K SNA writer and reader in src/zx-sna.js and focused format
 round-trips. The shared media loader and the .z80 writer have separate lanes.
+
+## Spectrum 128K SNA through the shared media slot — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128-slot.HVQ8Af/board.
+Base: 9591e49781634c70ed8a7947e3bcd96d99af23e9. Implementation: feat/spectrum-sna128-slot-dec6.
+Scope: join both 128K SNA layouts to the snapshot dispatcher and qualify
+the common machine-media slot and debugger paths. Stack on Board #847
+and #849. The SNA codec and application pins have separate lanes.
