@@ -28,8 +28,9 @@ test('ED-ED compression: runs, lone ED, and ED runs all round-trip', () => {
         Uint8Array.from([0, 0xed, 0xed, 0]),                           // the v1 end marker as DATA
     ];
     for (const data of cases) {
-        const packed = compressZ80(data);
-        const out = new Uint8Array(data.length);
+        const ram = new Uint8Array(49152).fill(0x42);
+        ram.set(data);
+        const packed = compressZ80(ram);
         // decompress via parseZ80's machinery: wrap as a v1 body
         const buf = new Uint8Array(30 + packed.length + 4);
         buf[6] = 0x01; // PC != 0 → v1
@@ -39,7 +40,7 @@ test('ED-ED compression: runs, lone ED, and ED runs all round-trip', () => {
         const { mem48k } = parseZ80(buf);
         assert.deepEqual([...mem48k.slice(0, data.length)], [...data],
             `round-trip of [${data.slice(0, 8)}...]`);
-        assert.ok(out.length === data.length);
+        assert.deepEqual(mem48k, ram);
     }
 });
 
@@ -120,6 +121,19 @@ test('v2 header: PC from the extra header, pages land, 128K refuses by mode', ()
 
     buf[34] = 2; // SamRam — not a recognized 48K or 128K mode
     assert.throws(() => parseZ80(buf), /not a recognized/, 'refuses unrecognized hw mode');
+});
+
+test('a short compressed page cannot consume its successor', () => {
+    const header = new Uint8Array(55);
+    header[30] = 23; // v2, 48K
+    const records = Uint8Array.of(
+        3, 0, 8, 0xed, 0xed, 5, // missing the fourth run byte
+        0, 0, 0, 0x53, 0x4c, 0x54 // SLT extension
+    );
+    const bytes = new Uint8Array(header.length + records.length);
+    bytes.set(header);
+    bytes.set(records, header.length);
+    assert.throws(() => parseZ80(bytes), /invalid compressed .z80 run/);
 });
 
 test('the debug target takes both formats through one loadSnapshot', async (t) => {

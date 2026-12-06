@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTzx, tzxToTape, standardBlockEdges, turboBlockEdges, tzxToEarEdges } from '../src/zx-tzx.js';
+import { applyMedia } from '../src/machine-media.js';
+import { createZ80Target } from '../src/z80-target-factory.js';
 
 function makeHeader() {
     // "ZXTape!" + 0x1A + major 1 + minor 20
@@ -267,4 +269,58 @@ test('ULA EAR input: setEarEdges drives IN port bit 6', async () => {
     ula.clearEar();
     ula.tStates = 300;
     assert.equal(ula.in(0xfe) & 0x40, 0x40, 'after clearEar: idle high');
+});
+
+test('Spectrum media slots insert standard TZX on both machine models and retain tape checkpoints', async () => {
+    const standard = [0x10, 0xe8, 3, 5, 0, 0xff, 1, 2, 3, 0xff];
+    const tape = Uint8Array.from([...makeHeader(), 0x30, 3, 0x42, 0x41, 0x53, ...standard]);
+    for (const kind of ['zx48', 'zx128']) {
+        const {target, adapter} = await createZ80Target({
+            config: kind === 'zx48' ? {ula: true} : {zx128: true}
+        });
+        try {
+            const {machine} = adapter;
+            const media = {kind, adapter, machine};
+            assert.deepEqual(applyMedia(media, {tape}), {applied: ['tape'], errors: []});
+            assert.equal(machine.tape.blocks.length, 1, kind);
+            const checkpoint = machine.saveState();
+            const cpu = {a: 0xff, f: 1, ix: 0xc123, d: 0, e: 3};
+            machine.tape.trap(cpu, machine.mem, machine.writeBus);
+            assert.deepEqual([0xc123, 0xc124, 0xc125].map(address => machine.readBus(address)), [1, 2, 3], kind);
+            assert.equal(machine.tape.pos, 1);
+            machine.loadState(checkpoint);
+            assert.equal(machine.tape.pos, 0);
+        } finally {
+            target.destroy?.();
+        }
+    }
+});
+
+test('unsupported or broken TZX returns a media error and leaves the inserted tape in place', async () => {
+    const {target, adapter} = await createZ80Target({config: {ula: true}});
+    const {machine} = adapter;
+    const cases = [
+        [[0x11, ...Array(18).fill(0)], /unsupported TZX block \$11/i],
+        [[0x24, 2, 0], /unsupported TZX block \$24/i],
+        [[0x20, 0, 0], /stop the tape/i],
+        [[0x10, 0, 0, 4, 0, 0xff], /truncated TZX/i],
+        [[0x10, 0, 0, 1, 0, 0xff], /flag and checksum/i],
+        [[0x10, 0, 0, 2, 0, 0xff, 0], /invalid TZX data block checksum/i],
+        [[0x35, ...Array(16).fill(0), 0xff, 0xff, 0xff, 0xff], /truncated TZX/i],
+        [[0x30], /truncated TZX/i],
+        [[], /no standard-speed data/i]
+    ];
+    try {
+        machine.insertTape(Uint8Array.of(3, 0, 0xff, 0x12, 0xed));
+        const original = machine.tape;
+        for (const [body, message] of cases) {
+            const tape = Uint8Array.from([...makeHeader(), ...body]);
+            const {applied, errors} = applyMedia({kind: 'zx48', adapter, machine}, {tape});
+            assert.deepEqual(applied, []);
+            assert.match(errors[0].error, message);
+            assert.equal(machine.tape, original);
+        }
+    } finally {
+        target.destroy?.();
+    }
 });

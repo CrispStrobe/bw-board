@@ -1,10 +1,19 @@
-## Standard-speed Spectrum TZX tape insertion — ACTIVE, 2026-12-06
+## Standard-speed Spectrum TZX tape insertion — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-tzx.nU0BOC/board.
 Base: d61c6549632984cedc088a6305f1d69081eee4df. Implementation: fix/spectrum-standard-tzx-dec6.
 Scope: select the existing TZX parser at the Z80 tape insertion boundary,
 validate the fast-loader subset, and exercise the standard-speed tape deck
 and checkpoints. Media Lab and Brickwright adoption remain separate.
+
+The new media-slot tests failed on the original TAP-only path. After the fix,
+57 adjacent Z80, Spectrum, and checkpoint checks passed. Nine optional
+external ROM or engine checks were skipped. The Media Lab OpenSE BASIC 3.2.1
+probe booted the verified GPL ROM, loaded the same original BASIC lesson
+independently from TAP and TZX, edited it with the keyboard, and confirmed the
+output in the 288×224 ULA frame. Malformed tapes, bad checksums, and blocks
+requiring playback control produce media errors while preserving the previous
+tape.
 
 ## XT BIOS Alt-letter keyboard translation — DONE CANDIDATE, 2026-12-05
 
@@ -8438,13 +8447,26 @@ wrote a file over COM1, copied 512,000 bytes from the idle ATA slave, and
 read the same file from a fresh machine using those exact bytes. The source
 image retained its published hash.
 
-## Spectrum snapshots through the shared media slot — ACTIVE, 2026-12-06
+## Spectrum snapshots through the shared media slot — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-snapshot.PCAnlT/board.
 Base: 62d350531b9b7ae67e24059ba7a64d00ae2315f0. Implementation: fix/spectrum-snapshot-slot-dec6.
 Scope: join the existing Spectrum SNA and Z80 loaders to shared machine media,
 preserve the debugger's boolean contract, and qualify a cold OpenSE BASIC
 restore through the same slot. Tape formats and application pins are separate.
+
+The new slot tests reproduced “target takes no snapshots” before the fix.
+After it, 43 focused checks passed and eight external-ROM checks were skipped.
+The OpenSE BASIC Media Lab probe cold-restored both formats through the shared
+slot, matched the saved screen, listed the saved program, then edited and ran
+it without the TAP. The regression also verifies that a 128K Z80 image
+refused on a 48K machine leaves the CPU and border untouched.
+
+After the TZX change landed, the combined restore branch reproduced silent
+acceptance of truncated compressed RAM on a live machine. It now validates
+compressed RAM and each page's bounds before changing the guest. The combined
+suite passed 53 checks with eight optional ROM cases skipped. A separate
+run of the snapshot suites with the verified OpenSE BASIC ROM passed all 36.
 
 ## Spectrum 48K snapshot writer at the reset vector — DONE CANDIDATE, 2026-12-06
 
@@ -8460,3 +8482,18 @@ SHA-256-checked OpenSE BASIC ROM. A cold restore of an address-zero snapshot
 booted OpenSE and reproduced all memory and the screen of an uninterrupted
 boot. Two original-ROM tape/banner tests also reject OpenSE on the base, so
 the OpenSE suite uses the snapshot and debugger fixtures that support it.
+
+## Spectrum 128K SNA with bank 2 or 5 paged — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128.uxagkV/board.
+Base: 5c155b514d071a4f27ea6fc98ef49a4418bf140e. Implementation: fix/spectrum-sna128-aliased-bank-dec6.
+Scope: 128K SNA writer and reader in src/zx-sna.js and focused format
+round-trips. The shared media loader and the .z80 writer have separate lanes.
+
+## Spectrum 128K SNA through the shared media slot — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128-slot.HVQ8Af/board.
+Base: 9591e49781634c70ed8a7947e3bcd96d99af23e9. Implementation: feat/spectrum-sna128-slot-dec6.
+Scope: join both 128K SNA layouts to the snapshot dispatcher and qualify
+the common machine-media slot and debugger paths. Stack on Board #847
+and #849. The SNA codec and application pins have separate lanes.
