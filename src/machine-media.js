@@ -164,10 +164,11 @@ const isHexText = (bytes) => bytes.length > 1 && bytes[0] === 0x3a; // ':'
  *
  * @param {object} target - from createDebugTarget (adapter/machine reachable)
  * @param {Record<string, Uint8Array>} entries
- * @param {{kind?: string, parts?: Array, board?: object}} [opts]
+ * @param {{kind?: string, parts?: Array, board?: object, snapshotFormat?: 'sna'|'z80'}} [opts]
  *   kind: target kind when the target doesn't carry it
  *   parts: circuit parts list (for dynamic eeprom slots)
  *   board: BoardImpl instance (for setPartParam on eeprom writes)
+ *   snapshotFormat: use the named Spectrum snapshot format, when known
  * @returns {{applied: string[], errors: {slot: string, error: string}[]}}
  */
 export function applyMedia(target, entries, opts = {}) {
@@ -228,7 +229,7 @@ export function applyMedia(target, entries, opts = {}) {
                 }
                 case 'snapshot': {
                     if (machine?.loadSnapshot) machine.loadSnapshot(bytes);
-                    else loadSpectrumSnapshot(machine, bytes);
+                    else loadSpectrumSnapshot(machine, bytes, opts.snapshotFormat);
                     break;
                 }
                 case 'dosbox-conf': {

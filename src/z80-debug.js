@@ -665,9 +665,9 @@ export function createZ80DebugTarget(adapter, opts = {}) {
     },
 
     /** Restore a Spectrum snapshot. Returns false if the machine or file is unsupported. */
-    loadSnapshot(buf) {
+    loadSnapshot(buf, format) {
       try {
-        loadSpectrumSnapshot(machine, buf);
+        loadSpectrumSnapshot(machine, buf, format);
         return true;
       } catch {
         return false;

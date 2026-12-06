@@ -223,14 +223,25 @@ function hasBankedZ80Header(bytes) {
     return (length === 54 || length === 55) && HW_128K_V3.has(bytes[34]);
 }
 
-/** Restore the supported Spectrum snapshot formats after loading the machine ROM. */
-export function loadSpectrumSnapshot(machine, bytes) {
+/** Restore a Spectrum snapshot after loading its ROM. Prefer the format
+ * supplied by a file picker, since SNA and Z80 byte counts can collide. */
+export function loadSpectrumSnapshot(machine, bytes, format) {
     if (!machine?.ula) throw new Error('target takes no snapshots');
+    if (format === 'z80') {
+        loadZ80(machine, bytes);
+        return;
+    }
+    const bankedSnaSize = bytes.length === SNA128_SIZE || bytes.length === SNA128_SIZE + 16384;
+    if (format === 'sna') {
+        if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
+        else if (bankedSnaSize) loadSNA128(machine, bytes);
+        else throw new Error('Unsupported .SNA snapshot size');
+        return;
+    }
+    if (format !== undefined) throw new Error(`Unsupported Spectrum snapshot format: ${format}`);
     if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
-    else if ((bytes.length === SNA128_SIZE || bytes.length === SNA128_SIZE + 16384) &&
-        !hasBankedZ80Header(bytes)) {
-        loadSNA128(machine, bytes);
-    } else loadZ80(machine, bytes);
+    else if (bankedSnaSize && !hasBankedZ80Header(bytes)) loadSNA128(machine, bytes);
+    else loadZ80(machine, bytes);
 }
 
 /** Serialize a machine: 48K → v1 compressed; zx128 → v3 with banks. */

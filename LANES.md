@@ -8496,6 +8496,12 @@ Scope: join both 128K SNA layouts to the snapshot dispatcher and qualify
 the common machine-media slot and debugger paths. Stack on Board #847
 and #849. The SNA codec and application pins have separate lanes.
 
+The shared media slot and debugger also accept a caller's explicit format
+when known. A real 49,179-byte Z80 file reproduced a silent SNA misread on
+the automatic path. Both format regressions failed before the change.
+Sixty focused tests passed with eight optional ROM fixtures skipped.
+
+
 Both 128K layouts failed to load through the slot on the base. Both
 now restore on the media and debugger paths and resume guest instructions.
 A size-only dispatch also failed the equal-length Z80 control. Fifty-eight

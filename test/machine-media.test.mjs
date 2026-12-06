@@ -286,3 +286,46 @@ test('bad snapshots report a slot error and leave a live Spectrum untouched', as
         source128.target.destroy?.();
     }
 });
+
+test('an explicit Z80 format overrides the identical 48K SNA byte count', async t => {
+    const source = await createZ80Target({config: {ula: true}});
+    const destination = await createZ80Target({config: {ula: true}});
+    t.after(() => source.target.destroy?.());
+    t.after(() => destination.target.destroy?.());
+    const {machine} = source.adapter;
+    const ram = machine.mem.subarray(0x4000);
+    for (let i = 0; i < ram.length; i++) ram[i] = 1 + (i & 1);
+    // One 11-byte run reduces the compressed v1 file to exactly SNA_SIZE.
+    ram.fill(0x33, 0, 11);
+    machine.cpu.pc = 0x8123;
+    machine.cpu.sp = 0xc234;
+    const snapshot = saveZ80(machine);
+    assert.equal(snapshot.length, 49179);
+    const result = applyMedia(destination, {snapshot}, {kind: 'zx48', snapshotFormat: 'z80'});
+    assert.deepEqual(result, {applied: ['snapshot'], errors: []});
+    const restored = destination.adapter.machine;
+    assert.equal(restored.cpu.pc, 0x8123);
+    assert.equal(restored.cpu.sp, 0xc234);
+    assert.deepEqual(restored.mem.subarray(0x4000), ram);
+
+    const refused = applyMedia(destination, {snapshot: snapshot.subarray(0, -1)},
+        {kind: 'zx48', snapshotFormat: 'sna'});
+    assert.deepEqual(refused.applied, []);
+    assert.match(refused.errors[0].error, /SNA.*size/);
+    assert.equal(restored.cpu.pc, 0x8123);
+});
+
+test('debugger honors a declared snapshot format and rejects unknown formats', async t => {
+    const source = await createZ80Target({config: {ula: true}});
+    const destination = await createZ80Target({config: {ula: true}});
+    t.after(() => source.target.destroy?.());
+    t.after(() => destination.target.destroy?.());
+    source.adapter.machine.cpu.pc = 0x8420;
+    source.adapter.machine.cpu.sp = 0xc000;
+    const snapshot = saveSNA(source.adapter.machine);
+    assert.equal(destination.target.loadSnapshot(snapshot, 'other'), false);
+    assert.equal(destination.target.loadSnapshot(snapshot, 'z80'), false);
+    assert.equal(destination.adapter.machine.cpu.pc, 0);
+    assert.equal(destination.target.loadSnapshot(snapshot, 'sna'), true);
+    assert.equal(destination.adapter.machine.cpu.pc, 0x8420);
+});
