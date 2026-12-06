@@ -147,3 +147,37 @@ test('short buffer for 128K SNA throws', () => {
     }, {});
     assert.throws(() => loadSNA128(m, new Uint8Array(100)), /not a 128K .SNA/);
 });
+
+for (const bank of [2, 5]) {
+    test(`128K SNA preserves all eight banks with bank ${bank} mapped at $C000`, () => {
+        const source = new Z80Machine({zx128: true}, {});
+        for (let b = 0; b < 8; b++) source.pages[b].fill(0xa0 + b);
+        source._setBank(0x38 | bank); // shadow display, ROM 1 and paging lock
+        source.cpu.pc = 0x8910;
+        source.cpu.sp = 0xfedc;
+        source.pages[2].set([0x3a, 0x00, 0xc0, 0x32, 0x00, 0x60], 0x910); // LD A,($C000); LD ($6000),A
+
+        const snap = saveSNA128(source);
+        assert.equal(snap.length, 147487);
+        assert.deepEqual(snap.slice(27 + 32768, 27 + 49152), source.pages[bank]);
+        assert.deepEqual(snap.slice(-16384), source.pages[7]);
+
+        const target = new Z80Machine({zx128: true}, {});
+        target.cpu.pc = 0x1234;
+        target.pages[7][0] = 0x30;
+        assert.throws(() => loadSNA128(target, snap.slice(0, SNA128_SIZE)), /expected 147487/);
+        assert.equal(target.cpu.pc, 0x1234);
+        assert.equal(target.pages[7][0], 0x30);
+
+        loadSNA128(target, snap);
+        assert.deepEqual(target.pages, source.pages);
+        assert.equal(target.readBus(0xc000), 0xa0 + bank);
+        assert.equal(target.cpu.pc, 0x8910);
+        assert.equal(target.cpu.sp, 0xfedc);
+        assert.deepEqual(target._bank, source._bank);
+        assert.equal(target.ula.screen, target.pages[7]);
+        target.step();
+        target.step();
+        assert.equal(target.readBus(0x6000), 0xa0 + bank, 'resumed guest read the restored bank');
+    });
+}
