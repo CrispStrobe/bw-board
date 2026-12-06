@@ -394,6 +394,9 @@ export class M6502Machine {
                 };
                 if (!this._fbSnoops) this._fbSnoops = [];
                 this._fbSnoops.push(fb);
+                // The framebuffer card can wire its 60 Hz VSYNC to CPU NMI
+                // without the SimpleVGA card or that card's VIA input wiring.
+                if (c.nmi === true) this._framebufferNmi = true;
                 this.chips[c.name] = fb;
                 continue;
             } else if (c.kind === 'sdcard') {
@@ -652,8 +655,14 @@ export class M6502Machine {
             h = Math.min(h, Math.max(1, this._bb.events[0].at - this.cycles));
         }
         if (this._vgaCard) {
-            const half = this.clockHz / 120;
-            h = Math.min(h, Math.max(1, Math.ceil((Math.floor(this.cycles / half) + 1) * half - this.cycles)));
+            const phase = Math.floor(this.cycles * 120 / this.clockHz);
+            const nextEdge = Math.ceil((phase + 1) * this.clockHz / 120);
+            h = Math.min(h, nextEdge - this.cycles);
+        }
+        if (this._framebufferNmi) {
+            const frame = Math.floor(this.cycles * 60 / this.clockHz);
+            const nextEdge = Math.ceil((frame + 1) * this.clockHz / 60);
+            h = Math.min(h, nextEdge - this.cycles);
         }
         if (!Number.isFinite(h)) h = Math.round(this.clockHz / 1000);
         return Math.max(1, Math.min(h, 0x10000));
@@ -786,6 +795,7 @@ export class M6502Machine {
     }
 
     step() {
+        const startCycles = this.cycles;
         let n = this.cpu.step();
         if (n === 0) {
             if (this.cpu.stopped) return 0; // STP: only reset revives, time stops mattering
@@ -808,8 +818,9 @@ export class M6502Machine {
         // first VIA's PA4 (the canonical snake hookup: "VGA_V to the
         // 6522's PA4") — a 60 Hz square derived from machine time, so
         // frame-paced games run without a scanline model.
+        let vgaNmi = false;
         if (this._vgaCard) {
-            const phase = Math.floor(this.cycles / (this.clockHz / 120)) & 1;
+            const phase = Math.floor(this.cycles * 120 / this.clockHz) & 1;
             if (phase !== this._vsPhase) {
                 const falling = this._vsPhase === 1 && phase === 0;
                 this._vsPhase = phase;
@@ -819,16 +830,22 @@ export class M6502Machine {
                 // Bad Apple hookup — the frame pulse on the 6502's NMI pin
                 // gives adaptive per-frame pacing with no timer at all.
                 // Edge-triggered like the pin: the FALLING edge fires.
-                if (falling && this._vgaNmi) {
-                    this.cpu.nmi();
-                    this.cycles += 7; // the interrupt sequence is bus time
-                    this._advanceChips(7);
-                }
+                // Both cards use the same nominal edge. The framebuffer
+                // path also covers an edge during IRQ entry.
+                vgaNmi = falling && this._vgaNmi && !this._framebufferNmi;
             }
         }
-        if (this._anyIrq() && this.cpu.irq()) { // level-triggered shared IRQB
+        // Derive framebuffer VSYNC directly from cycle counts so checkpoint
+        // replay requires no separate frame counter or rounded period.
+        const nextFramebufferEdge = this._framebufferNmi ?
+            Math.ceil((Math.floor(startCycles * 60 / this.clockHz) + 1) * this.clockHz / 60) : Infinity;
+        if (vgaNmi || this.cycles >= nextFramebufferEdge) {
+            this.nmi();
+        } else if (this._anyIrq() && this.cpu.irq()) { // level-triggered shared IRQB
             this.cycles += 7; // the interrupt sequence is bus time too
             this._advanceChips(7);
+            // IRQ entry itself can cross a VSYNC edge.
+            if (this.cycles >= nextFramebufferEdge) this.nmi();
         }
         if (this._bb) this._bbTick();
         return n;
