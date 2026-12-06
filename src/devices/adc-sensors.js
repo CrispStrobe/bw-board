@@ -93,19 +93,17 @@ export function registerAdcSensors() {
                         if (state._cfgBits === 5) {    // start+SGL/DIFF+D2..D0
                             state._haveCfg = true;
                             state._pos = 0;
-                            state._result = sample(part, state._cfg, read, vcc);
                         }
                     }
                 }
             }
             if (!clk && state._clk && state._haveCfg) { // falling: drive DOUT
-                // Datasheet timing: after D0 come 1.5 clocks of sample
-                // period (positions 0-1), the null bit (2), then the ten
-                // result bits MSB-first (3-12) — which is what makes the
-                // canonical 17-clock / 3-byte drivers decode.
+                // Count falling edges from D0 (position 0). The sampling
+                // window ends at 1. B9 follows at 2, falling edge 14 in Fig. 6-1.
+                if (state._pos === 1) state._result = sample(part, state._cfg, read, vcc);
                 let bit = 0;
-                if (state._pos >= 3 && state._pos <= 12) {
-                    bit = (state._result >> (12 - state._pos)) & 1;
+                if (state._pos >= 2 && state._pos <= 11) {
+                    bit = (state._result >> (11 - state._pos)) & 1;
                 }
                 state._pos++;
                 const want = { vTh: bit ? vcc : 0, rTh: R_OUT };

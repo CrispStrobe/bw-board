@@ -32,27 +32,25 @@ describe('MCP3008', () => {
         let t = 0n;
         const tick = () => { t += 2_000n; board.advanceTo(t); };
         const pin = (p, h) => { board.setPin(p, 'pushpull', h); tick(); };
-        // The canonical driver: CS low, clock start+SGL+ch, read 12 clocks.
+        // Microchip DS20001295E Figure 6-1, full 3-byte SPI mode 0 frame.
         const readChannel = (ch, sgl = true) => {
+            pin('P1.0', true);
+            pin('P1.1', false);
             pin('P1.0', false);
             board.setPin('P1.3', 'input', false);
-            const cfg = [(sgl ? 1 : 0), (ch >> 2) & 1, (ch >> 1) & 1, ch & 1];
-            pin('P1.2', true);                       // start bit
-            pin('P1.1', true); pin('P1.1', false);
-            for (const b of cfg) {
-                pin('P1.2', !!b);
-                pin('P1.1', true); pin('P1.1', false);
-            }
-            let v = 0;
-            // sample period clock + null bit clock + 10 data clocks
-            pin('P1.1', true); pin('P1.1', false);   // sample period
-            pin('P1.1', true); pin('P1.1', false);   // null bit
-            for (let i = 0; i < 10; i++) {
-                pin('P1.1', true); pin('P1.1', false);
-                v = (v << 1) | (board.readAnalog('P1.3') > 2.5 ? 1 : 0);
+            const received = [];
+            for (const byte of [1, (sgl ? 128 : 0) | (ch << 4), 0]) {
+                let input = 0;
+                for (let mask = 128; mask !== 0; mask >>= 1) {
+                    pin('P1.2', Boolean(byte & mask));
+                    pin('P1.1', true);
+                    input = (input << 1) | board.readPin('P1.3');
+                    pin('P1.1', false);
+                }
+                received.push(input);
             }
             pin('P1.0', true);
-            return v;
+            return ((received[1] & 3) << 8) | received[2];
         };
         return { readChannel };
     }
@@ -60,14 +58,14 @@ describe('MCP3008', () => {
     it('single-ended: ch2 measures the divider; empty channel reads 0', () => {
         const a = rigAdc();
         const v = a.readChannel(2);
-        assert.ok(Math.abs(v - 256) <= 3, `1.25/5.0 → ~256, got ${v}`);
+        assert.equal(v, 256, '1.25/5.0 quantizes to 256');
         assert.equal(a.readChannel(5), 0, 'unwired channel');
     });
 
     it('differential ch2-ch3 clamps at zero in reverse polarity', () => {
         const a = rigAdc();
         const plus = a.readChannel(2, false);        // cfg 010: IN+=ch2, IN-=ch3
-        assert.ok(Math.abs(plus - 256) <= 3, `+1.25 V diff → ~256, got ${plus}`);
+        assert.equal(plus, 256, '+1.25 V differential quantizes to 256');
         const minus = a.readChannel(3, false);       // cfg 011: IN+=ch3, IN-=ch2
         assert.equal(minus, 0, 'negative difference clamps at zero');
     });
