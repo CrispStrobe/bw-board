@@ -1,10 +1,19 @@
-## Standard-speed Spectrum TZX tape insertion — ACTIVE, 2026-12-06
+## Standard-speed Spectrum TZX tape insertion — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-tzx.nU0BOC/board.
 Base: d61c6549632984cedc088a6305f1d69081eee4df. Implementation: fix/spectrum-standard-tzx-dec6.
 Scope: select the existing TZX parser at the Z80 tape insertion boundary,
 validate the fast-loader subset, and exercise the standard-speed tape deck
 and checkpoints. Media Lab and Brickwright adoption remain separate.
+
+The new media-slot tests failed on the original TAP-only path. After the fix,
+57 adjacent Z80, Spectrum, and checkpoint checks passed. Nine optional
+external ROM or engine checks were skipped. The Media Lab OpenSE BASIC 3.2.1
+probe booted the verified GPL ROM, loaded the same original BASIC lesson
+independently from TAP and TZX, edited it with the keyboard, and confirmed the
+output in the 288×224 ULA frame. Malformed tapes, bad checksums, and blocks
+requiring playback control produce media errors while preserving the previous
+tape.
 
 ## XT BIOS Alt-letter keyboard translation — DONE CANDIDATE, 2026-12-05
 
