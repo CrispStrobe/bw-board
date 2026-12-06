@@ -8452,3 +8452,10 @@ The OpenSE BASIC Media Lab probe cold-restored both formats through the shared
 slot, matched the saved screen, listed the saved program, then edited and ran
 it without the TAP. The regression also verifies that a 128K Z80 image
 refused on a 48K machine leaves the CPU and border untouched.
+
+## Spectrum 48K snapshot writer at the reset vector — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-save.8DjtQI/board.
+Base: 6c5d72658983319fbebe10299be0b5504ca60e2a. Implementation: fix/spectrum-save-reset-vector-dec6.
+Scope: the .z80 writer in src/zx-z80file.js and its round-trip tests. Keep
+the shared snapshot loader and Brickwright's Controller download separate.
