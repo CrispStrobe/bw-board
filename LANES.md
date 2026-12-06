@@ -8461,3 +8461,10 @@ Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-save.8Dj
 Base: 6c5d72658983319fbebe10299be0b5504ca60e2a. Implementation: fix/spectrum-save-reset-vector-dec6.
 Scope: the .z80 writer in src/zx-z80file.js and its round-trip tests. Keep
 the shared snapshot loader and Brickwright's Controller download separate.
+
+## Spectrum 128K SNA with bank 2 or 5 paged — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128.uxagkV/board.
+Base: 5c155b514d071a4f27ea6fc98ef49a4418bf140e. Implementation: fix/spectrum-sna128-aliased-bank-dec6.
+Scope: 128K SNA writer and reader in src/zx-sna.js and focused format
+round-trips. The shared media loader and the .z80 writer have separate lanes.
