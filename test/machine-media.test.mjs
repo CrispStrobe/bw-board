@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { describeMedia, applyMedia, parseIhex } from '../src/machine-media.js';
 import { M6502Machine, GPASCAL } from '../src/m6502-machine.js';
 import { createZ80Target } from '../src/z80-target-factory.js';
-import { saveSNA } from '../src/zx-sna.js';
+import { saveSNA, saveSNA128, SNA128_SIZE } from '../src/zx-sna.js';
 import { saveZ80 } from '../src/zx-z80file.js';
 
 
@@ -174,6 +174,77 @@ test('Spectrum snapshot slot cold-loads a ROM and saved CPU, RAM and video state
             destination.target.destroy?.();
         }
     }
+});
+
+for (const bank of [3, 5]) {
+    test(`restore 128K SNA with bank ${bank} through both public routes`, async t => {
+        const profile = {config: {zx128: true}};
+        const source = await createZ80Target(profile);
+        const destination = await createZ80Target(profile);
+        const viaDebugger = await createZ80Target(profile);
+        const narrow = await createZ80Target({config: {ula: true}});
+        for (const candidate of [source, destination, viaDebugger, narrow]) {
+            t.after(() => candidate.target.destroy?.());
+        }
+        const {machine} = source.adapter;
+        for (let b = 0; b < 8; b++) machine.pages[b].fill(0xa0 + b);
+        machine._setBank(0x28 | bank);
+        machine.cpu.pc = 0x8100;
+        machine.pages[2].set([0x3a, 0x00, 0xc0, 0x32, 0x00, 0x60], 0x100); // LD A,($C000); LD ($6000),A
+        const snapshot = saveSNA128(machine);
+        assert.equal(snapshot.length, bank === 5 ? 147487 : SNA128_SIZE);
+
+        assert.deepEqual(applyMedia(destination, {snapshot}, {kind: 'zx128'}), {
+            applied: ['snapshot'], errors: []
+        });
+        assert.equal(viaDebugger.target.loadSnapshot(snapshot), true);
+        for (const {adapter: {machine: restored}} of [destination, viaDebugger]) {
+            assert.deepEqual(restored.pages, machine.pages);
+            assert.deepEqual(restored._bank, machine._bank);
+            assert.equal(restored.cpu.pc, 0x8100);
+            restored.step();
+            restored.step();
+            assert.equal(restored.readBus(0x6000), 0xa0 + bank);
+        }
+
+        narrow.adapter.machine.cpu.pc = 0x1234;
+        const refused = applyMedia(narrow, {snapshot}, {kind: 'zx48'});
+        assert.deepEqual(refused.applied, []);
+        assert.match(refused.errors[0].error, /128K .SNA requires a zx128/);
+        assert.equal(narrow.target.loadSnapshot(snapshot), false);
+        assert.equal(narrow.adapter.machine.cpu.pc, 0x1234);
+
+        if (bank === 5) {
+            const cut = snapshot.subarray(0, SNA128_SIZE);
+            const live = destination.adapter.machine;
+            const before = live.cpu.pc;
+            const truncated = applyMedia(destination, {snapshot: cut}, {kind: 'zx128'});
+            assert.deepEqual(truncated.applied, []);
+            assert.match(truncated.errors[0].error, /expected 147487/);
+            assert.equal(live.cpu.pc, before);
+            assert.equal(live.readBus(0x6000), 0xa5);
+        }
+    });
+}
+
+test('snapshot slot preserves a 128K Z80 file that has the same length as a 128K SNA', async t => {
+    const source = await createZ80Target({config: {zx128: true}});
+    const destination = await createZ80Target({config: {zx128: true}});
+    t.after(() => source.target.destroy?.());
+    t.after(() => destination.target.destroy?.());
+    const {machine} = source.adapter;
+    for (const [bank, page] of machine.pages.entries()) {
+        for (let i = 0; i < page.length; i++) page[i] = 2 * bank + (i & 1);
+    }
+    // One 84-byte run saves 80 bytes from the literal page stream.
+    machine.pages[0].fill(0x20, 0, 84);
+    machine.cpu.pc = 0x8123;
+    machine._setBank(6);
+    const snapshot = saveZ80(machine);
+    assert.equal(snapshot.length, SNA128_SIZE);
+    assert.deepEqual(applyMedia(destination, {snapshot}, {kind: 'zx128'}), {applied: ['snapshot'], errors: []});
+    assert.equal(destination.adapter.machine.cpu.pc, 0x8123);
+    assert.deepEqual(destination.adapter.machine.pages, machine.pages);
 });
 
 test('bad snapshots report a slot error and leave a live Spectrum untouched', async () => {

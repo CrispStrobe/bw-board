@@ -23,7 +23,7 @@
  * every emulator since 1989 reads that.
  */
 
-import { loadSNA, SNA_SIZE } from './zx-sna.js';
+import { loadSNA, loadSNA128, SNA_SIZE, SNA128_SIZE } from './zx-sna.js';
 
 const RAM_BASE = 0x4000;
 const RAM_LEN = 49152;
@@ -214,11 +214,23 @@ export function loadZ80(machine, buf) {
     }
 }
 
+// A compressed .z80 can have one of the same lengths as a 128K SNA.
+// Check for its extended header and banked hardware mode before using size.
+function hasBankedZ80Header(bytes) {
+    if (bytes[6] || bytes[7]) return false;
+    const length = bytes[30] | (bytes[31] << 8);
+    if (length === 23) return HW_128K_V2.has(bytes[34]);
+    return (length === 54 || length === 55) && HW_128K_V3.has(bytes[34]);
+}
+
 /** Restore the supported Spectrum snapshot formats after loading the machine ROM. */
 export function loadSpectrumSnapshot(machine, bytes) {
     if (!machine?.ula) throw new Error('target takes no snapshots');
     if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
-    else loadZ80(machine, bytes);
+    else if ((bytes.length === SNA128_SIZE || bytes.length === SNA128_SIZE + 16384) &&
+        !hasBankedZ80Header(bytes)) {
+        loadSNA128(machine, bytes);
+    } else loadZ80(machine, bytes);
 }
 
 /** Serialize a machine: 48K → v1 compressed; zx128 → v3 with banks. */
