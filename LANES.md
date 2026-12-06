@@ -9,7 +9,9 @@ rebuilt ROM. Leave downstream ROM generation and dependency pins separate.
 The keyboard regression reproduced Alt+S returning plain s with the old BIOS.
 After the fix, 101 focused tests passed. The rebuilt ROM matches the shipped
 Brickwright XT ROM byte for byte. The Media Lab uHex proof edited, saved, and
-reopened a floppy under FreeDOS 1.4 on both the PC/XT and AT profiles.
+reopened a floppy under FreeDOS 1.4 on both the PC/XT and AT profiles. The
+Harris probe now pins these same ROM bytes and still checks that its alternate
+PIC mode differs only at ICW4. The BIOS and Harris suites passed 47 tests.
 
 ## 6502 shared-RAM framebuffer VSYNC interrupt — ACTIVE, 2026-12-05
 
