@@ -8,6 +8,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeMedia, applyMedia, parseIhex } from '../src/machine-media.js';
 import { M6502Machine, GPASCAL } from '../src/m6502-machine.js';
+import { createZ80Target } from '../src/z80-target-factory.js';
+import { saveSNA } from '../src/zx-sna.js';
+import { saveZ80 } from '../src/zx-z80file.js';
+
 
 test('slots describe per kind; MCU kinds have none (they flash)', () => {
     assert.ok(describeMedia('eater6502').some((s) => s.id === 'rom'));
@@ -132,4 +136,82 @@ test('applyMedia eeprom slot accepts Intel HEX', () => {
     assert.deepEqual(applied, ['eeprom:eep1']);
     assert.deepEqual(errors, []);
     assert.deepEqual(written['eep1.contents'], [0xa9, 0x42]);
+});
+
+test('Spectrum snapshot slot cold-loads a ROM and saved CPU, RAM and video state', async () => {
+    const formats = [
+        ['zx48', saveSNA],
+        ['zx48', saveZ80],
+        ['zx128', saveZ80]
+    ];
+    for (const [kind, save] of formats) {
+        const config = kind === 'zx48' ? {ula: true, regions: [{kind: 'rom', start: 0, end: 0x3fff}]}
+            : {zx128: true};
+        const source = await createZ80Target({config});
+        const destination = await createZ80Target({config});
+        const {machine} = source.adapter;
+        const restored = destination.adapter.machine;
+        try {
+            machine.cpu.sp = 0xff00;
+            machine.cpu.pc = 0x8123;
+            machine.cpu.a = 0x42;
+            machine.writeBus(0x4000, 0x81);
+            machine.ula.border = 3;
+            const rom = new Uint8Array(0x4000).fill(0xf3);
+            const romSlots = kind === 'zx48' ? {rom} : {rom0: rom, rom1: rom};
+            const entries = {...romSlots, snapshot: save(machine)};
+            assert.deepEqual(applyMedia(destination, entries, {kind}), {
+                applied: Object.keys(entries), errors: []
+            });
+            assert.equal(restored.cpu.pc, 0x8123);
+            assert.equal(restored.cpu.sp, 0xff00);
+            assert.equal(restored.cpu.a, 0x42);
+            assert.equal(restored.readBus(0x4000), 0x81);
+            assert.equal(restored.readBus(0), 0xf3);
+            assert.equal(restored.ula.border, 3);
+        } finally {
+            source.target.destroy?.();
+            destination.target.destroy?.();
+        }
+    }
+});
+
+test('bad snapshots report a slot error and leave a live Spectrum untouched', async () => {
+    const destination = await createZ80Target({config: {ula: true}});
+    const source128 = await createZ80Target({config: {zx128: true}});
+    const {machine} = destination.adapter;
+    machine.cpu.pc = 0x1234;
+    machine.cpu.a = 42;
+    machine.ula.border = 4;
+    machine.writeBus(0x8000, 0x7b);
+    try {
+        const malformed = new Uint8Array(30);
+        malformed[6] = 0x13; // A v1 header with a nonzero PC but no RAM.
+        const compressed = saveZ80(machine);
+        const extended = saveZ80(source128.adapter.machine);
+        const damagedRun = Uint8Array.of(...compressed.slice(0, 30), 0xed, 0xed, 8);
+        const cases = [
+            [compressed.subarray(0, 35), /compressed .*RAM|compressed .*run/],
+            [damagedRun, /compressed .*run/],
+            [extended.subarray(0, 34), /extended .*header/],
+            [extended.subarray(0, -1), /truncated .*page/],
+            [new Uint8Array(2), /shorter than the v1 header/],
+            [malformed, /truncated/],
+            [saveZ80(source128.adapter.machine), /requires a zx128/]
+        ];
+        for (const [snapshot, message] of cases) {
+            const {applied, errors} = applyMedia(destination, {snapshot}, {kind: 'zx48'});
+            assert.deepEqual(applied, []);
+            assert.equal(errors[0].slot, 'snapshot');
+            assert.match(errors[0].error, message);
+            assert.equal(destination.target.loadSnapshot(snapshot), false);
+            assert.equal(machine.cpu.pc, 0x1234);
+            assert.equal(machine.cpu.a, 42);
+            assert.equal(machine.ula.border, 4);
+            assert.equal(machine.readBus(0x8000), 0x7b);
+        }
+    } finally {
+        destination.target.destroy?.();
+        source128.target.destroy?.();
+    }
 });
