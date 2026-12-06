@@ -24,6 +24,7 @@ import { MC6845 } from './mc6845.js';
 import { TMS9918 } from './tms9918.js';
 import { ZXULA } from './zx-ula.js';
 import { ZXTape } from './zx-tape.js';
+import { hasTzxSignature, tzxToTape } from './zx-tzx.js';
 import { AY38912 } from './ay-3-8912.js';
 import { Latch374 } from './latch374.js';
 import { Buffer244 } from './buffer244.js';
@@ -322,8 +323,10 @@ export class Z80Machine {
     /** Load an image into memory (ROM regions included — loading is not a bus write). */
     load(bytes, at = 0) { this.mem.set(bytes.subarray ? bytes.subarray(0, 65536 - at) : bytes, at); }
 
-    /** Insert a .TAP; the $0556 trap serves blocks in order. */
-    insertTape(tapBuf) { this.tape = new ZXTape(tapBuf); }
+    /** Insert TAP or standard-speed TZX for sequential reads by the $0556 trap. */
+    insertTape(bytes) {
+        this.tape = hasTzxSignature(bytes) ? tzxToTape(bytes, {standardOnly: true}) : new ZXTape(bytes);
+    }
 
     /** OUT $7FFD: bits 0-2 page at $C000, bit 3 shadow screen (page 7),
      *  bit 4 ROM select, bit 5 lock-until-reset. */
