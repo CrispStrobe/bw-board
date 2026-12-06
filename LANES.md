@@ -1,3 +1,11 @@
+## Standard-speed Spectrum TZX tape insertion — ACTIVE, 2026-12-06
+
+Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-tzx.nU0BOC/board.
+Base: d61c6549632984cedc088a6305f1d69081eee4df. Implementation: fix/spectrum-standard-tzx-dec6.
+Scope: select the existing TZX parser at the Z80 tape insertion boundary,
+validate the fast-loader subset, and exercise the standard-speed tape deck
+and checkpoints. Media Lab and Brickwright adoption remain separate.
+
 ## XT BIOS Alt-letter keyboard translation — DONE CANDIDATE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-xt-alt-bios.Xsmbfr/board.
