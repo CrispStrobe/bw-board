@@ -78,8 +78,20 @@ export function createM6502DebugTarget(adapter, opts = {}) {
   const breakpoints = new Map();
   let nextBpId = 1;
 
+  // Leaving a code breakpoint: the check runs before the instruction at the
+  // breakpoint executes, so Run or Step issued while stopped ON a breakpoint
+  // re-hit it at once and retired nothing (as on the Z80 before #852 and on
+  // RISC-V and ESP8266 before #851). run()/step() exempt the halt address
+  // once, for the first instruction only; reaching it again later (the next
+  // pass of a loop) halts as before.
+  let haltPc = null;
+  let leavePc = null;
+  const armLeave = () => { leavePc = haltPc !== null && haltPc === cpu.pc ? haltPc : null; };
+
   function halt(info) {
     runState = 'halted';
+    haltPc = cpu.pc;
+    leavePc = null;
     for (const cb of haltListeners) cb(info);
   }
 
@@ -454,17 +466,18 @@ export function createM6502DebugTarget(adapter, opts = {}) {
       if (writeWatches.delete(id)) syncWriteTrap();
     },
 
-    run() { runState = 'running'; pendingStep = null; },
+    run() { runState = 'running'; pendingStep = null; armLeave(); },
 
     /** The session's pause verb — same contract as a breakpoint hit. */
     halt() { halt({ cause: 'pause' }); },
 
     /** Reboot through the reset vector at $FFFC. */
-    reset() { pendingStep = null; machine.reset(); runState = 'halted'; },
+    reset() { pendingStep = null; machine.reset(); runState = 'halted'; haltPc = null; leavePc = null; },
 
     halt() { halt({ cause: 'user' }); },
 
     step(kind, count = 1) {
+      if (kind !== 'cycle') armLeave();
       if (kind === 'insn') {
         runState = 'running';
         pendingStep = { kind: 'insn', remaining: count };
@@ -516,7 +529,7 @@ export function createM6502DebugTarget(adapter, opts = {}) {
       while (machine.tMs < deadline) {
         // Check breakpoints BEFORE executing
         for (const [id, bp] of breakpoints) {
-          if (bp.addr === cpu.pc) {
+          if (bp.addr === cpu.pc && cpu.pc !== leavePc) {
             const tasks = this.position();
             halt({ cause: 'breakpoint', bp: id, bpKind: bp.kind, tasks });
             return 'halted';
@@ -551,6 +564,7 @@ export function createM6502DebugTarget(adapter, opts = {}) {
         }
 
         const n = machine.step();
+        leavePc = null; // the exemption covers the first instruction only
         if (n === 0) {
           // STP — machine stopped
           halt({ cause: 'stopped' });
