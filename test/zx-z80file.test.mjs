@@ -28,8 +28,9 @@ test('ED-ED compression: runs, lone ED, and ED runs all round-trip', () => {
         Uint8Array.from([0, 0xed, 0xed, 0]),                           // the v1 end marker as DATA
     ];
     for (const data of cases) {
-        const packed = compressZ80(data);
-        const out = new Uint8Array(data.length);
+        const ram = new Uint8Array(49152).fill(0x42);
+        ram.set(data);
+        const packed = compressZ80(ram);
         // decompress via parseZ80's machinery: wrap as a v1 body
         const buf = new Uint8Array(30 + packed.length + 4);
         buf[6] = 0x01; // PC != 0 → v1
@@ -39,7 +40,7 @@ test('ED-ED compression: runs, lone ED, and ED runs all round-trip', () => {
         const { mem48k } = parseZ80(buf);
         assert.deepEqual([...mem48k.slice(0, data.length)], [...data],
             `round-trip of [${data.slice(0, 8)}...]`);
-        assert.ok(out.length === data.length);
+        assert.deepEqual(mem48k, ram);
     }
 });
 
@@ -65,6 +66,40 @@ test('v1 round-trip: a booted Spectrum survives .z80 and keeps running', (t) => 
     assert.notEqual(zxScreenText(m2.mem).filter(Boolean).join('|'), before, 'restored machine reacted to a key');
 });
 
+test('48K at PC zero uses a paged header and preserves all RAM on restore', () => {
+    const m = zx();
+    m.cpu.pc = 0;
+    m.cpu.sp = 0xabcd;
+    m.ula.border = 6;
+    const ram = m.mem.subarray(0x4000);
+    for (let i = 0; i < ram.length; i++) ram[i] = (i ^ (i >> 7)) & 0xff;
+
+    const bytes = saveZ80(m);
+    assert.deepEqual([...bytes.slice(30, 35)], [23, 0, 0, 0, 0],
+        'v2 extension, real PC zero, 48K hardware');
+    let offset = 55;
+    for (const page of [8, 4, 5]) {
+        assert.equal(bytes[offset + 2], page);
+        const length = bytes[offset] | (bytes[offset + 1] << 8);
+        offset += 3 + (length === 0xffff ? 16384 : length);
+    }
+    assert.equal(offset, bytes.length);
+
+    const restored = zx();
+    restored.cpu.pc = 0x1234;
+    loadZ80(restored, bytes);
+    assert.equal(restored.cpu.pc, 0);
+    assert.equal(restored.cpu.sp, 0xabcd);
+    assert.equal(restored.ula.border, 6);
+    assert.deepEqual(restored.mem.subarray(0x4000), ram);
+
+    m.cpu.pc = 0x1234;
+    const legacy = parseZ80(saveZ80(m));
+    assert.equal(legacy.version, 1);
+    assert.equal(legacy.regs.pc, 0x1234);
+    assert.deepEqual(legacy.mem48k, ram);
+});
+
 test('v2 header: PC from the extra header, pages land, 128K refuses by mode', () => {
     // Synthetic v2: header PC=0, extra len 23, real PC $8123, hw mode 0,
     // one uncompressed page (page 8 → $4000) carrying a pattern.
@@ -86,6 +121,19 @@ test('v2 header: PC from the extra header, pages land, 128K refuses by mode', ()
 
     buf[34] = 2; // SamRam — not a recognized 48K or 128K mode
     assert.throws(() => parseZ80(buf), /not a recognized/, 'refuses unrecognized hw mode');
+});
+
+test('a short compressed page cannot consume its successor', () => {
+    const header = new Uint8Array(55);
+    header[30] = 23; // v2, 48K
+    const records = Uint8Array.of(
+        3, 0, 8, 0xed, 0xed, 5, // missing the fourth run byte
+        0, 0, 0, 0x53, 0x4c, 0x54 // SLT extension
+    );
+    const bytes = new Uint8Array(header.length + records.length);
+    bytes.set(header);
+    bytes.set(records, header.length);
+    assert.throws(() => parseZ80(bytes), /invalid compressed .z80 run/);
 });
 
 test('the debug target takes both formats through one loadSnapshot', async (t) => {

@@ -19,9 +19,11 @@
  * literal ED forces the following byte literal, per the spec.
  *
  * loadZ80/saveZ80 mirror zx-sna.js: registers onto machine.cpu, RAM
- * into machine.mem, border to the ULA. saveZ80 writes v1 compressed —
- * every emulator since 1989 reads that.
+ * into machine.mem, border to the ULA. saveZ80 writes compressed 48K
+ * v1, 48K v2 when PC is zero, or banked 128K v3.
  */
+
+import { loadSNA, SNA_SIZE } from './zx-sna.js';
 
 const RAM_BASE = 0x4000;
 const RAM_LEN = 49152;
@@ -52,23 +54,47 @@ export function compressZ80(data) {
     return Uint8Array.from(out);
 }
 
-/** @param {Uint8Array} buf @param {Uint8Array} out fills out, returns bytes consumed
- *  @param {boolean} v1End stop at the 00 ED ED 00 end marker */
-function decompress(buf, start, out, v1End) {
-    let i = start; let o = 0;
-    while (i < buf.length && o < out.length) {
-        if (v1End && buf[i] === 0x00 && buf[i + 1] === 0xed && buf[i + 2] === 0xed && buf[i + 3] === 0x00) {
-            i += 4; break;
-        }
+/** Expand a v1 RAM image or one paged record. The input is bounded to
+ * that record, so a short run cannot read into the next page. */
+function decompress(buf, out, v1End = false) {
+    let i = 0;
+    let offset = 0;
+    while (i < buf.length && offset < out.length) {
+        if (v1End && buf[i] === 0 && buf[i + 1] === 0xed && buf[i + 2] === 0xed && buf[i + 3] === 0) break;
         if (buf[i] === 0xed && buf[i + 1] === 0xed) {
-            const n = buf[i + 2]; const v = buf[i + 3];
-            for (let k = 0; k < n && o < out.length; k++) out[o++] = v;
+            const count = buf[i + 2];
+            if (i + 4 > buf.length || !count || offset + count > out.length) {
+                throw new Error('invalid compressed .z80 run');
+            }
+            out.fill(buf[i + 3], offset, offset + count);
+            offset += count;
             i += 4;
         } else {
-            out[o++] = buf[i++];
+            out[offset++] = buf[i++];
         }
     }
-    return i - start;
+    if (offset !== out.length) throw new Error('truncated compressed .z80 RAM');
+    if (!v1End && i !== buf.length) throw new Error('trailing bytes in a compressed .z80 page');
+}
+
+function readPages(buf, start, destination) {
+    for (let i = start; i < buf.length;) {
+        if (buf.length - i < 3) throw new Error('truncated .z80 page header');
+        const length = buf[i] | (buf[i + 1] << 8);
+        const page = buf[i + 2];
+        i += 3;
+        // An optional SLT extension starts after the memory records.
+        if (length === 0 && page === 0 && buf[i] === 0x53 && buf[i + 1] === 0x4c && buf[i + 2] === 0x54) break;
+        const end = i + (length === 0xffff ? 16384 : length);
+        if (end > buf.length) throw new Error('truncated .z80 page');
+        const out = destination(page);
+        if (out) {
+            const data = buf.subarray(i, end);
+            if (length === 0xffff) out.set(data);
+            else decompress(data, out);
+        }
+        i = end;
+    }
 }
 
 const V2_PAGE_AT_48K = { 8: 0x0000, 4: 0x4000, 5: 0x8000 }; // offsets into the 48K block
@@ -100,13 +126,17 @@ export function parseZ80(buf) {
     if (regs.pc !== 0) {
         // v1: one block, always 48K.
         const mem48k = new Uint8Array(RAM_LEN);
-        if (flags12 & 0x20) decompress(buf, 30, mem48k, true);
-        else mem48k.set(buf.subarray(30, 30 + RAM_LEN));
+        if (flags12 & 0x20) decompress(buf.subarray(30), mem48k, true);
+        else {
+            if (buf.length < 30 + RAM_LEN) throw new Error('truncated uncompressed .z80 RAM');
+            mem48k.set(buf.subarray(30, 30 + RAM_LEN));
+        }
         return { version: 1, regs, border, mem48k, is128: false };
     }
 
     // v2/v3: extra header, then pages.
     const extra = r16(30);
+    if (extra < 23 || 32 + extra > buf.length) throw new Error('invalid .z80 extended snapshot header');
     regs.pc = r16(32);
     const hw = buf[34];
     const version = extra === 23 ? 2 : 3;
@@ -121,16 +151,10 @@ export function parseZ80(buf) {
             throw new Error(`.z80 hardware mode ${hw} (version ${version}) is not a recognized 48K or 128K machine`);
         }
         const mem48k = new Uint8Array(RAM_LEN);
-        let i = 32 + extra;
-        while (i + 3 <= buf.length) {
-            const len = r16(i); const page = buf[i + 2];
-            i += 3;
+        readPages(buf, 32 + extra, page => {
             const at = V2_PAGE_AT_48K[page];
-            if (at === undefined) { i += (len === 0xffff ? 16384 : len); continue; }
-            const dst = mem48k.subarray(at, at + 16384);
-            if (len === 0xffff) { dst.set(buf.subarray(i, i + 16384)); i += 16384; }
-            else { decompress(buf, i, dst, false); i += len; }
-        }
+            return at === undefined ? undefined : mem48k.subarray(at, at + 16384);
+        });
         return { version, regs, border, mem48k, is128: false };
     }
 
@@ -140,20 +164,8 @@ export function parseZ80(buf) {
     const aySelected = extra >= 25 ? buf[38] & 0x0f : 0;
     const ayRegs = extra >= 25 ? buf.slice(39, 55) : new Uint8Array(16);
     const banks = Array.from({ length: 8 }, () => new Uint8Array(16384));
-    let i = 32 + extra;
-    while (i + 3 <= buf.length) {
-        const len = r16(i); const page = buf[i + 2];
-        i += 3;
-        // 128K pages: 3-10 → banks 0-7
-        const bank = page - 3;
-        if (bank >= 0 && bank < 8) {
-            if (len === 0xffff) { banks[bank].set(buf.subarray(i, i + 16384)); i += 16384; }
-            else { decompress(buf, i, banks[bank], false); i += len; }
-        } else {
-            // ROM pages or unknown: skip
-            i += (len === 0xffff ? 16384 : len);
-        }
-    }
+    // 128K pages 3-10 map to banks 0-7. Skip ROM pages.
+    readPages(buf, 32 + extra, page => banks[page - 3]);
     return { version, regs, border, banks, port7ffd, ayRegs, aySelected, is128: true };
 }
 
@@ -161,6 +173,9 @@ export function parseZ80(buf) {
  *  128K snapshots require machine._zx128 = true. */
 export function loadZ80(machine, buf) {
     const snap = parseZ80(buf);
+    if (snap.is128 && !machine._zx128) {
+        throw new Error('128K .z80 snapshot requires a zx128 machine (config.zx128 = true)');
+    }
     const cpu = machine.cpu;
     for (const [k, v] of Object.entries(snap.regs)) cpu[k] = v;
     cpu.halted = 0;
@@ -176,11 +191,6 @@ export function loadZ80(machine, buf) {
             machine.mem.set(snap.mem48k, RAM_BASE);
         }
         return;
-    }
-
-    // 128K loading
-    if (!machine._zx128) {
-        throw new Error('128K .z80 snapshot requires a zx128 machine (config.zx128 = true)');
     }
 
     // Load all 8 banks. Pages 5 and 2 are subarrays of machine.mem,
@@ -204,20 +214,34 @@ export function loadZ80(machine, buf) {
     }
 }
 
-/** Serialize a machine: 48K → v1 compressed; zx128 → v3 with banks. */
-export function saveZ80(machine) {
-    if (machine._zx128) return saveZ80v3(machine);
+/** Restore the supported Spectrum snapshot formats after loading the machine ROM. */
+export function loadSpectrumSnapshot(machine, bytes) {
+    if (!machine?.ula) throw new Error('target takes no snapshots');
+    if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
+    else loadZ80(machine, bytes);
+}
+
+function writeRegisters(machine, h) {
     const cpu = machine.cpu;
-    const h = new Uint8Array(30);
     const w16 = (o, v) => { h[o] = v & 0xff; h[o + 1] = (v >> 8) & 0xff; };
     h[0] = cpu.a; h[1] = cpu.f;
     w16(2, cpu.bc); w16(4, cpu.hl); w16(6, cpu.pc); w16(8, cpu.sp);
     h[10] = cpu.i; h[11] = cpu.r & 0x7f;
-    h[12] = ((cpu.r >> 7) & 1) | (((machine.ula ? machine.ula.border : 0) & 7) << 1) | 0x20;
+    h[12] = ((cpu.r >> 7) & 1) | (((machine.ula ? machine.ula.border : 0) & 7) << 1);
     w16(13, cpu.de); w16(15, cpu.bc_); w16(17, cpu.de_); w16(19, cpu.hl_);
     h[21] = (cpu.af_ >> 8) & 0xff; h[22] = cpu.af_ & 0xff;
     w16(23, cpu.iy); w16(25, cpu.ix);
     h[27] = cpu.iff1 ? 1 : 0; h[28] = cpu.iff2 ? 1 : 0; h[29] = cpu.im & 0x03;
+}
+
+/** Serialize a machine: 48K → v1 compressed (v2 at PC zero); zx128 → v3. */
+export function saveZ80(machine) {
+    const {pc} = machine.cpu;
+    if (machine._zx128 || pc === 0) return savePagedZ80(machine);
+
+    const h = new Uint8Array(30);
+    writeRegisters(machine, h);
+    h[12] |= 0x20; // v1 compression flag
     const body = compressZ80(machine.mem.subarray(RAM_BASE, RAM_BASE + RAM_LEN));
     const out = new Uint8Array(30 + body.length + 4);
     out.set(h, 0);
@@ -228,41 +252,40 @@ export function saveZ80(machine) {
 
 export default { parseZ80, loadZ80, saveZ80, compressZ80 };
 
-/** v3 128K writer: 30-byte base (PC = 0 sentinel), 55-byte extra
- *  header (hw mode 4, port $7FFD, AY state), banks 0-7 as pages 3-10,
- *  each ED-ED compressed. Readable by every v3-aware emulator. */
-function saveZ80v3(machine) {
-    const cpu = machine.cpu;
-    const h = new Uint8Array(30 + 2 + 55);
+// A zero PC in the base header is the extended-header sentinel, so
+// a 48K machine at address zero needs the same page layout as v2/v3.
+function savePagedZ80(machine) {
+    const is128 = machine._zx128;
+    const extraLength = is128 ? 55 : 23;
+    const h = new Uint8Array(32 + extraLength);
     const w16 = (o, v) => { h[o] = v & 0xff; h[o + 1] = (v >> 8) & 0xff; };
-    h[0] = cpu.a; h[1] = cpu.f;
-    w16(2, cpu.bc); w16(4, cpu.hl);
-    w16(6, 0);                       // PC = 0: the v2/v3 sentinel
-    w16(8, cpu.sp);
-    h[10] = cpu.i; h[11] = cpu.r & 0x7f;
-    h[12] = ((cpu.r >> 7) & 1) | (((machine.ula ? machine.ula.border : 0) & 7) << 1);
-    w16(13, cpu.de); w16(15, cpu.bc_); w16(17, cpu.de_); w16(19, cpu.hl_);
-    h[21] = (cpu.af_ >> 8) & 0xff; h[22] = cpu.af_ & 0xff;
-    w16(23, cpu.iy); w16(25, cpu.ix);
-    h[27] = cpu.iff1 ? 1 : 0; h[28] = cpu.iff2 ? 1 : 0; h[29] = cpu.im & 0x03;
-    w16(30, 55);                     // v3 extra header length
-    w16(32, cpu.pc);                 // the real PC
-    h[34] = 4;                       // hardware: 128K
-    h[35] = machine._bank.page
-        | (machine._bank.shadow << 3)
-        | (machine._bank.rom << 4)
-        | (machine._bank.locked << 5);
-    if (machine.ay) {
-        h[37] = 0x04;                // flags: AY in use
-        h[38] = machine.ay._selected & 0x0f;
-        h.set(machine.ay.regs.subarray(0, 16), 39);
+    writeRegisters(machine, h);
+    w16(6, 0);
+    w16(30, extraLength);
+    w16(32, machine.cpu.pc);
+    if (is128) {
+        h[34] = 4;
+        h[35] = machine._bank.page
+            | (machine._bank.shadow << 3)
+            | (machine._bank.rom << 4)
+            | (machine._bank.locked << 5);
+        if (machine.ay) {
+            h[37] = 0x04; // AY in use
+            h[38] = machine.ay._selected & 0x0f;
+            h.set(machine.ay.regs.subarray(0, 16), 39);
+        }
     }
+
     const parts = [h];
-    for (let bank = 0; bank < 8; bank++) {
-        const body = compressZ80(machine.pages[bank]);
+    const pageNumbers = is128 ? [3, 4, 5, 6, 7, 8, 9, 10] : [8, 4, 5];
+    for (const page of pageNumbers) {
+        const data = is128 ? machine.pages[page - 3]
+            : machine.mem.subarray(RAM_BASE + V2_PAGE_AT_48K[page], RAM_BASE + V2_PAGE_AT_48K[page] + 16384);
+        const body = compressZ80(data);
         const blk = new Uint8Array(3 + body.length);
-        blk[0] = body.length & 0xff; blk[1] = (body.length >> 8) & 0xff;
-        blk[2] = bank + 3;           // page number
+        blk[0] = body.length & 0xff;
+        blk[1] = body.length >> 8;
+        blk[2] = page;
         blk.set(body, 3);
         parts.push(blk);
     }

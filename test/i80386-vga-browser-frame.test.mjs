@@ -6,7 +6,8 @@ import {createDebugTarget} from '../src/debug-target-factory.js';
 import {renderMode} from '../src/i8086-cga.js';
 import {renderObservedWindowsVga480} from '../scripts/lib/i80386-windows-vga-480-frame.mjs';
 import {renderObservedDoomVga} from '../scripts/lib/i80386-doom-vga-frame.mjs';
-import {PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA} from '../src/experimental/i80386-at-machine.js';
+import {PCAT80386_EXPERIMENTAL_4M_HDD, PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA}
+  from '../src/experimental/i80386-at-machine.js';
 
 const vgaTarget = () => createDebugTarget('i80386', {
   config: PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA,
@@ -82,6 +83,44 @@ test('386 VGA text display reads the planes written by the guest', async () => {
   adapter.machine.displayRevision++;
   assert.notStrictEqual(target.video(), frame, 'a guest VGA write invalidates the raster');
 });
+
+for (const [name, config, bytes] of [
+  ['CGA', PCAT80386_EXPERIMENTAL_4M_HDD, 0x4000],
+  ['VGA', PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA, 0x10000],
+]) {
+  test(`386 ${name} text scanout follows hardware scrolling and wraps the address`, async () => {
+    const {adapter, target} = await createDebugTarget('i80386', {config});
+    const machine = adapter.machine;
+    const base = 0xb8000;
+    const vram = new Uint8Array(bytes);
+    if (machine.chips.vga1) machine.chips.vga1.misc = 0x67;
+    else machine._out(0x3d8, 0x29);
+    for (const [offset, code, attribute] of [[0, 65, 0x1f], [160, 66, 0x2f], [bytes - 2, 67, 0x4f]]) {
+      vram.set([code, attribute], offset);
+      if (machine.vgaMemory) {
+        machine.vgaMemory.planes[0][offset] = code;
+        machine.vgaMemory.planes[1][offset] = attribute;
+      } else {
+        machine._write386(base + offset, code);
+        machine._write386(base + offset + 1, attribute);
+      }
+    }
+    const hash = frame => createHash('sha256').update(frame.rgba).digest('hex');
+    let previous = target.video();
+    for (const start of [80, bytes / 2 - 1, 0]) {
+      machine._out(0x3d4, 0x0c);
+      machine._out(0x3d5, start >> 8);
+      machine._out(0x3d4, 0x0d);
+      machine._out(0x3d5, start & 255);
+      const expected = renderMode(3, address => vram[(address - base + start * 2) % bytes]);
+      const actual = target.video();
+      assert.equal(hash(actual), hash(expected), `CRTC start word ${start}`);
+      assert.notEqual(hash(actual), hash(previous), 'moving the display start must repaint');
+      assert.strictEqual(target.video(), actual, 'a static screen reuses its frame');
+      previous = actual;
+    }
+  });
+}
 
 test('386 eight-scanline text renders the last row in 43- and 50-row modes', async () => {
   const {adapter, target} = await vgaTarget();

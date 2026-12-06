@@ -12,7 +12,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Z80Machine, CPM64K} from '../src/z80-machine.js';
-import {createCpmSystem, buildCpmDisk} from '../src/cpm-system.js';
+import {createCpmSystem, buildCpmDisk, installCpmSystem, CCP, CPM_DISK_SIZE} from '../src/cpm-system.js';
 import {createZ80Target} from '../src/z80-target-factory.js';
 
 // The ROMs are committed in-repo (roms/cpm/, redistributable — see PROVENANCE),
@@ -117,3 +117,62 @@ test('the z80 adapter cpmSystem path (the GUI route) boots to A> and runs a file
         send('TEST\r');
         assert.ok(wait('CPMTEST OK', 80_000_000, runMark), 'running TEST.COM prints its output');
     });
+
+test('a guest SAVE survives an adapter snapshot and a cold boot on a new target', async () => {
+    const ccpBdos = new Uint8Array(readFileSync(ccpPath));
+    const bios = new Uint8Array(readFileSync(biosPath));
+    const open = async diskImage => {
+        const {adapter} = await createZ80Target({cpmSystem: {ccpBdos, bios, diskImage}});
+        let output = '';
+        adapter.onSerial(byte => { output += String.fromCharCode(byte); });
+        const wait = (expected, offset = 0) => {
+            for (let steps = 0; steps < 250_000 && !output.includes(expected, offset); steps++) {
+                adapter.machine.step();
+            }
+            assert.ok(output.includes(expected, offset), output);
+            return output.slice(offset);
+        };
+        wait('A>');
+        return {
+            adapter,
+            command (command, expected = 'A>') {
+                const offset = output.length;
+                for (const byte of new TextEncoder().encode(`${command}\r`)) adapter.sendSerial(byte);
+                return wait(expected, offset);
+            }
+        };
+    };
+    const session = await open();
+    const blank = session.adapter.captureCpmDisk();
+    assert.equal(blank.length, CPM_DISK_SIZE);
+    session.adapter.load(TEST_COM, 0x100);
+    session.command('SAVE 1 TEST.COM');
+    const saved = session.adapter.captureCpmDisk();
+    assert.notDeepEqual(saved, blank);
+    assert.equal(blank[2 * 26 * 128], 0xe5);
+    const reopened = await open(saved);
+    saved.fill(0);
+    assert.match(reopened.command('DIR'), /TEST\s+COM/);
+    assert.match(reopened.command('TEST', 'CPMTEST OK'), /CPMTEST OK/);
+    assert.notDeepEqual(reopened.adapter.captureCpmDisk(), saved);
+    assert.equal((await createZ80Target()).adapter.captureCpmDisk, undefined);
+});
+
+test('mount validation refuses an incompatible disk before altering the machine', () => {
+    const ccpBdos = new Uint8Array(readFileSync(ccpPath));
+    const bios = new Uint8Array(readFileSync(biosPath));
+    const machine = new Z80Machine(CPM64K);
+    const originalIn = machine.cpu.inPort;
+    const expectedByte = ccpBdos[0] ^ 0xff;
+    machine.mem[CCP] = expectedByte;
+    const {image} = buildCpmDisk(ccpBdos);
+    assert.throws(() => installCpmSystem(machine, {ccpBdos, bios, diskImage: image.subarray(1)}),
+        /256256 bytes/);
+    assert.throws(() => installCpmSystem(machine, {ccpBdos, bios, diskImage: image, files: {'TEST.COM': TEST_COM}}),
+        /cannot be combined/);
+    image[0] ^= 0xff;
+    assert.throws(() => installCpmSystem(machine, {ccpBdos, bios, diskImage: image}),
+        /different CCP\/BDOS/);
+    assert.equal(machine.mem[CCP], expectedByte);
+    assert.equal(machine.cpu.inPort, originalIn);
+});

@@ -9,8 +9,7 @@
  */
 import { disasmZ80 } from './z80-disasm.js';
 import { replayAccepted, replayRefused, assertAdmissionVerdict } from './debug-replay-contract.js';
-import { loadSNA, SNA_SIZE } from './zx-sna.js';
-import { loadZ80 } from './zx-z80file.js';
+import { loadSpectrumSnapshot } from './zx-z80file.js';
 import { installInstructionDebugEvents } from './instruction-debug-events.js';
 import { createInputAdmission, createCheckpointMethods, validButtonMask } from './debug-input-admission.js';
 
@@ -665,15 +664,10 @@ export function createZ80DebugTarget(adapter, opts = {}) {
       return true;
     },
 
-    /** Load a 48K snapshot — the face's drag-a-file-in path. A 48K
-     *  .SNA is exactly its fixed size; anything else is tried as .z80
-     *  (all three header generations). Returns false on machines
-     *  without a ULA or on formats that refuse (128K, junk). */
+    /** Restore a Spectrum snapshot. Returns false if the machine or file is unsupported. */
     loadSnapshot(buf) {
-      if (!machine.ula) return false;
       try {
-        if (buf.length === SNA_SIZE) loadSNA(machine, buf);
-        else loadZ80(machine, buf);
+        loadSpectrumSnapshot(machine, buf);
         return true;
       } catch {
         return false;

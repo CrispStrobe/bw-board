@@ -36,6 +36,14 @@
  */
 
 const TZX_SIGNATURE = [0x5a, 0x58, 0x54, 0x61, 0x70, 0x65, 0x21]; // "ZXTape!"
+// The ROM trap can consume sequential standard data. It cannot run pulse
+// blocks, interpret tape control flow or present an interactive selection.
+const TZX_STANDARD_BLOCKS = new Set([0x10, 0x20, 0x21, 0x22, 0x30, 0x31, 0x32, 0x33, 0x35]);
+
+export function hasTzxSignature(buf) {
+    return TZX_SIGNATURE.every((byte, index) => buf[index] === byte);
+}
+
 
 /**
  * Parse a .TZX buffer into { blocks, notes }.
@@ -43,37 +51,47 @@ const TZX_SIGNATURE = [0x5a, 0x58, 0x54, 0x61, 0x70, 0x65, 0x21]; // "ZXTape!"
  * notes: informational strings (descriptions, refused block types)
  *
  * @param {Uint8Array} buf
+ * @param {{standardOnly?: boolean}} [options] reject data or control blocks outside the ROM trap
  * @returns {{ blocks: Array<{flag: number, data: Uint8Array}>, notes: string[] }}
  */
-export function parseTzx(buf) {
+export function parseTzx(buf, {standardOnly = false} = {}) {
     const blocks = [];
     const notes = [];
 
     // Validate header: "ZXTape!" + 0x1A + major + minor
     if (buf.length < 10) throw new Error('not a TZX file: too short');
-    for (let i = 0; i < 7; i++) {
-        if (buf[i] !== TZX_SIGNATURE[i]) throw new Error('not a TZX file: bad signature');
-    }
+    if (!hasTzxSignature(buf)) throw new Error('not a TZX file: bad signature');
     if (buf[7] !== 0x1a) throw new Error('not a TZX file: missing 0x1A');
     const major = buf[8], minor = buf[9];
+    if (standardOnly && major !== 1) throw new Error(`Unsupported TZX version ${major}.${minor}`);
     notes.push(`TZX v${major}.${minor}`);
 
     const r16 = (o) => buf[o] | (buf[o + 1] << 8);
     const r24 = (o) => buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
-    const r32 = (o) => buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16) | (buf[o + 3] << 24);
+    const r32 = (o) => (buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16) | (buf[o + 3] << 24)) >>> 0;
 
     let i = 10;
     while (i < buf.length) {
         const id = buf[i++];
+        const blockId = () => `$${id.toString(16).padStart(2, '0')}`;
+        if (standardOnly && !TZX_STANDARD_BLOCKS.has(id)) {
+            throw new Error(`Unsupported TZX block ${blockId()} in the standard-speed tape deck`);
+        }
         switch (id) {
             case 0x10: { // Standard Speed Data Block
-                if (i + 4 > buf.length) { i = buf.length; break; }
-                // const pause = r16(i); // pause in ms after block (not used by trap loader)
+                if (i + 4 > buf.length) { i += 4; break; }
+                // The trap skips the pause after a data block.
                 const len = r16(i + 2);
                 i += 4;
-                if (i + len > buf.length) { i = buf.length; break; }
                 const blockData = buf.subarray(i, i + len);
                 i += len;
+                if (i > buf.length) break;
+                if (standardOnly) {
+                    if (len < 2) throw new Error('TZX data block needs a flag and checksum');
+                    if (blockData.reduce((checksum, byte) => checksum ^ byte, 0) !== 0) {
+                        throw new Error('Invalid TZX data block checksum');
+                    }
+                }
                 // Same as a TAP block: first byte is flag, last is checksum
                 if (len >= 2) {
                     blocks.push({
@@ -133,7 +151,9 @@ export function parseTzx(buf) {
 
             // ── Metadata blocks: consumed ──────────────────────────
             case 0x20: { // Pause / Stop the Tape
-                // const pause = r16(i);
+                if (standardOnly && i + 2 <= buf.length && r16(i) === 0) {
+                    throw new Error('TZX stop the tape command requires tape playback controls');
+                }
                 i += 2;
                 break;
             }
@@ -202,18 +222,23 @@ export function parseTzx(buf) {
                 }
                 break;
         }
+        if (standardOnly && (!Number.isSafeInteger(i) || i > buf.length)) {
+            throw new Error(`Truncated TZX block ${blockId()}`);
+        }
     }
 
+    if (standardOnly && !blocks.length) throw new Error('TZX contains no standard-speed data');
     return { blocks, notes };
 }
 
 /**
  * Create a ZXTape-compatible object from TZX data.
  * @param {Uint8Array} tzxBuf
+ * @param {{standardOnly?: boolean}} [options]
  * @returns {import('./zx-tape.js').ZXTape}
  */
-export function tzxToTape(tzxBuf) {
-    const { blocks, notes } = parseTzx(tzxBuf);
+export function tzxToTape(tzxBuf, options) {
+    const { blocks, notes } = parseTzx(tzxBuf, options);
     // Return a duck-type-compatible ZXTape
     return {
         blocks,

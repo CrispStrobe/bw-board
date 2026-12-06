@@ -1608,10 +1608,17 @@ export function createI8086DebugTarget(adapter, opts = {}) {
             // THE FRAME NUMBER IS PART OF THE POINT, not decoration: a consumer
             // that keys its own repaint on it freezes after the first paint if
             // it never moves.
+            // The CGA CRTC addresses character words inside its 16 KiB
+            // aperture. Preserve an explicitly selected renderer page.
+            const textStart = guess.mode <= 3 && vo.base === undefined ?
+                ((card?.startAddr ?? 0) << 1) & 0x3fff : 0;
             const videoKey = `${machine.displayRevision || 0}:${guess.mode}:`
-                + `${seen.join(',')}:${vo.blinkPhase ?? ''}`;
+                + `${seen.join(',')}:${vo.blinkPhase ?? ''}:${textStart}`;
             if (videoKey === cachedVideoKey && cachedVideoFrame) return cachedVideoFrame;
-            const frame = renderMode(guess.mode, (a) => machine._read(a & 0xfffff), vo);
+            const readVideo = textStart ?
+                address => machine._read(0xb8000 + ((address - 0xb8000 + textStart) & 0x3fff)) :
+                address => machine._read(address & 0xfffff);
+            const frame = renderMode(guess.mode, readVideo, vo);
             cachedVideoKey = videoKey;
             cachedVideoFrame = { ...frame, frame: machine.displayRevision || 0,
                 mode: guess.mode, why: guess.reason };

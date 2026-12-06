@@ -26,6 +26,8 @@
  * @module
  */
 
+import { loadSpectrumSnapshot } from './zx-z80file.js';
+
 /** @typedef {{id: string, label: string, accept: string[], required?: boolean, at?: number, hint?: string}} MediaSlot */
 
 const HEX_EXT = ['.hex', '.ihx'];
@@ -225,8 +227,8 @@ export function applyMedia(target, entries, opts = {}) {
                     break;
                 }
                 case 'snapshot': {
-                    if (!machine || !machine.loadSnapshot) throw new Error('target takes no snapshots');
-                    machine.loadSnapshot(bytes);
+                    if (machine?.loadSnapshot) machine.loadSnapshot(bytes);
+                    else loadSpectrumSnapshot(machine, bytes);
                     break;
                 }
                 case 'dosbox-conf': {

@@ -32,7 +32,7 @@ const BLS = 1024;               // CP/M block (allocation unit) size
 const SPB = BLS / 128;          // sectors per block (8)
 const OFS = 2;                  // reserved (system) tracks before the directory
 const TRACKS = 77;              // a standard 8" SSSD image
-const DISK_SIZE = TRACKS * SPT * 128;
+export const CPM_DISK_SIZE = TRACKS * SPT * 128;
 const DIR_BLOCKS = 2;           // the directory occupies the first two data blocks
 const FIRST_DATA_BLOCK = DIR_BLOCKS;     // file data starts at block 2
 const DIR_ENTRY = 32;           // bytes per CP/M directory entry
@@ -100,7 +100,7 @@ function placeFile(disk, dirBase, entryIndex, name, bytes, firstBlock) {
  * @returns {{image: Uint8Array, entries: number}}
  */
 export function buildCpmDisk(ccpBdos, files = {}) {
-    const disk = new Uint8Array(DISK_SIZE);
+    const disk = new Uint8Array(CPM_DISK_SIZE);
     // System tracks (0..OFS-1): the CCP+BDOS the BIOS reloads on warm boot.
     disk.set(ccpBdos.subarray(0, SYS_LEN), 0);
     // Directory: 0xE5 = empty entry.
@@ -121,21 +121,35 @@ export function buildCpmDisk(ccpBdos, files = {}) {
 /**
  * Install a real CP/M 2.2 system onto an EXISTING Z80 machine (one built with
  * the CPM64K config, so its MC6850 ACIA console is present): load CCP+BDOS +
- * BIOS, build and mount the RAM-disk, wire its host controller onto ports
+ * BIOS, mount a saved RAM-disk or build one from starter files, wire its host controller onto ports
  * $10–$15, and cold-boot at the BIOS entry. This is the one place the boot is
  * defined; both the standalone {@link createCpmSystem} and bw-board's z80
  * adapter's `cpmSystem` path call it, so the GUI and the CLI boot identically.
  *
  * @param {object} machine a Z80Machine on the CPM64K config
- * @param {{ccpBdos: Uint8Array, bios: Uint8Array, files?: Record<string, Uint8Array>}} rom
+ * @param {{ccpBdos: Uint8Array, bios: Uint8Array, files?: Record<string, Uint8Array>, diskImage?: Uint8Array}} rom
  * @returns {{disk: Uint8Array, boot: () => void}}
  */
-export function installCpmSystem(machine, {ccpBdos, bios, files = {}}) {
+export function installCpmSystem(machine, {ccpBdos, bios, files = {}, diskImage}) {
     if (!ccpBdos || !bios) throw new Error('installCpmSystem needs ccpBdos and bios bytes');
-    machine.load(ccpBdos.subarray(0, SYS_LEN), CCP);
+    const system = ccpBdos.subarray(0, SYS_LEN);
+    let disk;
+    if (diskImage === undefined) {
+        disk = buildCpmDisk(ccpBdos, files).image;
+    } else {
+        if (!(diskImage instanceof Uint8Array) || diskImage.length !== CPM_DISK_SIZE) {
+            throw new RangeError(`CP/M disk image must contain ${CPM_DISK_SIZE} bytes`);
+        }
+        if (Object.keys(files).length) throw new Error('A saved CP/M disk cannot be combined with starter files');
+        disk = Uint8Array.from(diskImage);
+        // Warm boot reloads CCP and BDOS from these sectors. Require the same
+        // system used for cold boot, while leaving the guest directory and data intact.
+        if (system.length !== SYS_LEN || !system.every((byte, offset) => disk[offset] === byte)) {
+            throw new Error('CP/M disk image has different CCP/BDOS system tracks');
+        }
+    }
+    machine.load(system, CCP);
     machine.load(bios, BIOS);
-
-    const {image: disk} = buildCpmDisk(ccpBdos, files);
 
     // Host-side RAM-disk controller on ports $10–$15 (matches bios.asm).
     let track = 0, sector = 1, dmaLo = 0x80, dmaHi = 0, result = 0;
@@ -173,7 +187,8 @@ export function installCpmSystem(machine, {ccpBdos, bios, files = {}}) {
  * @param {object} opts
  * @param {Uint8Array} opts.ccpBdos  CCP+BDOS image (`roms/cpm/cpm22-64k.bin`)
  * @param {Uint8Array} opts.bios     our BIOS image (`roms/cpm/bios.bin`)
- * @param {Record<string, Uint8Array>} [opts.files]  files to place on drive A:
+ * @param {Record<string, Uint8Array>} [opts.files]  files to place on a new drive A:
+ * @param {Uint8Array} [opts.diskImage] a saved image of drive A:
  * @param {(byte:number, tMs:number)=>void} [opts.onSerial]  console output sink
  * @param {(config?: object, hooks?: object)=>object} opts.Z80Machine  the class
  * @param {object} opts.CPM64K  the CP/M machine config
@@ -184,11 +199,11 @@ export function installCpmSystem(machine, {ccpBdos, bios, files = {}}) {
  * }}
  */
 export function createCpmSystem(opts) {
-    const {ccpBdos, bios, files = {}, onSerial, Z80Machine, CPM64K} = opts;
+    const {ccpBdos, bios, files = {}, diskImage, onSerial, Z80Machine, CPM64K} = opts;
     if (!Z80Machine || !CPM64K) throw new Error('createCpmSystem needs Z80Machine and CPM64K (inject from z80-machine.js)');
 
     const machine = new Z80Machine(CPM64K, {onSerial: onSerial || (() => {})});
-    const {disk, boot} = installCpmSystem(machine, {ccpBdos, bios, files});
+    const {disk, boot} = installCpmSystem(machine, {ccpBdos, bios, files, diskImage});
     const acia = machine.chips.acia1;
 
     return {
