@@ -7,9 +7,9 @@ import {buildBios} from '../scripts/build-bios.mjs';
 import {Harris8259Adapter} from '../src/experimental/harris-8259-adapter.js';
 import {bitPins,bitDrives} from '../src/experimental/digital-circuit.js';
 
-test('hardware-matched PIC firmware profile changes only ICW4; default ROM remains identical',()=>{
+test('hardware-matched PIC firmware profile changes only ICW4; default ROM matches its pinned image',()=>{
     const legacy=buildBios(),single=buildBios({picMode:'single-unbuffered'});
-    assert.equal(createHash('sha256').update(legacy.bytes).digest('hex'),'6f9f5463afa5c30ce25263c0430f741cbb0274e98b00c675ef04c9edfee0aa34');
+    assert.equal(createHash('sha256').update(legacy.bytes).digest('hex'),'996e0a1d14a9a96747b42dc0b1035544f596586a4f6e7ac77ea888a507412f4c');
     const diffs=Array.from(legacy.bytes.keys()).filter(i=>legacy.bytes[i]!==single.bytes[i]);
     assert.deepEqual(diffs,[0xf6]);assert.equal(legacy.bytes[0xf6],9);assert.equal(single.bytes[0xf6],1);
     assert.equal(legacy.picMode,'legacy-buffered');assert.equal(single.picMode,'single-unbuffered');

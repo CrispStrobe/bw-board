@@ -1,10 +1,17 @@
-## XT BIOS Alt-letter keyboard translation — ACTIVE, 2026-12-05
+## XT BIOS Alt-letter keyboard translation — DONE CANDIDATE, 2026-12-05
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-xt-alt-bios.Xsmbfr/board.
 Base: f2c77df. Implementation: fix/xt-alt-bios-dec5.
 Scope: port Brickwright’s shipped Alt-letter translation to rom/bios.asm
 and add a BIOS-level key regression. Exercise the same uHex guest with the
 rebuilt ROM. Leave downstream ROM generation and dependency pins separate.
+
+The keyboard regression reproduced Alt+S returning plain s with the old BIOS.
+After the fix, 101 focused tests passed. The rebuilt ROM matches the shipped
+Brickwright XT ROM byte for byte. The Media Lab uHex proof edited, saved, and
+reopened a floppy under FreeDOS 1.4 on both the PC/XT and AT profiles. The
+Harris probe now pins these same ROM bytes and still checks that its alternate
+PIC mode differs only at ICW4. The BIOS and Harris suites passed 47 tests.
 
 ## 6502 shared-RAM framebuffer VSYNC interrupt — DONE CANDIDATE, 2026-12-05
 
