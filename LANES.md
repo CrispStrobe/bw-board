@@ -8462,6 +8462,12 @@ slot, matched the saved screen, listed the saved program, then edited and ran
 it without the TAP. The regression also verifies that a 128K Z80 image
 refused on a 48K machine leaves the CPU and border untouched.
 
+After the TZX change landed, the combined restore branch reproduced silent
+acceptance of truncated compressed RAM on a live machine. It now validates
+compressed RAM and each page's bounds before changing the guest. The combined
+suite passed 53 checks with eight optional ROM cases skipped. A separate
+run of the snapshot suites with the verified OpenSE BASIC ROM passed all 36.
+
 ## Spectrum 48K snapshot writer at the reset vector — ACTIVE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-save.8DjtQI/board.

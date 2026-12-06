@@ -54,23 +54,47 @@ export function compressZ80(data) {
     return Uint8Array.from(out);
 }
 
-/** @param {Uint8Array} buf @param {Uint8Array} out fills out, returns bytes consumed
- *  @param {boolean} v1End stop at the 00 ED ED 00 end marker */
-function decompress(buf, start, out, v1End) {
-    let i = start; let o = 0;
-    while (i < buf.length && o < out.length) {
-        if (v1End && buf[i] === 0x00 && buf[i + 1] === 0xed && buf[i + 2] === 0xed && buf[i + 3] === 0x00) {
-            i += 4; break;
-        }
+/** Expand a v1 RAM image or one paged record. The input is bounded to
+ * that record, so a short run cannot read into the next page. */
+function decompress(buf, out, v1End = false) {
+    let i = 0;
+    let offset = 0;
+    while (i < buf.length && offset < out.length) {
+        if (v1End && buf[i] === 0 && buf[i + 1] === 0xed && buf[i + 2] === 0xed && buf[i + 3] === 0) break;
         if (buf[i] === 0xed && buf[i + 1] === 0xed) {
-            const n = buf[i + 2]; const v = buf[i + 3];
-            for (let k = 0; k < n && o < out.length; k++) out[o++] = v;
+            const count = buf[i + 2];
+            if (i + 4 > buf.length || !count || offset + count > out.length) {
+                throw new Error('invalid compressed .z80 run');
+            }
+            out.fill(buf[i + 3], offset, offset + count);
+            offset += count;
             i += 4;
         } else {
-            out[o++] = buf[i++];
+            out[offset++] = buf[i++];
         }
     }
-    return i - start;
+    if (offset !== out.length) throw new Error('truncated compressed .z80 RAM');
+    if (!v1End && i !== buf.length) throw new Error('trailing bytes in a compressed .z80 page');
+}
+
+function readPages(buf, start, destination) {
+    for (let i = start; i < buf.length;) {
+        if (buf.length - i < 3) throw new Error('truncated .z80 page header');
+        const length = buf[i] | (buf[i + 1] << 8);
+        const page = buf[i + 2];
+        i += 3;
+        // An optional SLT extension starts after the memory records.
+        if (length === 0 && page === 0 && buf[i] === 0x53 && buf[i + 1] === 0x4c && buf[i + 2] === 0x54) break;
+        const end = i + (length === 0xffff ? 16384 : length);
+        if (end > buf.length) throw new Error('truncated .z80 page');
+        const out = destination(page);
+        if (out) {
+            const data = buf.subarray(i, end);
+            if (length === 0xffff) out.set(data);
+            else decompress(data, out);
+        }
+        i = end;
+    }
 }
 
 const V2_PAGE_AT_48K = { 8: 0x0000, 4: 0x4000, 5: 0x8000 }; // offsets into the 48K block
@@ -102,7 +126,7 @@ export function parseZ80(buf) {
     if (regs.pc !== 0) {
         // v1: one block, always 48K.
         const mem48k = new Uint8Array(RAM_LEN);
-        if (flags12 & 0x20) decompress(buf, 30, mem48k, true);
+        if (flags12 & 0x20) decompress(buf.subarray(30), mem48k, true);
         else {
             if (buf.length < 30 + RAM_LEN) throw new Error('truncated uncompressed .z80 RAM');
             mem48k.set(buf.subarray(30, 30 + RAM_LEN));
@@ -112,6 +136,7 @@ export function parseZ80(buf) {
 
     // v2/v3: extra header, then pages.
     const extra = r16(30);
+    if (extra < 23 || 32 + extra > buf.length) throw new Error('invalid .z80 extended snapshot header');
     regs.pc = r16(32);
     const hw = buf[34];
     const version = extra === 23 ? 2 : 3;
@@ -126,16 +151,10 @@ export function parseZ80(buf) {
             throw new Error(`.z80 hardware mode ${hw} (version ${version}) is not a recognized 48K or 128K machine`);
         }
         const mem48k = new Uint8Array(RAM_LEN);
-        let i = 32 + extra;
-        while (i + 3 <= buf.length) {
-            const len = r16(i); const page = buf[i + 2];
-            i += 3;
+        readPages(buf, 32 + extra, page => {
             const at = V2_PAGE_AT_48K[page];
-            if (at === undefined) { i += (len === 0xffff ? 16384 : len); continue; }
-            const dst = mem48k.subarray(at, at + 16384);
-            if (len === 0xffff) { dst.set(buf.subarray(i, i + 16384)); i += 16384; }
-            else { decompress(buf, i, dst, false); i += len; }
-        }
+            return at === undefined ? undefined : mem48k.subarray(at, at + 16384);
+        });
         return { version, regs, border, mem48k, is128: false };
     }
 
@@ -145,20 +164,8 @@ export function parseZ80(buf) {
     const aySelected = extra >= 25 ? buf[38] & 0x0f : 0;
     const ayRegs = extra >= 25 ? buf.slice(39, 55) : new Uint8Array(16);
     const banks = Array.from({ length: 8 }, () => new Uint8Array(16384));
-    let i = 32 + extra;
-    while (i + 3 <= buf.length) {
-        const len = r16(i); const page = buf[i + 2];
-        i += 3;
-        // 128K pages: 3-10 → banks 0-7
-        const bank = page - 3;
-        if (bank >= 0 && bank < 8) {
-            if (len === 0xffff) { banks[bank].set(buf.subarray(i, i + 16384)); i += 16384; }
-            else { decompress(buf, i, banks[bank], false); i += len; }
-        } else {
-            // ROM pages or unknown: skip
-            i += (len === 0xffff ? 16384 : len);
-        }
-    }
+    // 128K pages 3-10 map to banks 0-7. Skip ROM pages.
+    readPages(buf, 32 + extra, page => banks[page - 3]);
     return { version, regs, border, banks, port7ffd, ayRegs, aySelected, is128: true };
 }
 

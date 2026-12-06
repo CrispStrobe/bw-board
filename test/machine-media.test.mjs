@@ -183,10 +183,18 @@ test('bad snapshots report a slot error and leave a live Spectrum untouched', as
     machine.cpu.pc = 0x1234;
     machine.cpu.a = 42;
     machine.ula.border = 4;
+    machine.writeBus(0x8000, 0x7b);
     try {
         const malformed = new Uint8Array(30);
         malformed[6] = 0x13; // A v1 header with a nonzero PC but no RAM.
+        const compressed = saveZ80(machine);
+        const extended = saveZ80(source128.adapter.machine);
+        const damagedRun = Uint8Array.of(...compressed.slice(0, 30), 0xed, 0xed, 8);
         const cases = [
+            [compressed.subarray(0, 35), /compressed .*RAM|compressed .*run/],
+            [damagedRun, /compressed .*run/],
+            [extended.subarray(0, 34), /extended .*header/],
+            [extended.subarray(0, -1), /truncated .*page/],
             [new Uint8Array(2), /shorter than the v1 header/],
             [malformed, /truncated/],
             [saveZ80(source128.adapter.machine), /requires a zx128/]
@@ -200,6 +208,7 @@ test('bad snapshots report a slot error and leave a live Spectrum untouched', as
             assert.equal(machine.cpu.pc, 0x1234);
             assert.equal(machine.cpu.a, 42);
             assert.equal(machine.ula.border, 4);
+            assert.equal(machine.readBus(0x8000), 0x7b);
         }
     } finally {
         destination.target.destroy?.();
