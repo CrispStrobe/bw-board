@@ -40,6 +40,8 @@ import { RP2040, GPIOPinState, ConsoleLogger, LogLevel } from 'rp2040js';
 import { buildBootrom } from './rp2040-bootrom.js';
 import { fastExecuteInstruction } from './vendor/rp2040js-fast/execute-instruction.js';
 
+const FUNCTION_SIO = 5;
+
 export const RAM_START = 0x20000000;
 
 /** Flash (XIP) base — where a Pico image begins and where stage 2 runs. */
@@ -147,6 +149,8 @@ export function createRp2040jsAdapter(opts = {}) {
         board.setPin(name, 'input', false);
         break;
     }
+    if (board.readPin && rp2040.gpio[index].functionSelect === FUNCTION_SIO)
+      rp2040.gpio[index].setInputValue(board.readPin(name) === 1);
     stats.pinChangeCount++;
   }
 
@@ -158,14 +162,12 @@ export function createRp2040jsAdapter(opts = {}) {
     pin.addListener((state) => publishPin(def.index, state));
   }
 
-  /** Boundary A's digital-input leg: every pin the MCU is NOT driving
-   *  (output-enable clear) takes its level from the solved circuit —
-   *  the same rule as the 8051 and AVR adapters. */
+  /** GPIO_IN reads the pad, including when SIO drives that pad. */
   function syncInputs() {
     if (!board || !board.readPin) return;
     for (const def of Object.values(RP2040_PINS)) {
       const pin = rp2040.gpio[def.index];
-      if (pin.outputEnable) continue;
+      if (pin.outputEnable && pin.functionSelect !== FUNCTION_SIO) continue;
       pin.setInputValue(board.readPin(`GP${def.index}`) === 1);
     }
   }

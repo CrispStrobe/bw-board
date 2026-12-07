@@ -150,6 +150,25 @@ test('removing the reset pad pulldown publishes a high-impedance input', () => {
   ]);
 });
 
+test('SIO input reads the solved pad immediately after driving it', () => {
+  const a = createRp2040jsAdapter();
+  const b = stubBoard();
+  let forcedLow = false;
+  b.readPin = name => forcedLow ? 0 : Number(b.calls.findLast(c => c.name === name)?.high || false);
+  a.attachBoard(b);
+  const gpio = a.rp2040;
+  const mask = 1 << 4;
+  gpio.writeUint32(0x4001c014, 0x72); // GP4, input receiver enabled
+  gpio.writeUint32(0x40014024, 5); // GP4 function SIO
+  gpio.writeUint32(0xd0000024, mask); // output enable
+  gpio.writeUint32(0xd0000014, mask); // drive high
+  assert.equal(gpio.readUint32(0xd0000004) & mask, mask);
+  forcedLow = true;
+  a.syncInputs();
+  assert.equal(gpio.readUint32(0xd0000004) & mask, 0);
+  assert.equal(gpio.readUint32(0xd0000010) & mask, mask, 'output latch remains high');
+});
+
 test('attachBoard publishes every header pin in an input mode at reset', () => {
   const a = createRp2040jsAdapter();
   const b = stubBoard();
