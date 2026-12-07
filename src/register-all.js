@@ -63,7 +63,7 @@ import { registerFmIfParts } from './devices/fm-if-parts.js';
 import { registerOpticalParts } from './devices/optical-parts.js';
 import { registerDualGateParts } from './devices/dual-gate-parts.js';
 import { registerMPU6050 } from './devices/mpu6050.js';
-import { registerSSD1306 } from './devices/ssd1306.js';
+import { registerSSD1306, registerSH1106 } from './devices/ssd1306.js';
 import { registerUartFrame } from './devices/uart-frame.js';
 import { registerSAP1Chips } from './devices/sap1-chips.js';
 import { registerMCP4725 } from './devices/mcp4725.js';
@@ -137,6 +137,7 @@ export function registerAllDevices() {
   registerDualGateParts();
   registerMPU6050();
   registerSSD1306();
+  registerSH1106();
   registerUartFrame();
   registerSAP1Chips();
   registerMCP4725();

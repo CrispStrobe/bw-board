@@ -116,38 +116,34 @@ function freshState () {
 }
 
 export function registerSSD1306() {
+    registerOledI2c('ssd1306');
+}
 
-    registerDevice('ssd1306', {
+export function registerSH1106() {
+    registerOledI2c('sh1106');
+}
+
+const SH1106_RAM_WIDTH = 132;
+
+function registerOledI2c(kind) {
+    registerDevice(kind, {
         terminals: ['vcc', 'gnd', 'sda', 'scl'],
 
         init(part) {
-            const state = {
-                drives: { sda: { vTh: 0, rTh: R_OFF } },
-                fb: new Uint8Array(PAGES * WIDTH),          // the GDDRAM
-                displayOn: false,
-                contrast: 0x7f,
-                inverted: false,
-                entireOn: false,
-                addrMode: 0x02,                              // page mode (power-on default)
-                col: 0, page: 0,
-                colStart: 0, colEnd: 127,
-                pageStart: 0, pageEnd: 7,
-                segRemap: false,
-                comScanDir: 0,                               // 0 = normal, 1 = remapped
-                muxRatio: 63,
-                displayOffset: 0,
-                startLine: 0,
-                chargePump: false,
-                _ctrl: -1,                                   // pending control byte
-                _cmdState: 'idle',                           // multi-byte command state
-                _cmdBuf: [],
-                _dataStream: false,
-            };
+            const state = freshState();
+            if (kind === 'sh1106') {
+                // A common 128-pixel panel is centered over the 132-column RAM.
+                const offset = part.params?.columnOffset ?? 2;
+                state.columnOffset = Number.isInteger(offset) && offset >= 0 && offset <= 4 ? offset : 2;
+                state.ram = new Uint8Array(PAGES * SH1106_RAM_WIDTH);
+                state.chargePump = true;
+                state.contrast = 0x80;
+            }
 
             const handlers = {
                 onAddress: (a7, rw) => {
                     const addr = part.params?.address ?? 0x3c;
-                    const mine = a7 === addr;
+                    const mine = a7 === addr && (kind === 'ssd1306' || rw === 0);
                     if (mine && rw === 0) {
                         state._dataStream = false;
                         state._ctrl = -1;
@@ -213,6 +209,7 @@ export function registerSSD1306() {
             switch (verb) {
                 case 'clear':
                     state.fb.fill(0);
+                    state.ram?.fill(0);
                     state._tRow = 0; state._tCol = 0;
                     state.displayOn = true;
                     return true;
@@ -258,6 +255,7 @@ function setPx(s, x, y, on) {
     const i = (y >> 3) * WIDTH + x;
     const bit = 1 << (y & 7);
     s.fb[i] = on ? (s.fb[i] | bit) : (s.fb[i] & ~bit);
+    if (s.ram) s.ram[(y >> 3) * SH1106_RAM_WIDTH + s.columnOffset + x] = s.fb[i];
 }
 
 /** 8×8 funscii glyphs on a 16×8 text-cell grid; wraps, scroll-free. */
@@ -282,6 +280,17 @@ function drawText(s, text) {
 
 // ─── Data write into GDDRAM ────────────────────────────────────────
 function writeData(s, byte) {
+    if (s.ram) {
+        // SH1106 only advances the column. Its four hidden columns still
+        // exist in RAM and do not consume visible framebuffer pixels.
+        const x = s.col - s.columnOffset;
+        if (s.col < SH1106_RAM_WIDTH) {
+            s.ram[s.page * SH1106_RAM_WIDTH + s.col] = byte;
+            if (x >= 0 && x < WIDTH) s.fb[s.page * WIDTH + x] = byte;
+        }
+        if (s.col < SH1106_RAM_WIDTH - 1) s.col++;
+        return;
+    }
     s.fb[s.page * WIDTH + s.col] = byte;
     advanceCursor(s);
 }
@@ -316,6 +325,10 @@ function handleCmd(s, b) {
     if (s._cmdState !== 'idle') {
         s._cmdBuf.push(b);
         switch (s._cmdState) {
+            case 'dcDcControl':
+                if (!s.displayOn && (b === 0x8a || b === 0x8b)) s.chargePump = b === 0x8b;
+                s._cmdState = 'idle';
+                return;
             case 'contrast':
                 s.contrast = b;
                 s._cmdState = 'idle';
@@ -363,6 +376,16 @@ function handleCmd(s, b) {
                 s._cmdState = 'idle';
                 return;
         }
+    }
+
+    // SH1106 uses page addressing and an independent DC-DC command.
+    if (s.ram) {
+        if (b === 0xad) {
+            s._cmdState = 'dcDcControl';
+            s._cmdBuf = [];
+            return;
+        }
+        if ([0x20, 0x21, 0x22, 0x26, 0x27, 0x29, 0x2a, 0x8d].includes(b)) return;
     }
 
     // Single-byte commands and multi-byte command starters.
