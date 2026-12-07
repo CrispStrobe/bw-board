@@ -109,12 +109,9 @@ describe('BMP280', () => {
         // = 0b001_001_01 = 0x25
         writeReg(0x76, 0xf4, 0x25);
 
-        // Temperature: 25°C → raw = 25 × 5120 = 128000
-        // 20-bit shifted: 128000 << 4 = 2048000 = 0x1F4000
-        // MSB=0x1F, LSB=0x40, XLSB=0x00
         const [msb, lsb, xlsb] = readRegs(0x76, 0xfa, 3);
         const raw20 = ((msb << 16) | (lsb << 8) | xlsb) >> 4;
-        const tempBack = raw20 / 5120;
+        const tempBack = (raw20 - 320000) / 5120;
         assert.ok(Math.abs(tempBack - 25) < 0.1,
             `25°C round-trips: got ${tempBack}`);
     });
@@ -129,8 +126,7 @@ describe('BMP280', () => {
 
         const [msb, lsb, xlsb] = readRegs(0x76, 0xf7, 3);
         const raw20 = ((msb << 16) | (lsb << 8) | xlsb) >> 4;
-        // raw = pressure * 2.56 = 101325 * 2.56 ≈ 259392
-        const pressBack = raw20 / 2.56;
+        const pressBack = (1048576 - raw20) * 6250 / 32768;
         assert.ok(Math.abs(pressBack - 101325) < 10,
             `101325 Pa round-trips: got ${pressBack}`);
     });
@@ -261,15 +257,12 @@ describe('BH1750', () => {
         handlers.onAddress(0x23, 0);
         handlers.onWriteByte(0x10);         // continuous H-res
 
-        // Read: raw = 500 / 1.2 ≈ 417 = 0x01A1
         handlers.onAddress(0x23, 1);
         const h = handlers.onReadByte();
         const l = handlers.onReadByte();
         const raw = (h << 8) | l;
-        // Oracle: round(500 / 1.2) = 417
-        assert.equal(raw, 417, 'raw = round(500/1.2) = 417');
-        // Back to lux: 417 * 1.2 = 500.4 ≈ 500
-        const luxBack = raw * 1.2;
+        assert.equal(raw, 600);
+        const luxBack = raw / 1.2;
         assert.ok(Math.abs(luxBack - 500) < 1, `500 lux round-trips: got ${luxBack}`);
     });
 
@@ -282,8 +275,7 @@ describe('BH1750', () => {
         const h = handlers.onReadByte();
         const l = handlers.onReadByte();
         const raw = (h << 8) | l;
-        // Oracle: round(100 / 0.6) = 167
-        assert.equal(raw, 167, 'Mode2 raw = round(100/0.6) = 167');
+        assert.equal(raw, 240);
     });
 
     it('reset clears measurement mode', () => {

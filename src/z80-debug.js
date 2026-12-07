@@ -85,7 +85,21 @@ export function createZ80DebugTarget(adapter, opts = {}) {
   const haltListeners = [];
   const breakpoints = new Map();
   let nextBpId = 1;
-  const halt = (info) => { runState = 'halted'; for (const cb of haltListeners) cb(info); };
+  // Leaving a code breakpoint: the check runs before the instruction at the
+  // breakpoint executes, so Run or Step issued while stopped ON a breakpoint
+  // re-hit it at once and retired nothing (the bug #851 fixed on RISC-V and
+  // ESP8266). run()/step() exempt the halt address once, for the first
+  // instruction only; reaching it again later (the next pass of a loop)
+  // halts as before.
+  let haltPc = null;
+  let leavePc = null;
+  const armLeave = () => { leavePc = haltPc !== null && haltPc === cpu.pc ? haltPc : null; };
+  const halt = (info) => {
+    runState = 'halted';
+    haltPc = cpu.pc;
+    leavePc = null;
+    for (const cb of haltListeners) cb(info);
+  };
 
   // Write watchpoints trap TRUE writes by wrapping the core's write
   // callback (installed only while a watch exists) — emu8051 parity.
@@ -371,13 +385,14 @@ export function createZ80DebugTarget(adapter, opts = {}) {
       if (writeWatches.delete(id)) syncWriteTrap();
     },
 
-    run() { runState = 'running'; pendingStep = null; },
+    run() { runState = 'running'; pendingStep = null; armLeave(); },
 
     /** The session's pause verb: stop executing NOW and tell the
      *  halt listeners why — same contract as a breakpoint hit. */
     halt() { halt({ cause: 'pause' }); },
 
     step(kind, count = 1) {
+      if (kind !== 'cycle') armLeave();
       if (kind === 'insn') {
         runState = 'running';
         pendingStep = { kind: 'insn', remaining: count };
@@ -418,7 +433,7 @@ export function createZ80DebugTarget(adapter, opts = {}) {
       const deadline = machine.tMs + budgetNs / 1e6;
       while (machine.tMs < deadline) {
         for (const [id, bp] of breakpoints) {
-          if (bp.addr === cpu.pc) { halt({ cause: 'breakpoint', bp: id }); return 'halted'; }
+          if (bp.addr === cpu.pc && cpu.pc !== leavePc) { halt({ cause: 'breakpoint', bp: id }); return 'halted'; }
         }
         if (pendingStep) {
           if (pendingStep.kind === 'insn' && pendingStep.remaining <= 0) { halt({ cause: 'step' }); return 'halted'; }
@@ -430,6 +445,7 @@ export function createZ80DebugTarget(adapter, opts = {}) {
           }
         }
         machine.step();
+        leavePc = null; // the exemption covers the first instruction only
         if (watchHit) {
           const hit = watchHit;
           watchHit = null;

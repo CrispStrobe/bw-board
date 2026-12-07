@@ -78,17 +78,15 @@ function i2cUpdate(state, read, vcc) {
 //   0xF5  config    t_sb[7:5] filter[4:2] spi3w_en[0]
 //   0xF7..0xFC  press_msb..temp_xlsb (6 bytes, 20-bit each)
 //
-// Compensation: bypassed — we compute raw register values that, when
-// passed through the standard compensation with our built-in trimming
-// params, yield the user's requested temperature/pressure. The trim
-// registers (0x88–0xA1) hold values that make the identity compensation
-// work: dig_T1=0, dig_T2=1<<14 (16384), dig_T3=0 for temperature;
-// dig_P1=0, dig_P2=1<<14, dig_P3..P9=0 for pressure. This gives:
-//   t_fine = (adc_T >> 4) * dig_T2 >> 10 = (adc_T >> 4) * 16 = adc_T
-//   T = t_fine / 5120  →  adc_T = T_celsius * 5120  (20-bit raw)
-//   P_raw maps similarly through the identity trim.
-// This means the face/test can just read the human params from
-// getDeviceState without needing the compensation algorithm.
+// Synthetic signed-temperature and pressure trims have a linear inverse.
+// This lets a standard host driver use the ordinary compensation formulas.
+function bmpReset(regs) {
+    regs.fill(0);
+    regs[0xd0] = 0x58;
+    regs[0x88] = 0x20; regs[0x89] = 0x4e; // T1 = 20000
+    regs[0x8b] = 0x40;                    // T2 = 16384
+    regs[0x8f] = 0x80;                    // P1 = 32768
+}
 
 function registerBMP280() {
     registerDevice('bmp280', {
@@ -102,16 +100,7 @@ function registerBMP280() {
 
         init(part) {
             const regs = new Uint8Array(256);
-            // Chip ID
-            regs[0xd0] = 0x58;
-            // ctrl_meas: sleep mode (mode=00), osrs_t=0, osrs_p=0
-            regs[0xf4] = 0x00;
-            // Trimming registers for identity compensation:
-            // dig_T1 (0x88-0x89) = 0 (unsigned 16-bit LE)
-            // dig_T2 (0x8A-0x8B) = 16384 (signed 16-bit LE) → raw/5120 = °C
-            regs[0x8a] = 0x00; regs[0x8b] = 0x40; // 16384 LE = 0x4000
-            // dig_T3 (0x8C-0x8D) = 0
-            // dig_P1..P9 (0x8E-0xA1): leave as 0 (identity)
+            bmpReset(regs);
 
             const state = {
                 drives: { sda: { vTh: 0, rTh: R_OFF } },
@@ -173,38 +162,28 @@ function readBmpReg(part, state, reg) {
     switch (reg) {
         case 0xd0: return 0x58;                     // chip_id
         case 0xf3: return 0x00;                     // status: idle
-        // Temperature raw: adc_T = T * 5120, stored as 20-bit in 3 bytes
         case 0xfa: case 0xfb: case 0xfc: {
-            if (!measuring) return 0x80;             // power-on reset value
-            const t = ambient(part, 'temperature', 25);
-            const raw = Math.round(t * 5120);
-            const r20 = Math.max(0, Math.min(0xfffff, raw)) << 4;
-            if (reg === 0xfa) return (r20 >> 16) & 0xff;
-            if (reg === 0xfb) return (r20 >> 8) & 0xff;
-            return r20 & 0xff;
+            const raw = measuring ? Math.round(320000 + ambient(part, 'temperature', 25) * 5120) : 0x80000;
+            return bmpRawByte(raw, reg - 0xfa);
         }
-        // Pressure raw: similar identity mapping
-        // adc_P = Pa * 256 / 100 = Pa * 2.56, stored as 20-bit
         case 0xf7: case 0xf8: case 0xf9: {
-            if (!measuring) return 0x80;
-            const p = ambient(part, 'pressure', 101325);
-            const raw = Math.round(p * 2.56);
-            const r20 = Math.max(0, Math.min(0xfffff, raw)) << 4;
-            if (reg === 0xf7) return (r20 >> 16) & 0xff;
-            if (reg === 0xf8) return (r20 >> 8) & 0xff;
-            return r20 & 0xff;
+            const raw = measuring ? Math.round(1048576 - ambient(part, 'pressure', 101325) * 32768 / 6250) : 0x80000;
+            return bmpRawByte(raw, reg - 0xf7);
         }
         default: return state.regs[reg] ?? 0;
     }
+}
+
+function bmpRawByte(raw, offset) {
+    const packed = Math.max(0, Math.min(0xfffff, raw)) << 4;
+    return (packed >> (16 - 8 * offset)) & 0xff;
 }
 
 function writeBmpReg(state, reg, v) {
     switch (reg) {
         case 0xe0:                                  // reset
             if (v === 0xb6) {
-                state.regs.fill(0);
-                state.regs[0xd0] = 0x58;
-                state.regs[0x8a] = 0x00; state.regs[0x8b] = 0x40;
+                bmpReset(state.regs);
                 state.ptr = 0;
             }
             break;
@@ -413,8 +392,8 @@ function writeTcsReg(state, reg, v) {
 //   0x23  One-Time L-Resolution Mode
 //   0x07  Reset
 //
-// Read returns 2 bytes (MSB first): raw = lux / 1.2 in normal mode,
-// raw = lux / 0.6 in Mode2.
+// Read returns 2 bytes (MSB first): raw = lux * 1.2 in normal mode,
+// raw = lux * 2.4 in Mode2.
 
 function registerBH1750() {
     registerDevice('bh1750', {
@@ -432,7 +411,8 @@ function registerBH1750() {
 
             state._i2c = createI2CSlave({
                 onAddress: (a7, rw) => {
-                    const addr = part.params?.addr === 'high' ? 0x5c : 0x23;
+                    const high = part.params?.addr == null ? state._addrHigh : part.params.addr === 'high';
+                    const addr = high ? 0x5c : 0x23;
                     const mine = a7 === addr;
                     if (mine && rw === 1) state._readIdx = 0;
                     return mine;
@@ -444,10 +424,8 @@ function registerBH1750() {
                 onReadByte: () => {
                     const lux = ambient(part, 'lux', 0);
                     state.lux = lux;
-                    // Mode2 has 0.5 lx resolution (divide by 0.6)
                     const isMode2 = state._mode === 0x11 || state._mode === 0x21;
-                    const divisor = isMode2 ? 0.6 : 1.2;
-                    const raw = Math.max(0, Math.min(65535, Math.round(lux / divisor)));
+                    const raw = Math.max(0, Math.min(65535, Math.round(lux * (isMode2 ? 2.4 : 1.2))));
                     const byte = state._readIdx === 0 ? (raw >> 8) & 0xff : raw & 0xff;
                     state._readIdx = (state._readIdx + 1) & 1;
                     return state._powerOn && state._mode ? byte : 0;
@@ -458,7 +436,9 @@ function registerBH1750() {
 
         update(part, state, read) {
             state.lux = ambient(part, 'lux', 0);
-            return i2cUpdate(state, read, read('vcc'));
+            const vcc = read('vcc');
+            state._addrHigh = vcc > 0 && read('addr') > vcc * 0.7;
+            return i2cUpdate(state, read, vcc);
         },
     });
 }
