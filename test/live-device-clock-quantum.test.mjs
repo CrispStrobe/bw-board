@@ -287,6 +287,35 @@ test('already skipped device history stays refused without clearing failure stat
   } finally { unregisterDevice('test_live_runaway_1ns'); }
 });
 
+test('a switch correction is staged for reset without re-solving failed transient history', () => {
+  const b = new BoardImpl(5);
+  b.setNetlist([
+    {id: 'V', kind: 'vcc', params: {}, terminals: ['vcc']},
+    {id: 'G', kind: 'gnd', params: {}, terminals: ['gnd']},
+    {id: 'S', kind: 'switch', params: {}, terminals: ['a', 'b']},
+    {id: 'R', kind: 'resistor', params: {ohms: 1000}, terminals: ['a', 'b']}
+  ], [net('supply', ['V', 'vcc'], ['S', 'a']), net('out', ['S', 'b'], ['R', 'a']),
+    net('ground', ['G', 'gnd'], ['R', 'b'])]);
+  b.setPower(true);
+  assert.ok(Math.abs(b.nodeVoltage('out')) < 0.01);
+
+  const failure = {code: 'transient-solve-not-converged', stage: 'trap', timeSec: 0};
+  b._transientAccuracyUnmet = failure;
+  const changes = [];
+  b.onChange(event => { if (event.type === 'control') changes.push(event.detail); });
+  b.setControl('S', 1);
+
+  assert.deepEqual(changes, [{partId: 'S', value: 1}]);
+  assert.deepEqual(b.transientAnalysisStatus().failure, failure);
+  assert.ok(Math.abs(b.nodeVoltage('out')) < 0.01, 'the failed history did not produce a new voltage');
+  assert.throws(() => b.advanceToLive(1000n), /failed transient history/);
+
+  b.reset();
+  assert.equal(b.transientAnalysisStatus().failure, null);
+  assert.ok(b.advanceToLive(1000n).completed);
+  assert.ok(b.nodeVoltage('out') > 4.9, 'reset uses the corrected switch position');
+});
+
 for(const nested of ['ordinary','live']) test(`caught ${nested} listener reentry stops the outer quantum`,()=>{
   const b=new BoardImpl(5);let caught;
   const observer=()=>{
