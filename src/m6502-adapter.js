@@ -4,14 +4,8 @@
  * pin edges as `board.setPin(name, mode, driveHigh)`, time as
  * `board.advanceTo(tNs)`.
  *
- * The machine's onPinChange hook fires for every VIA output-pin edge;
- * the adapter translates those to board.setPin calls. VIA pins are
- * push-pull outputs when DDR-driven (the only kind onPinChange reports),
- * so mode is always 'pushpull'.
- *
- * Input pins (buttons, sensors) sync from the board on each advanceNs:
- * board.readPin('via1.PA3') → via.setInput('a', 3, level). Only pins
- * whose DDR bit is clear are read back.
+ * VIA direction changes release pins into high impedance. Reads sample
+ * the solved input at the CPU's port-read cycle, including during I²C.
  *
  * PS/2 keyboard: when attachBoard detects a 'ps2' part wired to a VIA,
  * it bridges the board device's PS2Keyboard to the machine VIA via
@@ -41,16 +35,39 @@ export function createM6502Adapter(opts = {}) {
   let unloggedBoardInputs = false;
   const stats = { pinChangeCount: 0, advanceToCount: 0 };
   let serialListener = null;
+  const ps2InputPorts = new Set();
+
+  function publishPin(pin, mode, high, tMs) {
+    if (!board) return;
+    if (board.advanceTo) board.advanceTo(BigInt(Math.round(tMs * 1e6)));
+    board.setPin(pin, mode, high);
+    stats.pinChangeCount++;
+  }
+
+  function samplePort(via, name, port, ddr) {
+    const prefix = `${name}.P${port.toUpperCase()}`;
+    if (ps2InputPorts.has(prefix)) return;
+    if (port === 'a' && config.serial?.kind === 'via-bitbang' && config.serial.chip === name)
+      ddr |= 1 << config.serial.rxBit;
+    for (let bit = 0; bit < 8; bit++) {
+      if (ddr & (1 << bit)) continue;
+      const level = board.readPin(prefix + bit);
+      via.setInput(port, bit, level);
+    }
+  }
 
   const machine = new M6502Machine(config, {
     onPinChange(pin, level, tMs) {
-      if (!board) return;
-      // Time first, edge second — the invariant every adapter keeps.
-      if (board.advanceTo) {
-        board.advanceTo(BigInt(Math.round(tMs * 1e6))); // ms → ns
-      }
-      board.setPin(pin, 'pushpull', !!level);
-      stats.pinChangeCount++;
+      publishPin(pin, 'pushpull', !!level, tMs);
+    },
+    onPinRelease(pin, tMs) {
+      publishPin(pin, 'input', false, tMs);
+    },
+    onViaRead(name, port, ddr, tMs) {
+      if (!board?.readPin || ddr === 0xff) return;
+      const now = BigInt(Math.round(tMs * 1e6));
+      if (!board.dueDeviceDeadline || board.dueDeviceDeadline(now)) board.advanceTo?.(now);
+      samplePort(machine.chips[name], name, port, ddr);
     },
     onSerial(byte, tMs) {
       if (serialListener) serialListener(byte);
@@ -63,21 +80,14 @@ export function createM6502Adapter(opts = {}) {
   if (opts.resetLo != null) machine.mem[0xfffc] = opts.resetLo;
   if (opts.resetHi != null) machine.mem[0xfffd] = opts.resetHi;
 
-  /** Sync input pins: board → VIA. Only pins with DDR clear (inputs). */
   function syncInputs() {
-    if (!board || !board.readPin) return;
+    if (!board?.readPin) return;
     for (const c of config.chips) {
       if (c.kind !== 'via') continue;
       const via = machine.chips[c.name];
       if (!via) continue;
-      for (const [port, ddr] of [['a', via.ddra], ['b', via.ddrb]]) {
-        for (let bit = 0; bit < 8; bit++) {
-          if (ddr & (1 << bit)) continue; // output — driven by VIA
-          const pin = `${c.name}.P${port.toUpperCase()}${bit}`;
-          const level = board.readPin(pin);
-          via.setInput(port, bit, level);
-        }
-      }
+      samplePort(via, c.name, 'a', via.ddra);
+      samplePort(via, c.name, 'b', via.ddrb);
     }
   }
 
@@ -141,6 +151,7 @@ export function createM6502Adapter(opts = {}) {
       const via = machine.chips[chipEntry.name];
       if (!via) continue;
 
+      ps2InputPorts.add(`${chipEntry.name}.P${port.toUpperCase()}`);
       const cap = ps2OnVia(state._kbd, via, { port, control });
       machine.attachDevice(`ps2_${part.id}`, cap);
     }
@@ -177,6 +188,7 @@ export function createM6502Adapter(opts = {}) {
 
     attachBoard(b) {
       board = b;
+      ps2InputPorts.clear();
       // A board with readPin means syncInputs samples input nets that never pass
       // through the debug target, so nothing logs them. Recorded where the fact
       // is created; the target surfaces it via replayRefusalReasons().

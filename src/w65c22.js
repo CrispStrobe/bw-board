@@ -30,6 +30,7 @@ const CA2 = 0x01, CA1 = 0x02, SR = 0x04, CB2 = 0x08, CB1 = 0x10, T2 = 0x20, T1 =
 export class W65C22 {
     /**
      * @param {{ onPortChange?: (port: 'a'|'b', value: number, ddr: number) => void,
+     *           onPortRead?: (port: 'a'|'b', ddr: number) => void,
      *           onIrqChange?: (asserted: boolean) => void }} [hooks]
      */
     constructor(hooks = {}) {
@@ -73,9 +74,11 @@ export class W65C22 {
     read(reg) {
         switch (reg & 0x0f) {
             case 0x0: // IRB: output bits read ORB, input bits read pins
+                this.hooks.onPortRead?.('b', this.ddrb);
                 if ((this.pcr & 0xe0) !== 0x20) this._clearIfr(CB1 | CB2); else this._clearIfr(CB1);
                 return (this._pbOut() & this.ddrb) | (this.inB & ~this.ddrb);
             case 0x1: // IRA: reads the pins themselves
+                this.hooks.onPortRead?.('a', this.ddra);
                 if ((this.pcr & 0x0e) !== 0x02) this._clearIfr(CA1 | CA2); else this._clearIfr(CA1);
                 // CA2 pulse-output mode (PCR bits 3-1 = 101): every IRA
                 // read emits one low pulse on CA2 — the datasheet's read
@@ -106,6 +109,7 @@ export class W65C22 {
             case 0xd: return (this.ifr & 0x7f) | ((this.ifr & this.ier & 0x7f) ? 0x80 : 0);
             case 0xe: return this.ier | 0x80;
             case 0xf: // IRA no-handshake: same pins, no IFR clear, no CA2 pulse
+                this.hooks.onPortRead?.('a', this.ddra);
                 return (this.ora & this.ddra) | (this.inA & ~this.ddra);
             default: // 0xf: ORA without handshake — no flag clearing
                 return (this.ora & this.ddra) | (this.inA & ~this.ddra);

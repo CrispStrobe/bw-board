@@ -244,6 +244,7 @@ export class M6502Machine {
             if (c.kind === 'via') {
                 chip = new W65C22({
                     onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
+                    onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
                     // CA2 read-handshake pulse → any SD card clocked the
                     // Bad Apple way (sck: 'ca2') gets one SPI clock per
                     // LDA PORTA.
@@ -318,6 +319,7 @@ export class M6502Machine {
                 // contract; the extractor pins RS0B to A7 to match).
                 chip = new M6532({
                     onPortChange: (port, value, ddr) => this._portChange(c.name, port, value, ddr),
+                    onPortRead: (port, ddr) => this.hooks.onViaRead?.(c.name, port, ddr, this.tMs),
                 });
             } else if (c.kind === 'acia6850') {
                 // The Motorola-bus ACIA on a 6502 bus — memory-mapped
@@ -545,15 +547,21 @@ export class M6502Machine {
             }
             bb.txLevel = level;
         }
-        if (!this.hooks.onPinChange) return;
+        if (!this.hooks.onPinChange && !this.hooks.onPinRelease) return;
         for (let bit = 0; bit < 8; bit++) {
             const mask = 1 << bit;
-            if (!(ddr & mask)) continue; // only driven pins produce edges
             const pin = `${chipName}.P${port.toUpperCase()}${bit}`;
+            if (!(ddr & mask)) {
+                if (this._pinLevels[pin] !== undefined) {
+                    delete this._pinLevels[pin];
+                    this.hooks.onPinRelease?.(pin, this.tMs);
+                }
+                continue;
+            }
             const level = value & mask ? 1 : 0;
             if (this._pinLevels[pin] !== level) {
                 this._pinLevels[pin] = level;
-                this.hooks.onPinChange(pin, level, this.tMs);
+                this.hooks.onPinChange?.(pin, level, this.tMs);
             }
         }
     }

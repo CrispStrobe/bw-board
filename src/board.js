@@ -1723,21 +1723,24 @@ export class BoardImpl {
     if (this._fastNetCache.has(pinLower)) return this._fastNetCache.get(pinLower);
     let info = null;
     resolve: {
-      // The pin's home: the MCU body or a gpioFollowsPinStates device.
-      let homePart = null;
-      let homeTerminal = null;
-      for (const part of this.parts) {
-        const model = getDevice(part.kind);
-        const isSurface = part.kind === 'mcu' || (model && model.gpioFollowsPinStates);
-        if (!isSurface) continue;
-        for (const t of part.terminals) {
-          if (String(t).toLowerCase() === pinLower) {
-            homePart = part;
-            homeTerminal = String(t);
-            break;
+      // Qualified adapter pins resolve directly to their own chip surface.
+      const qualified = this._resolveQualified(pinLower);
+      let homePart = qualified ? this.partMap.get(qualified.partId) : null;
+      let homeTerminal = qualified?.terminal;
+      if (qualified && homePart?.kind !== 'w65c22') break resolve;
+      if (!qualified) {
+        for (const part of this.parts) {
+          const model = getDevice(part.kind);
+          if (part.kind !== 'mcu' && !model?.gpioFollowsPinStates) continue;
+          for (const terminal of part.terminals) {
+            if (String(terminal).toLowerCase() === pinLower) {
+              homePart = part;
+              homeTerminal = String(terminal);
+              break;
+            }
           }
+          if (homePart) break;
         }
-        if (homePart) break;
       }
       if (!homePart) break resolve;
       const netId = this._netForTerminal(homePart.id, homeTerminal);
