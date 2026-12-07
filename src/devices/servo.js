@@ -91,7 +91,6 @@ export function registerServo() {
 
       // Edge detection
       const isHigh = vSignal > threshold;
-      let angleChanged = false;
 
       if (isHigh && !state._signalHigh) {
         // Rising edge
@@ -105,10 +104,7 @@ export function registerServo() {
           const frac = (pulseUs - minPulseUs) / (maxPulseUs - minPulseUs);
           const newTarget = Math.max(0, Math.min(maxAngle, frac * maxAngle));
           state.signal = 'pulse';
-          if (Math.abs(newTarget - state.targetAngle) > 0.1) {
-            state.targetAngle = newTarget;
-            angleChanged = true;
-          }
+          if (Math.abs(newTarget - state.targetAngle) > 0.1) state.targetAngle = newTarget;
         }
       }
       state._signalHigh = isHigh;
@@ -121,13 +117,14 @@ export function registerServo() {
           const maxStep = slewRate * dtSec;
           if (Math.abs(diff) > 0.01) {
             state.actualAngle += Math.sign(diff) * Math.min(Math.abs(diff), maxStep);
-            angleChanged = true;
           }
         }
       }
       state._lastTNs = tNs;
 
-      return angleChanged;
+      // Decoding PWM and moving the horn change observable angle state.
+      // This model stamps nothing, so neither should restart transient integration.
+      return false;
     },
   });
 }
