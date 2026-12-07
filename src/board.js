@@ -4046,7 +4046,9 @@ export class BoardImpl {
     this._scheduleBounce(partId, prev, value);
     // A field probe's knob is a hand moving: it starts now (src/fields.js).
     this._fields?.onControl(partId, value, Number(this.timeNs) / 1e9);
-    this._solveForUserAction();
+    // Keep the new setting for reset. Re-solving a failed transient here
+    // uses invalid history and can stall the editor while fixing a switch.
+    if (!this._transientAccuracyUnmet) this._solveForUserAction();
     this._notifyChange('control', { partId, value });
   }
 
