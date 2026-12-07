@@ -139,6 +139,17 @@ test('determinism: two identical runs publish identical edge sequences', () => {
   assert.equal(run(), run());
 });
 
+test('removing the reset pad pulldown publishes a high-impedance input', () => {
+  const a = createRp2040jsAdapter();
+  const b = stubBoard();
+  a.attachBoard(b);
+  a.rp2040.writeUint32(0x4001c014, 0x72); // GP4, reset pad value without PDE
+  assert.deepEqual(b.calls.filter(c => c.name === 'GP4'), [
+    { name: 'GP4', mode: 'input-pulldown', high: false },
+    { name: 'GP4', mode: 'input', high: false },
+  ]);
+});
+
 test('attachBoard publishes every header pin in an input mode at reset', () => {
   const a = createRp2040jsAdapter();
   const b = stubBoard();

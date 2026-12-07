@@ -151,7 +151,11 @@ export function createRp2040jsAdapter(opts = {}) {
   }
 
   for (const def of Object.values(RP2040_PINS)) {
-    rp2040.gpio[def.index].addListener((state) => publishPin(def.index, state));
+    const pin = rp2040.gpio[def.index];
+    // rp2040js caches the input state before assigning the reset pad pulls.
+    // Synchronize its change detector with the state attachBoard publishes.
+    pin.checkForUpdates();
+    pin.addListener((state) => publishPin(def.index, state));
   }
 
   /** Boundary A's digital-input leg: every pin the MCU is NOT driving
