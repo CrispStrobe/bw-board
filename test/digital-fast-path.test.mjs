@@ -97,6 +97,49 @@ describe('digital fast path', () => {
         assert.equal(r.board.nodeVoltage('nsda'), 5, 'nodeVoltage sees the same level');
     });
 
+    it('does not raise a released I²C line without a pull-up', () => {
+        const {board, scl, sda} = rig();
+        board.setNetlist([V, G,
+            {id: 'U1', kind: 'ssd1306', params: {}, terminals: ['vcc', 'gnd', 'sda', 'scl']},
+            {id: 'MCU', kind: 'mcu', params: {}, terminals: ['P1.0', 'P1.1']}
+        ], [
+            net('nv', ['VCC', 'vcc'], ['U1', 'vcc']),
+            net('ng', ['GND', 'gnd'], ['U1', 'gnd']),
+            net('nscl', ['MCU', 'P1.0'], ['U1', 'scl']),
+            net('nsda', ['MCU', 'P1.1'], ['U1', 'sda'])
+        ]);
+        scl(true);
+        sda(true);
+        assert.equal(board.readPin('P1.0'), 0);
+        assert.equal(board.readPin('P1.1'), 0);
+    });
+
+    it('settles parallel LCD pins when the fast I²C expander latches a new byte', () => {
+        const {board, start, stop, wByte} = rig();
+        const outputs = [['p1', 'rw'], ['p2', 'e'], ['p5', 'd5']];
+        board.setNetlist([V, G,
+            {id: 'R1', kind: 'resistor', params: {ohms: 4700}, terminals: ['a', 'b']},
+            {id: 'R2', kind: 'resistor', params: {ohms: 4700}, terminals: ['a', 'b']},
+            {id: 'P', kind: 'pcf8574', params: {}, terminals: ['vcc', 'gnd', 'sda', 'scl', ...outputs.map(([pin]) => pin)]},
+            {id: 'LCD', kind: 'hd44780', params: {}, terminals: ['vdd', 'vss', ...outputs.map(([, pin]) => pin)]},
+            {id: 'MCU', kind: 'mcu', params: {}, terminals: ['P1.0', 'P1.1']}
+        ], [
+            net('nv', ['VCC', 'vcc'], ['R1', 'a'], ['R2', 'a'], ['P', 'vcc'], ['LCD', 'vdd']),
+            net('ng', ['GND', 'gnd'], ['P', 'gnd'], ['LCD', 'vss']),
+            net('nscl', ['MCU', 'P1.0'], ['R1', 'b'], ['P', 'scl']),
+            net('nsda', ['MCU', 'P1.1'], ['R2', 'b'], ['P', 'sda']),
+            ...outputs.map(([source, destination]) => net(destination, ['P', source], ['LCD', destination]))
+        ]);
+        assert.ok(board._digitalFastInfo('p1.0'), 'I²C bus qualifies for fast path');
+        for (const byte of [0x02, 0x20, 0x24, 0x20]) {
+            start();
+            assert.ok(wByte(0x40));
+            assert.ok(wByte(byte));
+            stop();
+        }
+        assert.equal(board.getDeviceState('LCD').is4Bit, true);
+    });
+
     it('an LED on the pin disqualifies the net — edges stay analog', () => {
         const r = rig([
             { id: 'D1', kind: 'led', params: {}, terminals: ['anode', 'cathode'] },

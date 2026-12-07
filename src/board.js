@@ -1657,7 +1657,7 @@ export class BoardImpl {
     const fast = this._digitalFastInfo(pin);
     if (fast) {
       this._solveDirty = true;
-      this._settleDigital();
+      if (this._settleDigital()) this._flushSolve();
       this._notifyChange('pin', { pin: asGiven, mode, driveHigh });
       return;
     }
@@ -1746,11 +1746,21 @@ export class BoardImpl {
       if (!net) break resolve;
       const feeders = [];
       const seen = new Set();
+      let i2c = false;
+      let pullupNet;
+      let otherResistance = false;
       for (const t of net.terminals) {
         if (t.part === homePart.id) continue;
         const part = this.partMap.get(t.part);
         if (!part) break resolve;
-        if (part.kind === 'resistor') continue;
+        if (part.kind === 'resistor') {
+          const other = this._netForTerminal(part.id, t.terminal === 'a' ? 'b' : 'a');
+          const source = this.nets.find(n => n.id === other);
+          const isPullup = source?.terminals.some(term => this.partMap.get(term.part)?.kind === 'vcc');
+          if (isPullup && (pullupNet === undefined || pullupNet === other)) pullupNet = other;
+          else otherResistance = true;
+          continue;
+        }
         // A digital decoder is: (a) a registered device whose state
         // carries an I2C slave (_i2c) or declares digitalFastPath, or
         // (b) a built-in shift register (74HC595 FSM). Both operate at
@@ -1761,6 +1771,7 @@ export class BoardImpl {
         // shifters) do NOT qualify even though they have update().
         const model = getDevice(part.kind);
         const st = this._deviceStates.get(part.id);
+        i2c ||= Boolean(st?._i2c && (t.terminal === 'scl' || t.terminal === 'sda'));
         const isDigitalDecoder = (st && st._i2c)
           || (model && model.digitalFastPath)
           || part.kind === 'shift_register';
@@ -1779,10 +1790,12 @@ export class BoardImpl {
         }
         break resolve; // analog consumer — edges are its signal
       }
-      if (!feeders.length) break resolve;
+      // A released I²C line is high only through a real pull-up. Let the
+      // electrical solver handle missing or competing pull-up paths.
+      if (!feeders.length || (i2c && (pullupNet === undefined || otherResistance))) break resolve;
       const homeModel = getDevice(homePart.kind);
       const vLogic = (homeModel && homeModel.vcc) ?? this.vcc;
-      info = { netId, pinLower, vLogic, feeders };
+      info = { netId, pinLower, vLogic, feeders, pullupNet: i2c ? pullupNet : undefined };
       if (!this._fastNets) this._fastNets = new Map();
       this._fastNets.set(netId, info);
     }
@@ -1817,7 +1830,9 @@ export class BoardImpl {
         consider(st.drives[term]);
       }
     }
-    return best ? best.vTh : info.vLogic;
+    if (best) return best.vTh;
+    if (info.pullupNet !== undefined) return this.nodeVoltages.get(info.pullupNet) ?? 0;
+    return info.vLogic;
   }
 
   /**
@@ -1829,7 +1844,8 @@ export class BoardImpl {
    * iteration publishes the new bus level for the master to read.
    */
   _settleDigital() {
-    if (!this._fastNets || this._fastNets.size === 0) return;
+    if (!this._fastNets || this._fastNets.size === 0) return false;
+    let expanderOutputsChanged = false;
     for (let round = 0; round < 8; round++) {
       let changed = false;
       for (const [netId, info] of this._fastNets) {
@@ -1868,10 +1884,16 @@ export class BoardImpl {
             const n = f.terminalNets.get(t1);
             return Boolean(n) && n === f.terminalNets.get(t2);
           };
+          const previousPort = f.part.kind === 'pcf8574' ? state.outputReg : undefined;
           model.update(f.part, state, read, this.timeNs);
+          // Keep the expander’s pulse visible on downstream nets, for example
+          // when its E output clocks a separate parallel HD44780.
+          if (previousPort !== undefined && state.outputReg !== previousPort)
+            expanderOutputsChanged = true;
         }
       }
     }
+    return expanderOutputsChanged;
   }
 
   /** Settle one shift register from the digital overlay — the same FSM
