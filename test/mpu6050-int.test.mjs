@@ -29,15 +29,18 @@ function rig() {
     { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
     { id: 'MCU', kind: 'mcu', params: {}, terminals: ['sda', 'scl'] },
     { id: 'RP', kind: 'resistor', params: { ohms: 4700 }, terminals: ['a', 'b'] },
+    { id: 'R_SDA', kind: 'resistor', params: { ohms: 4700 }, terminals: ['a', 'b'] },
+    { id: 'R_SCL', kind: 'resistor', params: { ohms: 4700 }, terminals: ['a', 'b'] },
     { id: 'U1', kind: 'mpu6050', params: {},
       terminals: ['vcc', 'gnd', 'sda', 'scl', 'ad0', 'int'] },
   ], [
     { id: 'nv', terminals: [{ part: 'VCC', terminal: 'vcc' },
-      { part: 'U1', terminal: 'vcc' }, { part: 'RP', terminal: 'a' }] },
+      { part: 'U1', terminal: 'vcc' }, { part: 'RP', terminal: 'a' },
+      { part: 'R_SDA', terminal: 'a' }, { part: 'R_SCL', terminal: 'a' }] },
     { id: 'ng', terminals: [{ part: 'GND', terminal: 'gnd' },
       { part: 'U1', terminal: 'gnd' }, { part: 'U1', terminal: 'ad0' }] },
-    { id: 'nsda', terminals: [{ part: 'MCU', terminal: 'sda' }, { part: 'U1', terminal: 'sda' }] },
-    { id: 'nscl', terminals: [{ part: 'MCU', terminal: 'scl' }, { part: 'U1', terminal: 'scl' }] },
+    { id: 'nsda', terminals: [{ part: 'MCU', terminal: 'sda' }, { part: 'U1', terminal: 'sda' }, { part: 'R_SDA', terminal: 'b' }] },
+    { id: 'nscl', terminals: [{ part: 'MCU', terminal: 'scl' }, { part: 'U1', terminal: 'scl' }, { part: 'R_SCL', terminal: 'b' }] },
     { id: 'nint', terminals: [{ part: 'RP', terminal: 'b' }, { part: 'U1', terminal: 'int' }] },
   ]);
   board.setPower(true);
