@@ -42,6 +42,14 @@ function rig(n = 1, wireXshut = true) {
   const sclNet = [{ part: 'MCU', terminal: 'scl' }];
   const nets = [];
 
+  // SDA and SCL each need a pull-up shared by all devices on the bus.
+  for (const [line, terminals] of [['SDA', sdaNet], ['SCL', sclNet]]) {
+    const id = `R_${line}`;
+    parts.push({ id, kind: 'resistor', params: { ohms: 4700 }, terminals: ['a', 'b'] });
+    hi.push({ part: id, terminal: 'a' });
+    terminals.push({ part: id, terminal: 'b' });
+  }
+
   for (let i = 0; i < n; i++) {
     const id = `U${i + 1}`;
     parts.push({ id, kind: 'vl53l0x', params: { distance_mm: 100 * (i + 1) },
