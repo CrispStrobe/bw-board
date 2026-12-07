@@ -23,7 +23,7 @@
  * v1, 48K v2 when PC is zero, or banked 128K v3.
  */
 
-import { loadSNA, SNA_SIZE } from './zx-sna.js';
+import { loadSNA, loadSNA128, SNA_SIZE, SNA128_SIZE } from './zx-sna.js';
 
 const RAM_BASE = 0x4000;
 const RAM_LEN = 49152;
@@ -214,10 +214,33 @@ export function loadZ80(machine, buf) {
     }
 }
 
-/** Restore the supported Spectrum snapshot formats after loading the machine ROM. */
-export function loadSpectrumSnapshot(machine, bytes) {
+// A compressed .z80 can have one of the same lengths as a 128K SNA.
+// Check for its extended header and banked hardware mode before using size.
+function hasBankedZ80Header(bytes) {
+    if (bytes[6] || bytes[7]) return false;
+    const length = bytes[30] | (bytes[31] << 8);
+    if (length === 23) return HW_128K_V2.has(bytes[34]);
+    return (length === 54 || length === 55) && HW_128K_V3.has(bytes[34]);
+}
+
+/** Restore a Spectrum snapshot after loading its ROM. Prefer the format
+ * supplied by a file picker, since SNA and Z80 byte counts can collide. */
+export function loadSpectrumSnapshot(machine, bytes, format) {
     if (!machine?.ula) throw new Error('target takes no snapshots');
+    if (format === 'z80') {
+        loadZ80(machine, bytes);
+        return;
+    }
+    const bankedSnaSize = bytes.length === SNA128_SIZE || bytes.length === SNA128_SIZE + 16384;
+    if (format === 'sna') {
+        if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
+        else if (bankedSnaSize) loadSNA128(machine, bytes);
+        else throw new Error('Unsupported .SNA snapshot size');
+        return;
+    }
+    if (format !== undefined) throw new Error(`Unsupported Spectrum snapshot format: ${format}`);
     if (bytes.length === SNA_SIZE) loadSNA(machine, bytes);
+    else if (bankedSnaSize && !hasBankedZ80Header(bytes)) loadSNA128(machine, bytes);
     else loadZ80(machine, bytes);
 }
 

@@ -8496,10 +8496,23 @@ cold-resumes an instruction sequence reading the restored upper window.
 The 29 focused checks passed with eight optional ROM fixtures skipped.
 The snapshot/debug subset passed all 27 checks with verified OpenSE BASIC.
 
-## Spectrum 128K SNA through the shared media slot — ACTIVE, 2026-12-06
+## Spectrum 128K SNA through the shared media slot — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128-slot.HVQ8Af/board.
 Base: 9591e49781634c70ed8a7947e3bcd96d99af23e9. Implementation: feat/spectrum-sna128-slot-dec6.
 Scope: join both 128K SNA layouts to the snapshot dispatcher and qualify
 the common machine-media slot and debugger paths. Stack on Board #847
 and #849. The SNA codec and application pins have separate lanes.
+
+The shared media slot and debugger also accept a caller's explicit format
+when known. A real 49,179-byte Z80 file reproduced a silent SNA misread on
+the automatic path. Both format regressions failed before the change.
+Sixty focused tests passed with eight optional ROM fixtures skipped.
+
+
+Both 128K layouts failed to load through the slot on the base. Both
+now restore on the media and debugger paths and resume guest instructions.
+A size-only dispatch also failed the equal-length Z80 control. Fifty-eight
+focused tests passed with eight external-ROM checks skipped. All 41 snapshot
+checks with the verified OpenSE BASIC ROM passed. A live 128K guest retained
+PRINT 42 across a cold SNA restore via the media slot and then ran PRINT 87.
