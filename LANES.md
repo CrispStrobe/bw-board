@@ -8483,12 +8483,18 @@ booted OpenSE and reproduced all memory and the screen of an uninterrupted
 boot. Two original-ROM tape/banner tests also reject OpenSE on the base, so
 the OpenSE suite uses the snapshot and debugger fixtures that support it.
 
-## Spectrum 128K SNA with bank 2 or 5 paged — ACTIVE, 2026-12-06
+## Spectrum 128K SNA with bank 2 or 5 paged — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-sna128.uxagkV/board.
 Base: 5c155b514d071a4f27ea6fc98ef49a4418bf140e. Implementation: fix/spectrum-sna128-aliased-bank-dec6.
 Scope: 128K SNA writer and reader in src/zx-sna.js and focused format
 round-trips. The shared media loader and the .z80 writer have separate lanes.
+
+Both alias cases failed with RangeError before the fix. Each now saves all
+eight RAM banks, rejects a trimmed image before changing the guest, and
+cold-resumes an instruction sequence reading the restored upper window.
+The 29 focused checks passed with eight optional ROM fixtures skipped.
+The snapshot/debug subset passed all 27 checks with verified OpenSE BASIC.
 
 ## Spectrum 128K SNA through the shared media slot — ACTIVE, 2026-12-06
 
