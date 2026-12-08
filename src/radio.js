@@ -1281,6 +1281,8 @@ const LOOP_RIPPLE_REL = 1e-3;
 // band whose swing still alternates after that is following its envelope,
 // not the exchange (a VHF Colpitts was driven to 1 ns substeps).
 const LOOP_RIPPLE_MAX_DROPS = 1;
+// Consecutive rippling windows before the loop substep is halved.
+const LOOP_RIPPLE_PERSIST = 3;
 /** Swing above which a band whose small-signal network is unstable counts as oscillating (RfBand._bound). */
 const OSC_VOLTS = 0.05;
 const IS_TAU_SEC = 2e-3;
@@ -2789,11 +2791,15 @@ class RfBand {
         w.last = peak; w.n++;
         w.lo = Math.min(w.lo, peak); w.hi = Math.max(w.hi, peak);
         if (w.n < LOOP_RIPPLE_WINDOW) return;
-        if (w.flips >= LOOP_RIPPLE_WINDOW / 2 && w.hi - w.lo > LOOP_RIPPLE_REL * w.hi &&
-            (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS) {
+        const rippling = w.flips >= LOOP_RIPPLE_WINDOW / 2 && w.hi - w.lo > LOOP_RIPPLE_REL * w.hi;
+        // A swing still building up or settling alternates for a moment too;
+        // only a ripple that persists window after window is the exchange.
+        this._rippleWindows = rippling ? (this._rippleWindows ?? 0) + 1 : 0;
+        if (this._rippleWindows >= LOOP_RIPPLE_PERSIST && (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS) {
             this._loopKDrop = (this._loopKDrop ?? 0) + 1;
             this._loopK = Math.max(0, this._loopK - 1);
             this.k = Math.min(this.k, this._loopK);
+            this._rippleWindows = 0;
         }
         this._ripple = null;
     }
