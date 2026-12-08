@@ -2828,15 +2828,6 @@ class RfBand {
             this._sigmaCache = { ic, amp, sigma };
             if (sigma > 0) this._tUnstable = this.t;
         }
-        // An envelope that grows by e within less than a radian of its own
-        // carrier is not an envelope: the band's slowly-varying model does not
-        // hold, and following it would take substeps below the finest one (an
-        // overdriven transmitter crawled through 1 ns substeps for minutes).
-        // Every RF control stays below 0.8 of this; the overdriven ones reach 3-4.
-        if (sigma > this.omega) {
-            this._refuse(`its envelope grows faster than its carrier turns (σ = ${sigma.toExponential(2)}/s against ω = ${this.omega.toExponential(2)}/s at ${(this.t * 1e3).toFixed(4)} ms)`);
-            return this.kMax;
-        }
         // Only a clear growth (an e-fold in under 5 µs): an oscillation that
         // its own compression holds wobbles around σ = 0, and following those
         // wobbles cost a steady oscillator half its speed.
