@@ -366,10 +366,15 @@ describe('radio bands: the same answer on every platform', () => {
         // solves, 8.670 V until a step's upward correction was capped at
         // the swing it started from (same day), then 892 solves, 8.6714 V
         // until the correction was bounded by the step's own change (same
-        // day). Checked identical on macOS arm64 and Linux x64.
-        assert.equal(b.transientAnalysisStatus().work.solves, 949);
-        assert.equal(b._radio.substeps, 470);
-        assert.equal(tankAmp(b, 'col'), 8.672414893353801);
+        // day). Checked identical on macOS arm64 and Linux x64. Moved again
+        // 2026-12-08: an accepted bias update now drops the band's rejected
+        // RF future (stale-history repair), and a band-bias exchange that
+        // ripples halves its loop substep once; was 949 solves, 470 substeps,
+        // 8.672414893353801 V. Identical on macOS arm64 (Node 26) and Linux
+        // x64 (Node 24).
+        assert.equal(b.transientAnalysisStatus().work.solves, 1396);
+        assert.equal(b._radio.substeps, 732);
+        assert.equal(tankAmp(b, 'col'), 8.681733890432081);
     });
 
     it('1-ulp changes of the coil do not move the oscillator\'s outcome', () => {
