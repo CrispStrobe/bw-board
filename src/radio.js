@@ -1283,6 +1283,15 @@ const LOOP_RIPPLE_REL = 1e-3;
 const LOOP_RIPPLE_MAX_DROPS = 1;
 // Consecutive rippling windows before the loop substep is halved.
 const LOOP_RIPPLE_PERSIST = 3;
+// The halving is a test: a ripple that is the exchange's own (an error of the
+// substep closing the loop) shrinks with that substep, at least in proportion
+// to it, as any first-order discretization error does. If the median ripple
+// over LOOP_RIPPLE_TRIAL windows after the halving is not at most this share
+// of the median over as many windows before it, the ripple was not the
+// exchange (a swing whose ripple merely hovers at LOOP_RIPPLE_REL meets the
+// persistence test by chance) and the substep is restored.
+const LOOP_RIPPLE_SHRINK = 0.5;
+const LOOP_RIPPLE_TRIAL = 3 * LOOP_RIPPLE_PERSIST;
 /** Swing above which a band whose small-signal network is unstable counts as oscillating (RfBand._bound). */
 const OSC_VOLTS = 0.05;
 const IS_TAU_SEC = 2e-3;
@@ -2800,17 +2809,36 @@ class RfBand {
         w.last = peak; w.n++;
         w.lo = Math.min(w.lo, peak); w.hi = Math.max(w.hi, peak);
         if (w.n < LOOP_RIPPLE_WINDOW) return;
-        const rippling = w.flips >= LOOP_RIPPLE_WINDOW / 2 && w.hi - w.lo > LOOP_RIPPLE_REL * w.hi;
+        const rel = (w.hi - w.lo) / w.hi;
+        this._ripple = null;
+        const median = (xs) => { const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+        const trial = this._rippleTrial;
+        if (trial) {
+            // After a halving: does the ripple shrink with the substep?
+            trial.rels.push(rel);
+            if (trial.rels.length < LOOP_RIPPLE_TRIAL) return;
+            this._rippleTrial = null;
+            if (!(median(trial.rels) <= LOOP_RIPPLE_SHRINK * trial.before)) {
+                this._loopKDrop--;
+                this._loopK++;
+                this._rippleRefuted = true;
+            }
+            return;
+        }
+        (this._rippleHistory ??= []).push(rel);
+        if (this._rippleHistory.length > LOOP_RIPPLE_TRIAL) this._rippleHistory.shift();
+        const rippling = w.flips >= LOOP_RIPPLE_WINDOW / 2 && rel > LOOP_RIPPLE_REL;
         // A swing still building up or settling alternates for a moment too;
         // only a ripple that persists window after window is the exchange.
-        this._rippleWindows = rippling ? (this._rippleWindows ?? 0) + 1 : 0;
-        if (this._rippleWindows >= LOOP_RIPPLE_PERSIST && (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS && this._loopK > this.kFloor) {
+        this._rippleRels = rippling ? [...(this._rippleRels ?? []), rel] : [];
+        if (this._rippleRels.length >= LOOP_RIPPLE_PERSIST && !this._rippleRefuted
+            && (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS && this._loopK > this.kFloor) {
             this._loopKDrop = (this._loopKDrop ?? 0) + 1;
             this._loopK = Math.max(this.kFloor, this._loopK - 1);
             this.k = Math.min(this.k, this._loopK);
-            this._rippleWindows = 0;
+            this._rippleTrial = { before: median(this._rippleHistory), rels: [] };
+            this._rippleRels = [];
         }
-        this._ripple = null;
     }
 
     /**
@@ -2981,7 +3009,8 @@ class RfBand {
             // the transient solve halved its steps chasing it. While the clamp
             // holds, a swing that reverses direction every couple of substeps
             // (the exchange oscillating, not the envelope moving) halves this
-            // band's loop substep once more; a damped band never trips it.
+            // band's loop substep once more, and restores it if the ripple
+            // does not shrink with it; a damped band never trips it.
             if (loopActive && this.k === this._loopK && this._loopK > this.kFloor) this._watchLoopRipple(v0);
             let res, k = this.k;
             for (;;) {
