@@ -2672,6 +2672,15 @@ class RfBand {
         this.members = members;
         this.stations = stations;
         this.omega = 2 * Math.PI * hz;
+        // The finest substep this band uses. Its envelope equation expands
+        // the circuit to first order around ω (Y0 + s·Y1), which _own trusts
+        // for |s| up to ω/2 and no further; a growth rate σ = ω/2 is
+        // resolved, as everywhere here, at 0.15/σ. A finer substep resolves
+        // nothing the expansion can represent: an overdriven transmitter's
+        // band, past that, jittered by 5–100 % per nanosecond at every
+        // substep size, never calm enough to coarsen again, and crawled
+        // through 1 ns substeps (30 000 per 0.05 ms) to its refusal.
+        this.kFloor = Math.max(0, Math.min(K_MAX, Math.floor(DMath.log2(0.15 / (this.omega / 2) / H_UNIT))));
         const w = this.omega, dw = w * 1e-4;
         const Y0 = r._Y(w);
         const Yp = r._Y(w + dw), Ym = r._Y(w - dw);
@@ -2720,7 +2729,7 @@ class RfBand {
         // envelope by e^{4.5} over 30 steps of 0.15/σ; if it does not even
         // double, the band is not unstable and the estimate is dropped.
         if (this.growth > 0 && !this._trial) {
-            const k = Math.max(0, Math.min(K_MAX, Math.floor(DMath.log2(0.15 / this.growth / H_UNIT))));
+            const k = Math.max(this.kFloor, Math.min(K_MAX, Math.floor(DMath.log2(0.15 / this.growth / H_UNIT))));
             const amp = () => Math.max(1e-12, ...this.integ.portVoltages(this.X).map(p => Math.hypot(p[0], p[1])),
                 ...this.noise.map(n => Math.hypot(this.X.re[n.sel.pos ?? 0] ?? 0, this.X.im[n.sel.pos ?? 0] ?? 0)));
             const save = { X: this.X, t: this.t, hist: this.hist, k: this.k, kMax: this.kMax, calm: this.calm };
@@ -2751,11 +2760,11 @@ class RfBand {
         for (const p of this.integ.portVoltages(this.X)) peak = Math.max(peak, Math.hypot(p[0], p[1]));
         this.oscHz = this._tUnstable === this.t && peak > OSC_VOLTS ? dom[1] / (2 * Math.PI) : 0;
         if (Math.abs(this.oscHz) > 200) hT = Math.min(hT, 1 / (ROTATION_STEPS * Math.abs(this.oscHz)));
-        this.kMax = Math.max(0, Math.min(K_MAX, Math.floor(DMath.log2(hT / H_UNIT))));
+        this.kMax = Math.max(this.kFloor, Math.min(K_MAX, Math.floor(DMath.log2(hT / H_UNIT))));
         // The loop's time scale: the envelope's, 2Q/ω, but no faster than the
         // bias currents the band's conductances follow (CURRENT_TAU_SEC).
         const tau = Math.max(this.tankQ > 0 ? 2 * this.tankQ / this.omega : 0, CURRENT_TAU_SEC);
-        this._loopK = Math.max(0, Math.floor(DMath.log2(tau / LOOP_STEPS / H_UNIT)) - (this._loopKDrop ?? 0));
+        this._loopK = Math.max(this.kFloor, Math.floor(DMath.log2(tau / LOOP_STEPS / H_UNIT)) - (this._loopKDrop ?? 0));
         this.k = Math.min(this.k, this.kMax);
         this._sinceBound = 0;
         this.hBound = hT;
@@ -2795,9 +2804,9 @@ class RfBand {
         // A swing still building up or settling alternates for a moment too;
         // only a ripple that persists window after window is the exchange.
         this._rippleWindows = rippling ? (this._rippleWindows ?? 0) + 1 : 0;
-        if (this._rippleWindows >= LOOP_RIPPLE_PERSIST && (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS) {
+        if (this._rippleWindows >= LOOP_RIPPLE_PERSIST && (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS && this._loopK > this.kFloor) {
             this._loopKDrop = (this._loopKDrop ?? 0) + 1;
-            this._loopK = Math.max(0, this._loopK - 1);
+            this._loopK = Math.max(this.kFloor, this._loopK - 1);
             this.k = Math.min(this.k, this._loopK);
             this._rippleWindows = 0;
         }
@@ -2833,7 +2842,7 @@ class RfBand {
         // wobbles cost a steady oscillator half its speed.
         if (!(sigma > SIGMA_FOLLOW)) return this.kMax;
         const k = Math.floor(DMath.log2(0.15 / sigma / H_UNIT));
-        return Math.max(0, Math.min(this.kMax, K_MAX, k));
+        return Math.max(this.kFloor, Math.min(this.kMax, K_MAX, k));
     }
 
     /**
@@ -2857,7 +2866,7 @@ class RfBand {
         if (!(peak > OSC_VOLTS)) return K_MAX;
         const rot = Math.abs(this.rotationHz());
         if (!(rot > 200)) return K_MAX;
-        return Math.max(0, Math.min(K_MAX, Math.floor(DMath.log2(1 / (ROTATION_STEPS * rot) / H_UNIT))));
+        return Math.max(this.kFloor, Math.min(K_MAX, Math.floor(DMath.log2(1 / (ROTATION_STEPS * rot) / H_UNIT))));
     }
 
     portVoltages() { return this.integ ? this.integ.portVoltages(this.X) : []; }
@@ -2973,7 +2982,7 @@ class RfBand {
             // holds, a swing that reverses direction every couple of substeps
             // (the exchange oscillating, not the envelope moving) halves this
             // band's loop substep once more; a damped band never trips it.
-            if (loopActive && this.k === this._loopK && this._loopK > 0) this._watchLoopRipple(v0);
+            if (loopActive && this.k === this._loopK && this._loopK > this.kFloor) this._watchLoopRipple(v0);
             let res, k = this.k;
             for (;;) {
                 this.integ.t = this.t;
@@ -3010,8 +3019,8 @@ class RfBand {
                     if (Math.max(m0, m1) < 1e-4) continue;
                     g = Math.max(g, Math.abs(DMath.log(Math.max(m1, 1e-12) / Math.max(m0, 1e-12))));
                 }
-                if ((g > 0.7 || res.inconsistent) && k > 0) { k--; this.calm = 0; continue; }
-                if (g > 0.35 && k > 0) { this.k = k - 1; this.calm = 0; }
+                if ((g > 0.7 || res.inconsistent) && k > this.kFloor) { k--; this.calm = 0; continue; }
+                if (g > 0.35 && k > this.kFloor) { this.k = k - 1; this.calm = 0; }
                 else if (g < 0.05) {
                     if (++this.calm >= 8 && k < this.kMax) {
                         // Held below its ceiling by a growth rate the swing
@@ -3123,11 +3132,21 @@ class RfBand {
         let a = -1, m = 0;
         vp.forEach((p, i) => { const x = Math.hypot(p[0], p[1]); if (x > m) { m = x; a = i; } });
         if (a < 0) return 0;
-        let phi = 0;
-        for (let i = 1; i < h.length; i++) {
+        // The sum runs over the whole history, which a band integrating far
+        // ahead of a long transient trial makes 20 000 entries long, and the
+        // rotation bound asks for it every substep: re-summing it from the
+        // start each time was most of an overdriven transmitter's run time.
+        // While the history only grew at its end, the sum is extended in the
+        // same order (the same bits).
+        if (this._rotSums?.first !== h[0]) this._rotSums = { first: h[0], ports: [] };
+        const c = this._rotSums.ports[a];
+        let phi = 0, from = 1;
+        if (c && c.n <= h.length && h[c.n - 1] === c.last) { phi = c.phi; from = c.n; }
+        for (let i = from; i < h.length; i++) {
             const e0 = h[i - 1].vp[a], e1 = h[i].vp[a];
             phi += DMath.atan2(e1[1] * e0[0] - e1[0] * e0[1], e1[0] * e0[0] + e1[1] * e0[1]);
         }
+        this._rotSums.ports[a] = { last: h[h.length - 1], n: h.length, phi };
         const dt = h[h.length - 1].t - h[0].t;
         return dt > 0 ? phi / dt / (2 * Math.PI) : 0;
     }
