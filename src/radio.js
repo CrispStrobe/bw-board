@@ -1273,6 +1273,14 @@ const LOOP_STEPS = 32;
 const LOOP_VOLTS = 2 * VT;
 /** How long a band counts as able to oscillate after it was last seen unstable (a quench turns it on and off). */
 const ACTIVE_HOLD_SEC = 20e-3;
+// The exchange ripple the loop clamp watches for: |V| reversing direction at
+// least every other substep over this many substeps, by more than this share.
+const LOOP_RIPPLE_WINDOW = 16;
+const LOOP_RIPPLE_REL = 1e-3;
+// One halving (64 substeps per loop time) damped the class-C transmitter; a
+// band whose swing still alternates after that is following its envelope,
+// not the exchange (a VHF Colpitts was driven to 1 ns substeps).
+const LOOP_RIPPLE_MAX_DROPS = 1;
 /** Swing above which a band whose small-signal network is unstable counts as oscillating (RfBand._bound). */
 const OSC_VOLTS = 0.05;
 const IS_TAU_SEC = 2e-3;
@@ -2745,7 +2753,7 @@ class RfBand {
         // The loop's time scale: the envelope's, 2Q/ω, but no faster than the
         // bias currents the band's conductances follow (CURRENT_TAU_SEC).
         const tau = Math.max(this.tankQ > 0 ? 2 * this.tankQ / this.omega : 0, CURRENT_TAU_SEC);
-        this._loopK = Math.max(0, Math.floor(DMath.log2(tau / LOOP_STEPS / H_UNIT)));
+        this._loopK = Math.max(0, Math.floor(DMath.log2(tau / LOOP_STEPS / H_UNIT)) - (this._loopKDrop ?? 0));
         this.k = Math.min(this.k, this.kMax);
         this._sinceBound = 0;
         this.hBound = hT;
@@ -2767,6 +2775,27 @@ class RfBand {
                 this._dSigma = (Math.max(...m1.map(m => m[0])) - this._sigma0) / 0.3;
             } finally { bias.forEach((b, i) => { if (b && saved[i] !== undefined) b.ic = saved[i]; }); }
         }
+    }
+
+    /** See the loop clamp in advance(): detect the band-bias exchange oscillating. */
+    _watchLoopRipple(v0) {
+        let peak = 0;
+        for (const p of v0) peak = Math.max(peak, Math.hypot(p[0], p[1]));
+        const w = this._ripple ??= { last: NaN, dir: 0, flips: 0, n: 0, lo: Infinity, hi: 0 };
+        if (!(peak > LOOP_VOLTS)) { this._ripple = null; return; }
+        const d = Math.sign(peak - w.last);
+        if (d && w.dir && d !== w.dir) w.flips++;
+        if (d) w.dir = d;
+        w.last = peak; w.n++;
+        w.lo = Math.min(w.lo, peak); w.hi = Math.max(w.hi, peak);
+        if (w.n < LOOP_RIPPLE_WINDOW) return;
+        if (w.flips >= LOOP_RIPPLE_WINDOW / 2 && w.hi - w.lo > LOOP_RIPPLE_REL * w.hi &&
+            (this._loopKDrop ?? 0) < LOOP_RIPPLE_MAX_DROPS) {
+            this._loopKDrop = (this._loopKDrop ?? 0) + 1;
+            this._loopK = Math.max(0, this._loopK - 1);
+            this.k = Math.min(this.k, this._loopK);
+        }
+        this._ripple = null;
     }
 
     /**
@@ -2792,6 +2821,15 @@ class RfBand {
             sigma = Math.max(...modes.map(m => m[0]));
             this._sigmaCache = { ic, amp, sigma };
             if (sigma > 0) this._tUnstable = this.t;
+        }
+        // An envelope that grows by e within less than a radian of its own
+        // carrier is not an envelope: the band's slowly-varying model does not
+        // hold, and following it would take substeps below the finest one (an
+        // overdriven transmitter crawled through 1 ns substeps for minutes).
+        // Every RF control stays below 0.8 of this; the overdriven ones reach 3-4.
+        if (sigma > this.omega) {
+            this._refuse(`its envelope grows faster than its carrier turns (σ = ${sigma.toExponential(2)}/s against ω = ${this.omega.toExponential(2)}/s at ${(this.t * 1e3).toFixed(4)} ms)`);
+            return this.kMax;
         }
         // Only a clear growth (an e-fold in under 5 µs): an oscillation that
         // its own compression holds wobbles around σ = 0, and following those
@@ -2925,11 +2963,20 @@ class RfBand {
             // jittered by tens of per cent step to step (and the audio it
             // rectified was that jitter), a super-regenerator's bursts
             // overshot their limit by up to 40 %.
-            if (this.t - (this._tUnstable ?? -Infinity) < ACTIVE_HOLD_SEC && this.k > this._loopK) {
+            const loopActive = this.t - (this._tUnstable ?? -Infinity) < ACTIVE_HOLD_SEC;
+            if (loopActive && this.k > this._loopK) {
                 let peak = 0;
                 for (const p of v0) peak = Math.max(peak, Math.hypot(p[0], p[1]));
                 if (peak > LOOP_VOLTS) this.k = this._loopK;
             }
+            // LOOP_STEPS substeps per loop time damp the exchange for most
+            // bands, but not one with a high loop gain: a class-C transmitter
+            // kept a 0.3 % swing ripple every four substeps at its clamp, and
+            // the transient solve halved its steps chasing it. While the clamp
+            // holds, a swing that reverses direction every couple of substeps
+            // (the exchange oscillating, not the envelope moving) halves this
+            // band's loop substep once more; a damped band never trips it.
+            if (loopActive && this.k === this._loopK && this._loopK > 0) this._watchLoopRipple(v0);
             let res, k = this.k;
             for (;;) {
                 this.integ.t = this.t;
