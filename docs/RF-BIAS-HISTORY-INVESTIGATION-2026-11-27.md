@@ -142,3 +142,79 @@ Not qualified for merge: the keyed cost gate and the fingerprint fail, and
 the runaway control's run time is not acceptable. Each of these follows from
 the repair removing a masking effect (missed instability detection, an
 oscillator that never started), not from loosened behaviour in the repair.
+
+## Resolution (2026-12-08, PR #857)
+
+The repair is adopted with two further changes. No physical assertion,
+tolerance, refusal limit or work ceiling moved.
+
+**Keyed transmitter.** While the loop clamp holds, a |V| ripple that
+reverses at least every other substep, by more than 0.1 %, for three
+consecutive 16-substep windows halves that band's loop substep, once
+(`_watchLoopRipple`). The class-C exchange ripple trips it. A swing that
+is building up or settling does not persist that long, so the 2.5·f0
+mixing control stays at 0.41 mV against h2 0.40 V and h3 0.23 V.
+
+The halving is a test of what it assumes. A ripple that belongs to the
+exchange is a discretization error of the substep that closes the loop,
+so it shrinks at least in proportion to that substep. If the median
+ripple over the nine windows after the halving is not at most half the
+median over the nine before it, the substep is restored and not halved
+again. The keyed transmitter's ripple falls from about 0.4 % to 0.13 %,
+so it keeps its halving: 168 solves/ms. sb3-creator's
+lab-mixer-direct-conversion band ripples at a median of 0.08 %, right at
+the 0.1 % threshold. Without the test it met the persistence condition by
+chance and was halved, and at the finer substep it rippled more. Its beat
+moved to 6174 Hz against the 6200.8 ± 25 Hz fine-step reference, with
+twice the solves. The repaired engine's own 128 ns correction-off
+reference gives 6201.3 Hz, so the reference stands. With the test the
+band is restored: 6197.6 Hz, at master's cost.
+
+**Overdriven transmitter (runaway control).** Two causes, measured with a
+CPU profile and per-substep counters:
+
+- `rotationHz()` re-summed the envelope phase over the whole band history
+  on every substep. A band integrating ahead of a long transient trial
+  holds up to 20 000 entries, so the work was quadratic: 62 % of the run.
+  The sum is now extended from the last entry it covered, in the same
+  order, so the results are bit-identical.
+- Past its base–collector clamp, the band's swing jumps 5–100 % per
+  substep at every substep size. Halving never brought a step under the
+  0.35 / 0.7 thresholds, so the band never had the 8 calm substeps it
+  needs to coarsen. Phase noise also read as rotations of up to 250 MHz
+  in a 0.77 MHz band, which pinned the rotation bound at 1 ns. A band's
+  envelope equation is a first-order expansion around its centre, and
+  `_own` trusts it only for |s| ≤ ω/2. A growth rate is resolved at
+  0.15/σ. So no band now steps finer than 0.15/(ω/2) (`kFloor`: 32 ns at
+  0.77 MHz, 2 ns at 12 MHz, and 1 ns from 24 MHz up, so VHF bands are
+  unchanged).
+
+The σ > ω band refusal tried first was withdrawn: sb3-creator lessons
+reach σ/ω 1.3–3.3 during start-up, and their episodes last as long as
+the overdriven transmitter's.
+
+**sb3-creator RF lab suites** (rf, r7b, r7mix, r7mw, r7vhf, r11; sb3 main
+1b8337c8). Master: 43 pass, 2 fail (lab-spark-transmitter,
+lab-superregen-fm), 1 todo. This branch: the same two fail with the same
+assertions, the same todo, and one new failure:
+`lab-mixer-metal-detector` "tuned to zero beat: no audible tone", 250.6 Hz
+against `< 250`. It comes from the history repair itself (ff323204 alone
+gives the same 250.63 Hz), not from the changes since. The assertion counts
+mean crossings of the earphone voltage over 4 ms. On master that window
+holds 15 mV of slow wobble and one crossing (125 Hz). With the repair it
+sits on the wobble's turning point, 0.9 mV of span, and two crossings
+count as 250 Hz. Over 20 ms both engines show a sub-audible wobble (span
+31 mV on master and 54 mV with the repair, with no tone in either). The
+circuit is at zero beat in both. The crossing count of a near-flat trace
+is what changed.
+
+Cost, measured locally on macOS arm64 under shared load: the runaway control
+takes 14–22 s in the test run (9.8 s wall in a lighter-load probe; 36 s on
+the 4-core Linux VPS), against about 1170 s before. What remains is the
+transient solve's own attempt backstop: from about 0.105 ms the clamped
+band's swing jumps between volts and kilovolts every substep, the transient
+step falls below a nanosecond chasing it, and the advance ends with its
+backward-Euler finish, after which the 12 MHz band reaches the 20 000-substep
+history limit and is refused. lab-mixer-direct-conversion: 168 s CPU
+against master's 164 s. The r11 and rf lab files, run side by side: 263 s
+CPU against master's 242 s.
