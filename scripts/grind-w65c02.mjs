@@ -20,9 +20,13 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { gunzipSync } from 'node:zlib';
 import { W65C02 } from '../src/w65c02.js';
+import { vectorDir } from './lib/cpu-test-corpus.mjs';
 
-const dir = process.env.VECTORS_DIR
+// VECTORS_DIR wins; else the private cpu-test-corpus fetch (CPU_TEST_CORPUS,
+// gzipped); else the historical ~/code/65x02-vectors clone.
+const dir = process.env.VECTORS_DIR || vectorDir('65x02', 'wdc65c02', 'v1')
     || join(homedir(), 'code', '65x02-vectors', 'wdc65c02', 'v1');
 if (!existsSync(dir)) {
     console.error(`vector suite not found at ${dir} — see header for the clone recipe`);
@@ -30,8 +34,8 @@ if (!existsSync(dir)) {
 }
 
 const picked = process.argv.slice(2).map((s) => s.toLowerCase());
-const files = readdirSync(dir).filter((f) => f.endsWith('.json'))
-    .filter((f) => !picked.length || picked.includes(f.replace('.json', '')))
+const files = readdirSync(dir).filter((f) => f.endsWith('.json') || f.endsWith('.json.gz'))
+    .filter((f) => !picked.length || picked.includes(f.replace(/\.json(\.gz)?$/, '')))
     .sort();
 
 const mem = new Uint8Array(65536);
@@ -44,8 +48,9 @@ let totalPass = 0, totalFail = 0;
 const failingOpcodes = [];
 
 for (const file of files) {
-    const raw = readFileSync(join(dir, file), 'utf8');
-    if (!raw.trim()) { console.log(`${file.replace('.json', '')}: empty in the suite (WAI/STP are not single-steppable) — skipped`); continue; }
+    const bytes = readFileSync(join(dir, file));
+    const raw = (file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8');
+    if (!raw.trim()) { console.log(`${file.replace(/\.json(\.gz)?$/, '')}: empty in the suite (WAI/STP are not single-steppable) — skipped`); continue; }
     const tests = JSON.parse(raw);
     let pass = 0;
     let firstFail = null;
@@ -77,8 +82,8 @@ for (const file of files) {
     const fail = tests.length - pass;
     totalPass += pass; totalFail += fail;
     if (fail) {
-        failingOpcodes.push(file.replace('.json', ''));
-        console.log(`${file.replace('.json', '')}: ${pass}/${tests.length}  FIRST: "${firstFail.name}" p0=${firstFail.p0.toString(2).padStart(8, '0')} — ${firstFail.diffs.join('; ')}`);
+        failingOpcodes.push(file.replace(/\.json(\.gz)?$/, ''));
+        console.log(`${file.replace(/\.json(\.gz)?$/, '')}: ${pass}/${tests.length}  FIRST: "${firstFail.name}" p0=${firstFail.p0.toString(2).padStart(8, '0')} — ${firstFail.diffs.join('; ')}`);
     }
 }
 

@@ -13,27 +13,31 @@
  *   node scripts/grind-z80.mjs 00 80 c6     # just these files
  *   FIELDS=pc,sp,a,f,... to narrow the compared fields while iterating.
  */
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Z80 } from '../src/z80.js';
+import { vectorDir, readJsonVectors } from './lib/cpu-test-corpus.mjs';
 
-const dir = process.env.Z80_VECTORS || join(homedir(), 'code', 'z80-vectors', 'v1');
+// Z80_VECTORS wins; else the private cpu-test-corpus fetch (CPU_TEST_CORPUS,
+// vectors/z80/v1, gzipped); else the historical ~/code/z80-vectors clone.
+const dir = process.env.Z80_VECTORS || vectorDir('z80', 'v1') || join(homedir(), 'code', 'z80-vectors', 'v1');
 if (!existsSync(dir)) {
     console.error(`suite not found at ${dir} — see header for the clone recipe`);
     process.exit(2);
 }
 
 const picked = process.argv.slice(2).map((s) => s.toLowerCase());
-const files = readdirSync(dir).filter((f) => f.endsWith('.json'))
-    .filter((f) => !picked.length || picked.includes(f.replace('.json', '').replace(/\s/g, '')))
+const files = readdirSync(dir).filter((f) => f.endsWith('.json') || f.endsWith('.json.gz'))
+    .filter((f) => !picked.length || picked.includes(f.replace(/\.json(\.gz)?$/, '').replace(/\s/g, '')))
     .sort();
 
-const REGS = (process.env.FIELDS || 'pc,sp,a,b,c,d,e,f,h,l,i,r,wz,ix,iy,af_,bc_,de_,hl_,im,iff1,iff2')
+const REGS = (process.env.FIELDS || 'pc,sp,a,b,c,d,e,f,h,l,i,r,wz,ix,iy,af_,bc_,de_,hl_,im,iff1,iff2,q')
     .split(',');
 
 const mem = new Uint8Array(65536);
 let ports = [];
+let outs = [];
 const cpu = new Z80({
     read: (a) => mem[a & 0xffff],
     write: (a, v) => { mem[a & 0xffff] = v & 0xff; },
@@ -41,7 +45,7 @@ const cpu = new Z80({
         const p = ports.find((x) => x[0] === port && x[2] === 'r');
         return p ? p[1] : 0xff;
     },
-    out: () => {},
+    out: (port, v) => { outs.push([port, v]); },
 });
 
 const load = (t) => {
@@ -70,13 +74,14 @@ const readBack = (r) => {
 let pass = 0, fail = 0, notYet = 0;
 const failFiles = [], notYetFiles = [];
 for (const file of files) {
-    const tests = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+    const tests = readJsonVectors(join(dir, file));
     let filePass = 0;
     let firstFail = null;
     let threw = null;
     for (const t of tests) {
         load(t);
         ports = t.ports || [];
+        outs = [];
         let n;
         try { n = cpu.step(); } catch (e) { threw = e.message; wipe(t); break; }
         const diffs = [];
@@ -87,11 +92,14 @@ for (const file of files) {
             if (mem[addr] !== val) diffs.push(`ram[${addr}]: want ${val} got ${mem[addr]}`);
         }
         if (n !== t.cycles.length) diffs.push(`cycles: want ${t.cycles.length} got ${n}`);
+        const wantOuts = (t.ports || []).filter((x) => x[2] === 'w').map((x) => `${x[0]}=${x[1]}`).join(',');
+        const gotOuts = outs.map((x) => `${x[0]}=${x[1]}`).join(',');
+        if (wantOuts !== gotOuts) diffs.push(`out: want [${wantOuts}] got [${gotOuts}]`);
         if (diffs.length) { if (!firstFail) firstFail = { name: t.name, diffs }; }
         else filePass++;
         wipe(t);
     }
-    const base = file.replace('.json', '');
+    const base = file.replace(/\.json(\.gz)?$/, '');
     if (threw) { notYet++; notYetFiles.push(base); continue; }
     if (filePass === tests.length) { pass++; continue; }
     fail++;
