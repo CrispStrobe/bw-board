@@ -73,3 +73,21 @@ fail before retiring and report the corresponding mnemonic as their code.
 The 44 undefined WDC encodings raise `OPCODE`. The remaining 209 opcodes
 can execute. Run `node --test test/w65c02-guest.test.mjs` to exercise all
 256 byte values, including the refusal paths.
+
+## Optional service entries
+
+A language or machine host can supply a `services` Map keyed by exact
+16-bit addresses outside executable RAM. Each entry has a string `name`
+and synchronous `invoke(snapshot, read)` function. Return an object
+containing only the byte registers to change (a, x, y, p) and an optional
+ordered `writes` array of {address, value} bytes. The adapter validates
+the whole reply before applying it. The two active return bytes are
+reserved. Invalid maps raise SERVICES and invalid replies raise SERVICE.
+
+A service may be the original entry (even with an empty executable list),
+the target of JSR, or a tail jump. Each invocation consumes one step and
+the six cycles of the synthetic RTS. Firmware costs are excluded. Its
+trace has the service name in `service` and `text`, no instruction bytes,
+and the same register and write records as a CPU instruction. Unmapped
+addresses retain the normal fetch restrictions. No service is installed
+by default.
