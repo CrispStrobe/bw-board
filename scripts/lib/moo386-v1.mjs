@@ -76,9 +76,14 @@ function readTest(buffer,chunk) {
   for(const tag of ['GMET','NAME','CYCL','EXCP','IDX '])one(chunks,tag);
   if(bytesChunk.length<4)throw new Error('BYTS is too short');
   const count=readU32(buffer,bytesChunk.data);
-  if(count+4!==bytesChunk.length||count===0||count>15)throw new Error('invalid BYTS count');
+  // BYTS holds the instruction plus the terminating HLT. Instructions are
+  // capped at 15 bytes, but the suite also publishes over-long encodings that
+  // raise #13 (16 bytes + HLT), so only bound the count loosely.
+  if(count+4!==bytesChunk.length||count===0||count>32)throw new Error('invalid BYTS count');
   if(hashChunk.length!==20)throw new Error('HASH must be a 20-byte published identifier');
-  return{index,bytes:[...buffer.subarray(bytesChunk.data+4,bytesChunk.end)],exception:!!one(chunks,'EXCP'),
+  const exceptionChunk=one(chunks,'EXCP');
+  if(exceptionChunk&&exceptionChunk.length!==5)throw new Error('EXCP must be vector byte + flag address');
+  return{index,bytes:[...buffer.subarray(bytesChunk.data+4,bytesChunk.end)],exception:exceptionChunk?{number:buffer[exceptionChunk.data],flagAddress:readU32(buffer,exceptionChunk.data+1)}:null,
     initial:readState(buffer,initialChunk,{initial:true}),final:readState(buffer,finalChunk,{initial:false}),
     hash:buffer.subarray(hashChunk.data,hashChunk.end).toString('hex')};
 }

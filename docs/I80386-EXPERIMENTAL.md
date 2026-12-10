@@ -497,12 +497,13 @@ when the prefix precedes an instruction outside its permitted list; those
 encodings therefore raise architectural #UD rather than an implementation
 refusal. REP INS/OUTS are included in the permitted string set and follow the
 same one-iteration-per-step boundary.
-If a later REPE/REPNE iteration faults before its comparison completes, a
-repeat-span checkpoint restores the flags from before the entire instruction,
-as specified by later Intel manuals. An interrupt or debug handoff ends that
-span, so IRET begins a fresh span with the interrupted flag image. The
-available original-386 manual does not state this restoration rule explicitly,
-so it remains later-Intel-derived rather than independent 386 hardware proof.
+If a later REP iteration faults, the completed iterations keep their count,
+index, memory and flag effects: the 386EX captures in SingleStepTests/80386
+(REPE/REPNE CMPS/SCAS faulting at the segment limit) push the flags of the
+last completed comparison, not those from before the instruction. An earlier
+revision restored the pre-instruction flags after later Intel manuals; the
+hardware captures supersede that choice. `scripts/grind-i80386.mjs` grades
+the whole real-mode suite.
 `scripts/compare-pcjs-protected386-paging.mjs` runs an owned PG=1 guest against
 the pinned PCjs revision. It compares two CR3 mappings, successful reads, CR2,
 and the delivered #PF restart/error frame. PCjs omits Intel's RF bit in the

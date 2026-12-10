@@ -30,13 +30,13 @@ test("group 3 TEST, NOT, and NEG honor byte and wide aliases", () => {
   assert.equal(cpu.eflags & 1, 1);
 });
 
-test("reserved group 3 extension raises architectural invalid-opcode", () => {
-  const cpu = fixture([0xf6, 0xc8]).cpu;
-  assert.throws(
-    () => cpu.step(),
-    (error) => error?.vector === 6 && error.errorCode === null,
-  );
-  assert.equal(cpu.eip, 0);
+test("group 3 /1 is the 386's undocumented TEST alias, not #UD", () => {
+  // SingleStepTests/80386 (386EX): F6/F7 /1 execute exactly like /0.
+  const cpu = fixture([0xf6, 0xc8, 0x80]).cpu;
+  cpu.al = 0x80;
+  cpu.step();
+  assert.equal(cpu.eip, 3);
+  assert.equal(cpu.eflags & 0x80, 0x80);
 });
 
 test("MUL and IMUL use exact double-width products and only define CF/OF", () => {
