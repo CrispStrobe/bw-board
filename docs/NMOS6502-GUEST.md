@@ -58,3 +58,18 @@ Run `node --test test/nmos6502-guest.test.mjs test/kim1-cpu.test.mjs` from
 the repository root. The guest tests include 1,518 calls over the 253 pairs
 of runtime addends in the CrispBASIC loop fixture. They supply the bytes
 directly to isolate CPU and call behavior from BASIC source handling.
+
+## W65C02 calls
+
+The same module exports `createW65C02Call` for
+[W65C02 assembly](m6502-assembly.md#w65c02-extensions). The memory and
+register inputs, executable ranges, stack contract, snapshots, trace and
+budget are shared with the NMOS interface. The WDC core supplies CMOS
+decimal flags and timing, indirect jumps across page boundaries and
+read-modify-write behavior. Errors use `W65C02CallError`.
+
+The flat guest has no interrupt or reset source. `BRK`, `WAI` and `STP`
+fail before retiring and report the corresponding mnemonic as their code.
+The 44 undefined WDC encodings raise `OPCODE`. The remaining 209 opcodes
+can execute. Run `node --test test/w65c02-guest.test.mjs` to exercise all
+256 byte values, including the refusal paths.
