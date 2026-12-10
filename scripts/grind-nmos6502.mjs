@@ -4,18 +4,29 @@
 // Exact source revision and its LICENSE are printed with every result.
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {readFileSync, existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import {NMOS6502, NMOS6502_OPCODES} from '../src/nmos6502.js';
+import {vectorDir} from './lib/cpu-test-corpus.mjs';
+// With CPU_TEST_CORPUS (private CrispStrobe/cpu-test-corpus, fetched at this
+// same revision) the vectors are read locally; otherwise fetched per opcode.
+// --all grinds all 256 opcodes, including the undocumented ones the core does
+// not claim (they are then reported, not hidden).
+const localDir = vectorDir('65x02', '6502', 'v1');
 const run = promisify(execFile);
 const revision = '2f6980a2d95757486c7bee24355c360e40e2a224';
 const root = `https://raw.githubusercontent.com/SingleStepTests/65x02/${revision}`;
-const requested = process.argv.slice(2);
-const opcodes = requested.length ? requested.map(s => parseInt(s, 16)) : NMOS6502_OPCODES;
+const requested = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const opcodes = process.argv.includes('--all') ? [...Array(256).keys()]
+  : requested.length ? requested.map(s => parseInt(s, 16)) : NMOS6502_OPCODES;
 const results = [];
 const fetchCode = 'import urllib.request,sys\nsys.stdout.buffer.write(urllib.request.urlopen(sys.argv[1],timeout=45).read())';
 async function check(opcode) {
   const op = opcode.toString(16).padStart(2, '0');
-  const {stdout} = await run('python', ['-c', fetchCode, `${root}/6502/v1/${op}.json`], {maxBuffer: 20 * 1024 * 1024});
-  const vectors = JSON.parse(stdout);
+  const local = localDir && join(localDir, `${op}.json.gz`);
+  const vectors = local && existsSync(local) ? JSON.parse(gunzipSync(readFileSync(local)).toString('utf8'))
+    : JSON.parse((await run('python', ['-c', fetchCode, `${root}/6502/v1/${op}.json`], {maxBuffer: 20 * 1024 * 1024})).stdout);
   const memory = new Uint8Array(65536), marked = new Uint32Array(65536);
   let epoch = 0, passed = 0;
   const failures = [];
