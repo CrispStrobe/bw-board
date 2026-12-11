@@ -96,11 +96,51 @@ NMI or boot sequence run in this profile.
 
 ## Verification and references
 
-Run `node --test test/electron.test.mjs`. Tests include every displayed
-byte in the seven default layouts, all 54 keyboard switches in each page,
-a real guest store, tone edges and an interrupt returning to the caller.
-They test the declared model against independent fixtures. Physical hardware
-and ROM execution were outside these tests.
+Run `node --test test/electron*.test.mjs`. The standalone checks include
+every displayed byte in the seven default layouts, all 54 keyboard
+switches in each page, tone edges and an interrupt returning to the caller.
+Four more checks use a [data-only recording](../test/fixtures/electron-reference.json).
+
+### Repeat the external reference run
+
+On 11 December 2026, two runs of [this probe](../scripts/electron-reference.mjs)
+on Node 24 produced identical records. Supply a separate LF checkout of
+[ElkJS ff123355](https://github.com/dmcoles/elkjs/tree/ff123355407f79a91f808e31222dcca5d51ea87f)
+with the corresponding OS and BASIC II images. The probe verifies SHA-256
+digests before loading the external code in a one-shot Node process.
+Ordinary tests and application builds use no external emulator or ROM.
+
+```sh
+node scripts/electron-reference.mjs /path/to/elkjs > /tmp/electron-observed.json
+cmp /tmp/electron-observed.json test/fixtures/electron-reference.json
+node --test test/electron*.test.mjs
+```
+
+- The probe types and runs an inline assembly listing. With mode 0
+  and the cursor disabled, `LDA #255:STA &3000:RTS` lights eight pixels
+  in the first sixteen. Editing the operand to 129 leaves two lit. Both
+  the byte written on the bus and the displayed counts agree.
+- For each mode, BASIC II selects the screen and hides the cursor. The
+  probe reads the OS writes to the start registers, then injects a
+  reproducible byte pattern through the bus and hashes the resulting
+  canvas. All seven screen origins and normalized hashes match (601,600
+  RAM-backed pixels). Mode 2 uses VDU 19 to set colours 8–15 to steady
+  colours 0–7. Sampling takes one RGB value per logical pixel, removing
+  the display's horizontal scaling and alternate scan lines. This ElkJS
+  build spaces mode 3 and 6 text rows nine lines apart. Our model follows
+  the manual's ten lines. The comparison retains the eight active lines
+  in each row and excludes the spacers on both sides.
+- The probe polls A, Space, Shift and Z using negative INKEY. Six sets
+  of simultaneous keys gave 24 matching byte values.
+- For `SOUND 1,-15,P,4` at P = 0, 52, 88, 100 and 136, the OS wrote
+  252, 117, 69, 58 and 34 to $FE06. Feeding those counter values into
+  the model gives pitches within 2% of the equal-tempered targets. This
+  checks the frequency scale using OS writes. The probe records no audio.
+
+These comparisons cover emulated firmware. They do not measure hardware
+timing, physical devices, IRQ latency, flashing or analogue output.
+
+### Technical sources
 
 - [The Advanced User Guide for the Acorn Electron](https://www.rigpix.com/vcomp/acorn_electron_advanced_manual.pdf),
   chapter 14 and appendices C–D, for register wiring, layouts and vectors.
