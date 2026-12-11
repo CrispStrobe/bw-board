@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * Run one guest subroutine on caller-owned flat RAM. The language host owns
+ * Run one guest subroutine on caller-owned RAM. The language host owns
  * allocation and source locations. This adapter owns the synthetic caller,
  * register transfer and per-call execution limit. See docs/NMOS6502-GUEST.md.
  */
@@ -66,8 +66,10 @@ function codeBounds(executable, CallError, allowEmpty) {
 
 /**
  * @param {{memory:Uint8Array, pc:number, a?:number, x?:number, y?:number, c?:number,
- *   executable?:number[][], maxInstructions?:number, services?:Map<number,{name:string,invoke:Function}>}} options
- * @returns A live call with step(), run([onStep]) and snapshot().
+ *   executable?:number[][], maxInstructions?:number, services?:Map<number,{name:string,invoke:Function}>,
+ *   machine?:ReturnType<typeof import('./electron.js').createElectron>, cooperative?:boolean}} options
+ * @returns A live call with step(), run([onStep]) and snapshot(). Cooperative
+ * Electron calls also provide renew() for the next batch of debugger steps.
  */
 export function createNMOS6502Call(options = {}) {
   return createCall(options, NMOS6502, nmosWidths, NMOS6502CallError, 'NMOS 6502');
@@ -80,7 +82,7 @@ export function createW65C02Call(options = {}) {
 
 function createCall({
   memory, pc, a = 0, x = 0, y = 0, c = 0, executable = [[0x2000, 0x8000]], maxInstructions = 100000,
-  services
+  services, machine, cooperative = false
 }, CPU, widths, CallError, model) {
   if (!(memory instanceof Uint8Array) || memory.length !== 65536 ||
       (typeof SharedArrayBuffer !== 'undefined' && memory.buffer instanceof SharedArrayBuffer)) {
@@ -95,12 +97,20 @@ function createCall({
   if (!Number.isInteger(maxInstructions) || maxInstructions < 1 || maxInstructions > 1000000) {
     throw new CallError('BUDGET', 'Expected an instruction limit from 1 to 1000000', pc);
   }
+  if (machine !== undefined && (CPU !== NMOS6502 || machine?.memory !== memory ||
+      !['read', 'write', 'advance'].every(k => typeof machine[k] === 'function'))) {
+    throw new CallError('MACHINE', 'Expected an NMOS machine sharing the guest memory');
+  }
+  if (typeof cooperative !== 'boolean' || (cooperative && !machine))
+    throw new CallError('BUDGET', 'Cooperative stepping requires an Electron machine and a boolean option', pc);
   // A service replaces exactly one externally owned entry point. No byte in
   // that page becomes executable and no firmware is copied into guest RAM.
   if (services !== undefined && !(services instanceof Map))
     throw new CallError('SERVICES', 'Expected a map of service entries');
   const entries = new Map();
   const availableAt = codeBounds(executable, CallError, services?.size > 0);
+  if (machine && executable.some(([, end]) => end > 0x8000))
+    throw new CallError('RANGES', 'Machine code must fit in the lower 32 KiB');
   for (const [address, service] of services ?? []) {
     if (!Number.isInteger(address) || address < 0 || address > 65535 || availableAt(address) ||
         typeof service?.name !== 'string' || !service.name || typeof service.invoke !== 'function')
@@ -110,10 +120,12 @@ function createCall({
   if (!availableAt(pc) && !entries.has(pc)) throw new CallError('ENTRY', 'Entry outside executable guest RAM', pc);
 
   let steps = 0, done = false, writes = null;
-  const read = address => memory[address];
+  let stepLimit = maxInstructions, runDepth = 0;
+  const read = machine ? address => machine.read(address) : address => memory[address];
   function write(address, value) {
     if (writes) writes.push({address, previous: memory[address], value});
-    memory[address] = value;
+    if (machine) machine.write(address, value);
+    else memory[address] = value;
   }
   const cpu = new CPU({read, write});
   // Model a JSR ending at $02FF. Its stack frame and all guest writes remain
@@ -128,15 +140,39 @@ function createCall({
     return {pc, a, x, y, p, s, cycles, steps, done, result};
   }
 
+  // A host can grant one fresh slice after yielding. Unused steps never
+  // accumulate. The original absolute limit still applies throughout run(),
+  // including any nested steps requested by its observer.
+  function renew() {
+    if (done) throw new CallError('RETURNED', 'Guest call already returned', cpu.pc, steps);
+    if (runDepth) throw new CallError('BUDGET', 'Cannot renew during run()', cpu.pc, steps);
+    stepLimit = Math.min(Number.MAX_SAFE_INTEGER, steps + maxInstructions);
+  }
+
   function retire(trace) {
     const {pc, s} = cpu;
     const fault = (code, message) => new CallError(code, message, pc, steps);
     if (done) throw fault('RETURNED', 'Guest call already returned');
-    if (steps >= maxInstructions) throw fault('LIMIT', 'Guest instruction limit reached');
+    if (steps >= (runDepth ? maxInstructions : stepLimit)) throw fault('LIMIT', 'Guest instruction limit reached');
     if (memory.length !== 65536) throw fault('MEMORY', 'Guest RAM changed size during the call');
     const service = entries.get(pc);
     const available = service ? 1 : availableAt(pc);
     if (!available) throw fault('FETCH', 'PC outside executable guest RAM');
+    const cycles = cpu.cycles;
+    if (machine?.irq && !(cpu.p & 4)) {
+      // A hardware IRQ is itself one bounded debugger step. Its handler
+      // must be executable guest code, never a synthetic RTS service.
+      const vector = read(0xfffe) | (read(0xffff) << 8);
+      if (!availableAt(vector)) throw fault('IRQ', 'IRQ vector outside executable guest RAM');
+      if (s < 2 || s > 0xfd) throw fault('IRQ', 'Insufficient guest stack for interrupt');
+      const before = trace && snapshot();
+      writes = trace ? [] : null;
+      cpu.irq();
+      machine.advance(cpu.cycles - cycles);
+      steps++;
+      if (trace) return {text: 'IRQ', interrupt: 'IRQ', bytes: [], length: 0, before, after: snapshot(), writes};
+      return;
+    }
     const opcode = service ? 0x60 : read(pc);
     if (!widths[opcode]) throw fault('OPCODE', `Unsupported ${model} opcode ${hex(opcode, 2)}`);
     if (opcode === 0x00) throw fault('BRK', 'Guest BRK requires an interrupt handler');
@@ -171,6 +207,7 @@ function createCall({
       cpu.s += 2;
       cpu.cycles += 6;
     } else cpu.step();
+    if (machine) machine.advance(cpu.cycles - cycles);
     steps++;
     done = returning && cpu.pc === RETURN_PC && cpu.s === 0xff;
     if (trace) return {...decoded, before, after: snapshot(), writes};
@@ -178,14 +215,20 @@ function createCall({
 
   return {
     snapshot,
+    ...(cooperative && {renew}),
     step: () => retire(true),
     run(onStep) {
       if (onStep !== undefined && typeof onStep !== 'function') throw new TypeError('Expected an onStep function');
-      while (!done) {
-        if (onStep) onStep(retire(true));
-        else retire(false);
+      runDepth++;
+      try {
+        while (!done) {
+          if (onStep) onStep(retire(true));
+          else retire(false);
+        }
+        return snapshot();
+      } finally {
+        runDepth--;
       }
-      return snapshot();
     }
   };
 }

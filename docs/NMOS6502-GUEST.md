@@ -38,8 +38,10 @@ console.log(result & 255, memory[0x70]); // 42 42
   final snapshot. `run(onStep)` also passes every remaining step to an observer.
   The adapter keeps no trace history.
 - The call allows `maxInstructions` from 1 to 1,000,000, default 100,000,
-  shared across all step and run operations. For cooperative cancellation,
-  issue small batches of steps and yield to the host between batches.
+  shared across all step and run operations by default. For cooperative
+  cancellation, issue small batches of steps and yield to the host between
+  batches. Only [live Electron calls](ELECTRON.md#live-keyboard-polling)
+  can opt into renewing the allowance for `step()`.
 
 This profile has no firmware, interrupt handler or devices. It refuses BRK
 and undocumented or CMOS-only opcodes. Execution errors carry a stable
@@ -91,3 +93,10 @@ trace has the service name in `service` and `text`, no instruction bytes,
 and the same register and write records as a CPU instruction. Unmapped
 addresses retain the normal fetch restrictions. No service is installed
 by default.
+
+## Optional Electron hardware
+
+For NMOS calls, the [Electron machine](ELECTRON.md) adds mapped video,
+keyboard, tone and interrupts. Pass `machine` and its `memory` together.
+All executable ranges must fit in the lower 32 KiB. A mismatched machine
+raises MACHINE. The flat profiles keep their original memory and timing.
