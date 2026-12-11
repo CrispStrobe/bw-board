@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createNMOS6502Call, NMOS6502CallError} from '../src/nmos6502-guest.js';
+import {createNMOS6502Call, createW65C02Call, NMOS6502CallError} from '../src/nmos6502-guest.js';
 
 const pc = 0x2000;
 function fixture(bytes, opts = {}) {
@@ -124,4 +124,49 @@ test('invalid requests are refused before writing the synthetic stack', () => {
   }
   assert.equal(memory[0x1fe], 0);
   assert.equal(memory[0x1ff], 0);
+});
+
+for (const create of [createNMOS6502Call, createW65C02Call]) {
+  test(create.name + ' supports named direct, nested and tail services without enabling ROM fetch', () => {
+    const memory = new Uint8Array(65536);
+    const service = {name: 'READ', invoke: ({a}, read) =>
+      ({a: a + read(0x70), writes: [{address: 0x70, value: a}]})};
+    const services = new Map([[0xffee, service]]);
+    const direct = create({memory, pc: 0xffee, services, executable: [], a: 10}).step();
+    assert.equal(direct.after.done, true);
+    assert.equal(direct.after.cycles, 6);
+    assert.equal(direct.service, 'READ');
+    assert.deepEqual(direct.bytes, []);
+    assert.deepEqual(direct.writes, [{address: 0x70, previous: 0, value: 10}]);
+    memory.set([0x20, 0xee, 0xff, 0x4c, 0xee, 0xff], pc);
+    const call = create({memory, pc, services, a: 16});
+    const limited = create({memory, pc, services, maxInstructions: 1});
+    services.clear();
+    service.invoke = null;
+    const trace = [];
+    const result = call.run(row => trace.push(row));
+    assert.deepEqual(trace.map(r => r.text), ['JSR $FFEE', 'READ', 'JMP $FFEE', 'READ']);
+    assert.equal(trace[1].after.pc, pc + 3);
+    assert.equal(result.a, 42);
+    assert.equal(result.cycles, 21);
+    assert.equal(memory[0xffee], 0);
+    fault(limited.run, 'LIMIT', 0xffee, 1);
+    fault(create({memory, pc}).run, 'FETCH', 0xffee, 1);
+  });
+}
+
+test('services reject overlap, malformed replies and changes to the active return address', () => {
+  const service = (reply, addr = 0xffee) => new Map([[addr, {name: 'TEST', invoke: () => reply}]]);
+  for (const services of [true, service({}, pc), service({}, 65536)])
+    assert.throws(() => fixture([0x60], {services}), {code: 'SERVICES'});
+  for (const reply of [undefined, {a: 256}, {s: 0}, {pc: 0}, {a: -1},
+    {writes: [{address: 4, value: 8}, {address: 65536, value: 0}]},
+    {writes: [{address: 0x1fe, value: 0}]}]) {
+    const {memory, call} = fixture([0x4c, 0xee, 0xff], {services: service(reply)});
+    fault(call.run, 'SERVICE', 0xffee, 1);
+    assert.equal(memory[4], 0);
+  }
+  const {memory, call} = fixture([0x4c, 0xee, 0xff], {services: service({})});
+  memory[0x1ff] = 0;
+  fault(call.run, 'RETURN', 0xffee, 1);
 });
