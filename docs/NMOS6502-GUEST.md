@@ -91,3 +91,10 @@ trace has the service name in `service` and `text`, no instruction bytes,
 and the same register and write records as a CPU instruction. Unmapped
 addresses retain the normal fetch restrictions. No service is installed
 by default.
+
+## Optional Electron hardware
+
+For NMOS calls, the [Electron machine](ELECTRON.md) adds mapped video,
+keyboard, tone and interrupts. Pass `machine` and its `memory` together.
+All executable ranges must fit in the lower 32 KiB. A mismatched machine
+raises MACHINE. The flat profiles keep their original memory and timing.
