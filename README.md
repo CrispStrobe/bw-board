@@ -96,6 +96,7 @@ x86 work — the [80386 guide](docs/I80386-EXPERIMENTAL.md), the
 | --- | --- |
 | Simulate a circuit in Node or in a browser host | [Build and read a netlist](docs/WORKFLOWS.md#build-and-read-a-netlist) |
 | Connect firmware to a circuit or run a guest artifact | [Select a machine and load an artifact](docs/WORKFLOWS.md#select-a-machine-and-load-an-artifact) |
+| Assemble guest code offline or embed a codec in a language frontend | [Z80](docs/z80-assembly.md) and [6502 or W65C02](docs/m6502-assembly.md) |
 | Add a debugger or record and replay inputs | [Integrate a debugger](docs/WORKFLOWS.md#integrate-a-debugger) |
 | Reproduce an engine problem or compare a model against a reference | [Develop and verify](docs/WORKFLOWS.md#develop-and-verify) |
 
