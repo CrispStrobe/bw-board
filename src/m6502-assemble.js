@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
- * Offline, two-pass assembly of a contiguous NMOS 6502 instruction listing.
+ * Offline, two-pass assembly of a contiguous NMOS 6502 or W65C02 listing.
  * For another expression language or runtime assembly use m6502-asm directly.
  */
-import {Asm6502Error, parse6502Instruction, resolve6502Mode, encode6502} from './m6502-asm.js';
+import {
+    Asm6502Error, parse6502Instruction, resolve6502Mode, encode6502,
+    parseW65C02Instruction, resolveW65C02Mode, encodeW65C02
+} from './m6502-asm.js';
 
 function operand(expression, loc) {
     if (!expression) return {};
@@ -31,7 +34,15 @@ function operand(expression, loc) {
  * @returns {{entry:number, bytes:Uint8Array, symbols:Map<string,number>,
  *            listing:Array<{line:number,column:number,address:number,bytes:Uint8Array,mode:string}>}}
  */
-export function assemble6502(source, {origin = 0x2000} = {}) {
+export function assemble6502(source, options) {
+    return assemble(source, options, parse6502Instruction, resolve6502Mode, encode6502);
+}
+
+export function assembleW65C02(source, options) {
+    return assemble(source, options, parseW65C02Instruction, resolveW65C02Mode, encodeW65C02);
+}
+
+function assemble(source, {origin = 0x2000} = {}, parse, resolve, encode) {
     if (!Number.isInteger(origin) || origin < 0 || origin > 65535) {
         throw new Asm6502Error('ASM_PC', 'origin outside 64 KiB address space');
     }
@@ -52,28 +63,32 @@ export function assemble6502(source, {origin = 0x2000} = {}) {
         }
         if (!statement) continue;
         const loc = {line: i + 1, column: text.length - statement.length + 1};
-        if (/^(?:inc|dec)\s+a$/i.test(statement)) {
+        if (parse === parse6502Instruction && /^(?:inc|dec)\s+a$/i.test(statement)) {
             throw new Asm6502Error('ASM_MODE', 'accumulator increment and decrement require a CMOS CPU', loc);
         }
-        const instruction = parse6502Instruction(statement, loc);
+        const instruction = parse(statement, loc);
         const arg = operand(instruction.expression, loc);
-        const mode = resolve6502Mode({...instruction, value: arg.value});
+        const destination = operand(instruction.targetExpression, loc);
+        const mode = resolve({...instruction, value: arg.value});
         // Use a valid provisional destination for unresolved branches. All
         // other unresolved symbols use zero in the already fixed width.
         const value = arg.name ? (mode === 'rel' ? pc : 0) : arg.value;
         const placed = {...instruction, mode, pc};
-        pc += encode6502({...placed, value}).length;
-        planned.push({placed, arg});
+        const target = destination.name ? pc : destination.value;
+        pc += encode({...placed, value, target}).length;
+        planned.push({placed, arg, destination});
     }
 
     const bytes = new Uint8Array(pc - origin);
-    const listing = planned.map(({placed, arg}) => {
-        const {line, column, pc: address, mode} = placed;
+    function evaluate(arg, placed) {
         if (arg.name && !symbols.has(arg.name)) {
             throw new Asm6502Error('ASM_UNDEFINED', `undefined label ${arg.name}`, placed);
         }
-        const value = arg.name ? symbols.get(arg.name) + arg.offset : arg.value;
-        const encoded = encode6502({...placed, value});
+        return arg.name ? symbols.get(arg.name) + arg.offset : arg.value;
+    }
+    const listing = planned.map(({placed, arg, destination}) => {
+        const {line, column, pc: address, mode} = placed;
+        const encoded = encode({...placed, value: evaluate(arg, placed), target: evaluate(destination, placed)});
         bytes.set(encoded, address - origin);
         return {line, column, address, mode, bytes: encoded};
     });

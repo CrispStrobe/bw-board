@@ -1,8 +1,8 @@
-# NMOS 6502 assembly
+# NMOS 6502 and W65C02 assembly
 
-Both JavaScript entry points run offline. They encode the 151 documented
-NMOS 6502 opcode forms. Select a CPU explicitly when executing the resulting
-image. There is no dependency on a desktop assembler or a BASIC interpreter.
+Use `assemble6502` for the 151 documented NMOS forms or `assembleW65C02`
+for the 212 WDC forms. Both work offline. Select the matching CPU when
+executing the resulting image. There is no dependency on a desktop assembler or a BASIC interpreter.
 
 ## Assemble a source file
 
@@ -44,7 +44,7 @@ $3000. The caller controls CPU execution and instruction limits.
 - `symbols` is a Map from names to addresses. Each `listing` row carries the
   instruction's 1-based line and column, absolute address, mode and bytes.
   This frontend accepts instructions only. There are no directives, macros,
-  undocumented opcodes or CMOS extensions.
+  or undocumented opcodes. CMOS extensions need the W65C02 entry point.
 
 ## Embed the instruction codec in another language
 
@@ -77,10 +77,49 @@ on another pass. For implied and accumulator forms omit `value`.
 `ASM_MNEMONIC`, `ASM_MODE`, `ASM_OPERAND`, `ASM_RANGE`, `ASM_BRANCH` and
 `ASM_PC`. Source assembly also reports `ASM_DUPLICATE` and `ASM_UNDEFINED`.
 
+## W65C02 extensions
+
+Use matching assembler and call functions. The NMOS functions keep their
+original instruction set even when both processors are used in the same page.
+
+```js
+import {assembleW65C02} from 'bw-board/m6502-assemble.js';
+import {createW65C02Call} from 'bw-board/nmos6502-guest.js';
+
+const {entry, bytes} = assembleW65C02(`
+    STZ $70
+    SMB3 $70
+    BBS3 $70,ok
+    LDA #0
+    BRA done
+ok: LDA #41
+    INC A
+done: STA $3000
+    RTS`);
+const memory = new Uint8Array(65536);
+memory.set(bytes, entry);
+const call = createW65C02Call({memory, pc: entry, executable: [[entry, entry + bytes.length]]});
+const result = call.run();
+console.log(result.a, memory[0x3000]); // 42 42
+```
+
+The low-level API exports `W65C02_FORMS`, `parseW65C02Instruction`,
+`resolveW65C02Mode` and `encodeW65C02` from `m6502-asm.js`. Modes include
+zero-page indirect (`zpi`), absolute indexed indirect (`iax`) and bit
+branches (`zpr`). For `BBR0` through `BBR7` and `BBS0` through `BBS7`,
+evaluate `expression` as a zero-page address and `targetExpression` as a
+16-bit destination. Pass them as `value` and `target`, respectively.
+The displacement is relative to PC + 3. Both expressions may contain
+commas inside nested functions. Write `INC A` or `DEC A` for the accumulator.
+
+All 212 documented forms assemble. The [bounded call](NMOS6502-GUEST.md#w65c02-calls)
+runs 209 of them. Use the full machine when an interrupt or reset must
+resume execution.
+
 ## Verification
 
 ```sh
-node --test test/m6502-asm.test.mjs test/m6502-assemble.test.mjs test/w65c02-disasm-register.test.mjs test/kim1-cpu.test.mjs test/w65c02-disasm.test.mjs test/w65c02.test.mjs
+node --test test/w65c02-asm.test.mjs test/w65c02-guest.test.mjs test/m6502-asm.test.mjs test/m6502-assemble.test.mjs test/w65c02-disasm-register.test.mjs test/kim1-cpu.test.mjs test/w65c02-disasm.test.mjs test/w65c02.test.mjs
 ```
 
 The opcode sweep starts from the CPU's independent whitelist and decodes
