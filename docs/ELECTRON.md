@@ -21,6 +21,43 @@ console.log(frame.pixels.slice(0, 8)); // eight white pixels
 cpu.run();                           // RTS
 ```
 
+## Live keyboard polling
+
+An interactive debugger can opt into `cooperative: true` on a machine-backed
+NMOS call. Issue a bounded batch of steps, then yield to the browser or
+worker host. Renew only when the host requests another batch. The following
+example waits for A, including across repeated 2,000-instruction slices.
+
+```js
+const machine = createElectron();
+const {memory} = machine;
+machine.write(0xfe05, 8);
+// LDA $AFFF, AND #4, BEQ back to LDA, RTS
+memory.set([0xad, 0xff, 0xaf, 0x29, 4, 0xf0, 0xf9, 0x60], 0x2000);
+const cpu = createNMOS6502Call({machine, memory, pc: 0x2000,
+  executable: [[0x2000, 0x2008]], cooperative: true, maxInstructions: 2000});
+
+function onHostTick(keys) {
+  machine.setKeys(keys);             // [] until A is held, then [-66]
+  cpu.renew();
+  for (let i = 0; i < 2000; i++) {
+    const {after} = cpu.step();
+    if (after.done) return after;     // stop requesting ticks
+  }
+  return cpu.snapshot();
+}
+```
+
+The host alone has `renew()`. It replaces the remaining step allowance
+with `maxInstructions`, preserving registers, stack, RAM, device state and
+cumulative step and cycle counts. Calling it twice grants one batch.
+Exhausting the allowance raises LIMIT before the next instruction.
+The host may renew after that stop. Renewing after RTS raises RETURNED.
+
+`run()` always checks the original per-call limit against total retired
+instructions, including earlier debugger steps. Calling `renew()` from its
+observer raises BUDGET. Ordinary calls omit the method entirely.
+
 ## Display
 
 `createElectron({memory, mode, keys})` defaults to a new 65,536-byte array,

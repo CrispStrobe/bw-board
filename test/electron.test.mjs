@@ -154,6 +154,60 @@ test('keyboard columns combine simultaneous keys and remain distinct from RAM', 
   assert.equal(m.memory[0xc000], 0);
 });
 
+test('cooperative polling resumes the same Electron call after 102000 instructions', () => {
+  // LDA $AFFF, AND #4, BEQ back to LDA, RTS. Key A is bit 2 on page 8.
+  const {cpu, machine} = fixture([0xad, 0xff, 0xaf, 0x29, 4, 0xf0, 0xf9, 0x60],
+    {cooperative: true, maxInstructions: 2000});
+  machine.write(0xfe05, 8);
+  for (let slice = 0; slice < 51; slice++) {
+    if (slice) cpu.renew();
+    for (let i = 0; i < 2000; i++) cpu.step();
+    assert.throws(cpu.step, {code: 'LIMIT', steps: 2000 * (slice + 1)});
+  }
+  const paused = cpu.snapshot();
+  assert.deepEqual([paused.steps, paused.cycles, paused.pc, paused.s], [102000, 306000, 0x2000, 0xfd]);
+  machine.setKeys([-66]);
+  cpu.renew();
+  assert.deepEqual(cpu.snapshot(), paused);
+  assert.throws(cpu.run, {code: 'LIMIT', steps: 102000});
+  cpu.step();
+  cpu.step();
+  cpu.step();
+  const {after} = cpu.step();
+  assert.deepEqual([after.done, after.steps, after.a, after.cycles], [true, 102004, 4, 306014]);
+  assert.equal(machine.cycles, after.cycles);
+  assert.throws(cpu.renew, {code: 'RETURNED'});
+});
+
+test('renewal is opt-in, never banks unused steps and cannot extend run()', () => {
+  const loop = [0x4c, 0, 0x20];
+  const ordinary = fixture(loop, {maxInstructions: 2}).cpu;
+  assert.equal(ordinary.renew, undefined);
+  assert.throws(ordinary.run, {code: 'LIMIT', steps: 2});
+  assert.throws(() => fixture(loop, {cooperative: 1}), {code: 'BUDGET'});
+  for (const create of [createNMOS6502Call, createW65C02Call]) {
+    const memory = new Uint8Array(65536);
+    assert.throws(() => create({pc: 0x2000, memory, cooperative: true}), {code: 'BUDGET'});
+    assert.equal(memory[0x1fe], 0);
+  }
+  const {cpu} = fixture(loop, {cooperative: true, maxInstructions: 2});
+  cpu.step();
+  cpu.renew();
+  cpu.renew();
+  let observed = 0;
+  assert.throws(() => cpu.run(() => {
+    observed++;
+    assert.throws(cpu.renew, {code: 'BUDGET'});
+    assert.throws(cpu.step, {code: 'LIMIT', steps: 2});
+  }), {code: 'LIMIT', steps: 2});
+  assert.equal(observed, 1);
+  assert.equal(cpu.step().after.steps, 3);
+  assert.throws(cpu.step, {code: 'LIMIT', steps: 3});
+  cpu.renew();
+  assert.throws(cpu.run, {code: 'LIMIT', steps: 3});
+  assert.equal(cpu.step().after.steps, 4);
+});
+
 test('every negative INKEY code maps to a unique switch in either keyboard page', () => {
   // User Guide chapter 25, in alphabetic order, then digits, punctuation
   // and special keys. Select columns A13 to A0 as in the service manual.

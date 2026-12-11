@@ -38,8 +38,10 @@ console.log(result & 255, memory[0x70]); // 42 42
   final snapshot. `run(onStep)` also passes every remaining step to an observer.
   The adapter keeps no trace history.
 - The call allows `maxInstructions` from 1 to 1,000,000, default 100,000,
-  shared across all step and run operations. For cooperative cancellation,
-  issue small batches of steps and yield to the host between batches.
+  shared across all step and run operations by default. For cooperative
+  cancellation, issue small batches of steps and yield to the host between
+  batches. Only [live Electron calls](ELECTRON.md#live-keyboard-polling)
+  can opt into renewing the allowance for `step()`.
 
 This profile has no firmware, interrupt handler or devices. It refuses BRK
 and undocumented or CMOS-only opcodes. Execution errors carry a stable
