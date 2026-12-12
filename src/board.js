@@ -49,7 +49,7 @@ import { meterQuadraticSegment, meterQuadraticIntegral } from './meter-quadratur
 import { feedI2CSlave } from './devices/i2c-slave.js';
 import { checkCurrentBudget } from './current-ratings.js';
 import { createWorld, bindPartsToHost, lightLevel, lightControlDefault } from './world.js';
-import { junctionModelOf, chooseGroundReference, ledSeriesCurrent } from './mna.js';
+import { junctionModelOf, chooseGroundReference, ledSeriesCurrent, junctionOpts, shockleyParams } from './mna.js';
 import { buildThermalEntries, stepThermal, shortestTau, surroundOf } from './thermal.js';
 
 /** Re-solve when a thermal-model part has moved this far (K) since it last stamped. */
@@ -5180,6 +5180,38 @@ export class BoardImpl {
   }
 
   /**
+   * The explicit Shockley card the transient solves an undeclared diode/LED
+   * with (operatingPoint's `junctions: 'engine'`). Refuses, naming the
+   * reason, whatever is not that exponential device.
+   */
+  _engineJunctionCard(part, what) {
+    const params = part.params ?? {};
+    const route = part._junctionModel ?? junctionModelOf(part, undefined);
+    if (route !== 'shockley') {
+      throw new Error(`operatingPoint: unsupported ${what} ${part.id}; the engine routes it to the `
+        + `piecewise knee (${route}), a different device from the calibrated exponential, `
+        + "which junctions: 'engine' does not derive");
+    }
+    const derivable = new Set(['vf', 'color', 'is', 'n', 'rs']);
+    const extra = Object.keys(params).find(name => !derivable.has(name));
+    if (extra) {
+      throw new Error(`operatingPoint: unsupported ${what} ${part.id}; parameter ${extra} `
+        + "is outside what junctions: 'engine' derives (vf, color, and any of is, n, rs)");
+    }
+    const opts = junctionOpts({ ...part, _junctionModel: 'shockley' });
+    const vf = junctionVf(part);
+    // The 25 C card: calibrated at the part's nominal vf, NOT effVf. The
+    // explicit path then applies the bench shift to it as to any stated Is.
+    const p = shockleyParams({ n: opts.n, rs: opts.rs, is: params.is }, vf);
+    return {
+      part: part.id, kind: part.kind,
+      params: { model: 'shockley', is: p.is, n: opts.n, rs: p.rs },
+      from: params.is !== undefined ? 'stated is'
+        : `vf=${vf} V at 20 mA (engine calibration, 25 C)`,
+    };
+  }
+
+  /**
    * Compute, but do not adopt, a DC operating point for the first proven
    * public domain: grounded static native R/C/L/D/Z/Q/M/V/I/E/G networks.
    * Semiconductor devices must explicitly select a supported model and its
@@ -5187,11 +5219,29 @@ export class BoardImpl {
    * This is not
    * an instantaneous read: capacitors are open, independent of stored charge.
    * Positive current means current INTO the named part terminal.
+   *
+   * `junctions: 'engine'` (opt-in) admits a diode or LED that declares NO
+   * `model` and only `vf`/`color`, when the engine itself routes it to the
+   * exponential path (junctionModelOf → 'shockley', the default since the
+   * 2026-11-23 ruling). It is solved with the SAME card the transient stamps:
+   * n and rs from junctionOpts, Is calibrated by shockleyParams so junction +
+   * rs drop the part's (per-colour) vf at 20 mA. The card is the 25 C card;
+   * the bench temperature then shifts it exactly as it shifts any stated Is.
+   * Nothing is silent: every derived card is listed in
+   * `analysis.diodes.derived`. The default, 'explicit', is unchanged. A part
+   * routed to the piecewise knee (`model: 'pwl'`, or JUNCTION_ROUTING pwl /
+   * headroom) is still refused: the knee is a different device, not a
+   * missing parameter.
    */
-  operatingPoint({ waveformBias = 'refuse' } = {}) {
+  operatingPoint({ waveformBias = 'refuse', junctions = 'explicit' } = {}) {
     if (!['refuse', 'dc-value', 'time-zero'].includes(waveformBias)) {
       throw new Error(`operatingPoint: unknown waveform bias mode ${waveformBias}`);
     }
+    if (!['explicit', 'engine'].includes(junctions)) {
+      throw new Error(`operatingPoint: unknown junctions mode ${junctions}`);
+    }
+    /** part id → derived explicit Shockley card (junctions: 'engine' only) */
+    const derivedCards = new Map();
     if (!this.powered) {
       throw new Error('operatingPoint: the board is powered off; a source-on DC point was not computed');
     }
@@ -5231,14 +5281,20 @@ export class BoardImpl {
         }
       }
       if (part.kind === 'diode' || part.kind === 'led') {
-        const params = part.params ?? {};
+        let params = part.params ?? {};
         const what = part.kind === 'led' ? 'LED' : 'diode';
+        if (junctions === 'engine' && params.model === undefined) {
+          const card = this._engineJunctionCard(part, what);
+          derivedCards.set(part.id, card);
+          params = { ...params, ...card.params };
+        }
         if (params.model !== 'shockley') {
           throw new Error(`operatingPoint: unsupported ${what} ${part.id}; `
             + "model must be explicitly 'shockley'"
             + (part.kind === 'led' && params.vf !== undefined
               ? ` (this LED declares only vf=${params.vf}, which is the knee model: `
-                + 'add is, n and rs to ask for its DC operating point)' : ''));
+                + "add is, n and rs, or pass junctions: 'engine' to solve it with the "
+                + "engine's own calibrated card)" : ''));
         }
         for (const name of ['is', 'n']) {
           if (typeof params[name] !== 'number' || !Number.isFinite(params[name])
@@ -5253,7 +5309,9 @@ export class BoardImpl {
         }
         const admitted = part.kind === 'led'
           ? LED_OPERATING_POINT_PARAMS : DIODE_OPERATING_POINT_PARAMS;
-        const extra = Object.keys(params).find(name => !admitted.has(name));
+        // A derived card's inputs (vf, color) are what it was derived FROM.
+        const extra = Object.keys(params).find(name => !admitted.has(name)
+          && !(derivedCards.has(part.id) && (name === 'vf' || name === 'color')));
         if (extra) {
           throw new Error(`operatingPoint: unsupported ${what} ${part.id}; `
             + `parameter ${extra} is outside the explicit Shockley DC domain`);
@@ -5567,7 +5625,9 @@ export class BoardImpl {
       .filter(part => part.kind === 'inductor').map(part => part.id));
     const parts = this._solveParts.map(part => inductorIds.has(part.id)
       ? { ...part, kind: 'vsource', params: { volts: 0 }, terminals: ['pos', 'neg'] }
-      : { ...part });
+      : derivedCards.has(part.id)
+        ? { ...part, params: { ...part.params, ...derivedCards.get(part.id).params } }
+        : { ...part });
     const nets = this._solveNets.map(net => ({
       ...net,
       terminals: net.terminals.map(terminal => {
@@ -5624,6 +5684,14 @@ export class BoardImpl {
           // vf is the Newton seed, color is a label.
           kinds: ['diode', 'led'],
           ledNonElectricalParameters: ['vf', 'color'],
+          // Only in the opt-in mode, so the default result keeps its shape:
+          // the cards solved in place of absent ones.
+          ...(junctions === 'engine' ? {
+            junctions,
+            derived: [...derivedCards.values()].map(c => ({
+              part: c.part, kind: c.kind, ...c.params, from: c.from,
+            })),
+          } : {}),
           thermalVoltage: JUNCTION_THERMAL_VOLTAGE,
           temperatureModel: 'fixed',
         },

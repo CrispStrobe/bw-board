@@ -2517,6 +2517,11 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // NR_STALL_V for NR_STALL_ITERS iterations, the rest of this run solves
   // with one refinement step. A run that converges without stalling never
   // gets there, so its answer is bit for bit what it was.
+  // Operating-point solves only: inside a transient (backward-Euler) step the
+  // same trigger fired on 54-motor-driver's first green flag at deltas of
+  // 2-3e-5 V, every refined run failed, and the step latched
+  // transient-solve-not-converged at t = 19.9 us; without it those steps
+  // converge.
   let refine = false;
   let stalled = 0;
   let prevDelta = Infinity;
@@ -3505,7 +3510,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
     }
 
-    if (!refine && maxDelta >= NR_TOL && maxDelta < NR_STALL_V && maxDelta >= 0.5 * prevDelta) {
+    if (!refine && transient === null && maxDelta >= NR_TOL && maxDelta < NR_STALL_V && maxDelta >= 0.5 * prevDelta) {
       if (++stalled >= NR_STALL_ITERS) refine = true;
     } else {
       stalled = 0;

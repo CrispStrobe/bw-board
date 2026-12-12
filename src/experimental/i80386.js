@@ -2284,7 +2284,9 @@ export class ExperimentalI80386 {
           off = (off + Math.imul(this._reg(index, 32), scale)) >>> 0;
         if (base === 5 && mod === 0) off = (off + this._fetchN(4)) >>> 0;
         else {
-          off = (off + this._reg(base, 32)) >>> 0;
+          // With no index (100b) and a non-zero scale the 386 scales the
+          // base register instead (undocumented; SingleStepTests/80386 README).
+          off = (off + Math.imul(this._reg(base, 32), index === 4 ? scale : 1)) >>> 0;
           usesEsp = base === 4;
           if (base === 4 || base === 5) seg = SEG_SS;
         }
@@ -2659,9 +2661,8 @@ export class ExperimentalI80386 {
   _group3(op, width, address32, override) {
     const operandWidth = op === 0xf6 ? 8 : width;
     const ea = this._decodeEA(address32, override);
-    if (ea.reg === 1)
-      throw new I80386Fault(6, null, "invalid group-3 extension");
-    if (ea.reg === 0) {
+    // /1 is an undocumented alias of TEST on the 386 (no #UD).
+    if (ea.reg === 0 || ea.reg === 1) {
       const immediate = this._fetchN(operandWidth >>> 3);
       this._setLogic(
         this._operandRead(ea, operandWidth) & immediate,
@@ -2806,15 +2807,29 @@ export class ExperimentalI80386 {
     this.eip = normalized;
   }
 
+  // Successive pops from a 16-bit real-mode/VM86 stack: SP wraps at 64 KiB
+  // between elements (IRET/RETF with SP=FFFC take the rest from SS:0000).
+  _popRealStack16(sp, width, count) {
+    const values = [];
+    for (let index = 0; index < count; index++)
+      values.push(this._read(SEG_SS, (sp + index * (width >>> 3)) & 0xffff, width));
+    return values;
+  }
+
   _farRealReturn(width, discard) {
     if (this.protectedMode && !this.virtual8086)
       return this._protectedFarReturn(width, discard);
     const bytes = width >>> 3;
     const stack32 = !!this.segmentCaches[SEG_SS].default32;
     const old = stack32 ? this.esp : this.sp;
-    const address = this._linear(SEG_SS, old, bytes * 2);
-    const target = this._readLinear(address, bytes);
-    const selector = this._readLinear((address + bytes) >>> 0, bytes) & 0xffff;
+    let target, selector;
+    if (!stack32) [target, selector] = this._popRealStack16(old, width, 2);
+    else {
+      const address = this._linear(SEG_SS, old, bytes * 2);
+      target = this._readLinear(address, bytes);
+      selector = this._readLinear((address + bytes) >>> 0, bytes);
+    }
+    selector &= 0xffff;
     if (target > 0xffff)
       throw new I80386Fault(13, 0, "real far return exceeds CS limit");
     const next = stack32
@@ -4259,6 +4274,8 @@ export class ExperimentalI80386 {
   }
 
   _shift(value, width, operation, count) {
+    // Group-2 /6 is an undocumented alias of SHL (/4) on the 386.
+    if (operation === 6) operation = 4;
     count &= 31;
     if (count === 0) return value;
     const mask = maskFor(width);
@@ -4307,11 +4324,14 @@ export class ExperimentalI80386 {
     }
     let result;
     let carry;
+    // Byte SHL/SHR by 16 or 24 leave the same CF as a shift by 8 on the 386
+    // (CF is undefined past the operand width; SingleStepTests/80386 D2).
+    const wrapsByte = width === 8 && count > 8 && !(count & 7);
     if (operation === 4) {
-      carry = count <= width ? (original >>> (width - count)) & 1 : 0;
+      carry = count <= width ? (original >>> (width - count)) & 1 : wrapsByte ? original & 1 : 0;
       result = (original * 2 ** count) & mask;
     } else if (operation === 5) {
-      carry = count <= width ? (original >>> (count - 1)) & 1 : 0;
+      carry = count <= width ? (original >>> (count - 1)) & 1 : wrapsByte ? original >>> 7 : 0;
       result = count >= width ? 0 : original >>> count;
     } else if (operation === 7) {
       const signed =
@@ -4351,14 +4371,19 @@ export class ExperimentalI80386 {
     const dst = BigInt.asUintN(width, BigInt(destination));
     const src = BigInt.asUintN(width, BigInt(source));
     const shift = BigInt(count);
-    const joined = right ? (src << bits) | dst : (dst << bits) | src;
+    // A 16-bit count of 17..31 keeps shifting the source in on the 386: the
+    // operand behaves as dst:src:src (SHLD) / src:src:dst (SHRD), 48 bits.
+    const span = width === 16 ? 48n : bits * 2n;
+    const joined = width === 16
+      ? (right ? (src << 32n) | (src << 16n) | dst : (dst << 32n) | (src << 16n) | src)
+      : (right ? (src << bits) | dst : (dst << bits) | src);
     const raw = right
       ? joined >> shift
-      : (joined << shift) >> bits;
+      : (joined << shift) >> (span - bits);
     const result = Number(raw & mask);
     const carry = right
       ? Number((joined >> (shift - 1n)) & 1n)
-      : Number((joined >> (bits * 2n - shift)) & 1n);
+      : Number((joined >> (span - shift)) & 1n);
     const sign = width === 32 ? 0x80000000 : 0x8000;
     this.eflags &= ~(CF | PF | ZF | SF | OF);
     if (carry) this.eflags |= CF;
@@ -4404,10 +4429,16 @@ export class ExperimentalI80386 {
       stack32 = !!this.segmentCaches[SEG_SS].default32;
     const old = stack32 ? this.esp : this.sp;
     const currentCpl = this.currentPrivilegeLevel;
-    const address = this._linear(SEG_SS, old, bytes * 3);
-    const target = this._readLinear(address, bytes);
-    const selector = this._readLinear(address + bytes, bytes) & 0xffff;
-    const flags = this._readLinear(address + bytes * 2, bytes);
+    let address, target, selector, flags;
+    if (!this.protectedMode && !stack32)
+      [target, selector, flags] = this._popRealStack16(old, width, 3);
+    else {
+      address = this._linear(SEG_SS, old, bytes * 3);
+      target = this._readLinear(address, bytes);
+      selector = this._readLinear(address + bytes, bytes);
+      flags = this._readLinear(address + bytes * 2, bytes);
+    }
+    selector &= 0xffff;
     if (this.virtual8086) {
       if (target > 0xffff)
         throw new I80386Fault(13, 0, "VM86 IRET target exceeds 16 bits");
@@ -4785,10 +4816,9 @@ export class ExperimentalI80386 {
           this._restoreInstruction(state);
           restored = true;
         }
-        if (repeatFlags !== null) {
-          this.eflags = repeatFlags >>> 0;
-          this._repeatContext = null;
-        }
+        // A fault inside a REP span keeps the flags of the last completed
+        // iteration (386EX: SingleStepTests/80386 REPE/REPNE CMPS/SCAS).
+        if (repeatFlags !== null) this._repeatContext = null;
         if (!this.deliverFaults) {
           if (faultOutcome?.phase === "capturing") {
             owned0501FaultOutcomeBeforeDelivery(this, faultOutcome,
@@ -4968,14 +4998,40 @@ export class ExperimentalI80386 {
         (state.repeatContext?.cs === state.cs &&
          state.repeatContext?.eip === restartEip ? state.repeatContext.flags : null);
       if (!error.taskCommitted) this._restoreInstruction(state);
-      if (repeatFlags !== null) {
-        this.eflags = repeatFlags >>> 0;
-        this._repeatContext = null;
-      }
+      // A fault inside a REP span keeps the flags of the last completed
+      // iteration (386EX: SingleStepTests/80386 REPE/REPNE CMPS/SCAS).
+      if (repeatFlags !== null) this._repeatContext = null;
       if (!this.deliverFaults) throw error;
       this._deliverFault(error, error.taskCommitted ? this.eip : restartEip);
       return 0;
     }
+  }
+
+  _checkLock(op) {
+    // Peek the opcode byte and ModRM without consuming them; the decoder
+    // fetches them again (and reports a CS-limit fault the same way).
+    const eip = this.eip, bytes = this._instructionBytes;
+    let opcode = op, modrm = 0;
+    try {
+      if (op === 0x0f) opcode = 0x0f00 | this._fetch8();
+      const lockable = (opcode < 0x40 && (opcode & 7) < 2 && (opcode & 0x38) !== 0x38) ||
+        (opcode >= 0x80 && opcode <= 0x83) || opcode === 0x86 || opcode === 0x87 ||
+        opcode === 0xf6 || opcode === 0xf7 || opcode === 0xfe || opcode === 0xff ||
+        opcode === 0x0fab || opcode === 0x0fb3 || opcode === 0x0fbb || opcode === 0x0fba;
+      if (!lockable) throw new I80386Fault(6, null, "LOCK on a non-lockable instruction");
+      modrm = this._fetch8();
+    } finally {
+      this.eip = eip;
+      this._instructionBytes = bytes;
+    }
+    const reg = (modrm >>> 3) & 7;
+    const formLockable =
+      opcode >= 0x80 && opcode <= 0x83 ? reg !== 7 :
+      opcode === 0xf6 || opcode === 0xf7 ? reg === 2 || reg === 3 :
+      opcode === 0xfe || opcode === 0xff ? reg <= 1 :
+      opcode === 0x0fba ? reg >= 5 : true;
+    if (modrm >= 0xc0 || !formLockable)
+      throw new I80386Fault(6, null, "LOCK without a lockable memory destination");
   }
 
   _stepInstruction() {
@@ -5006,15 +5062,11 @@ export class ExperimentalI80386 {
       }
       else break;
     } while (true);
-    // LOCK (F0) on a single-core executor imposes no additional architectural
-    // effect on the read-modify-write instruction it prefixes: there is no other
-    // agent that could observe an intermediate state. The bus is already
-    // serialised. We therefore accept the prefix and execute the following
-    // instruction normally. Covered IBM-BIOS/FreeDOS/Doom/Win3.0 workloads do
-    // not use LOCK, so this only adds behaviour (a strict superset). The
-    // #UD for LOCK on a non-lockable opcode is not modelled; SeaBIOS only emits
-    // LOCK on valid RMW forms.
-    void lock;
+    // LOCK (F0) on a single-core executor adds no architectural effect to the
+    // read-modify-write instruction it prefixes, but the prefix is only legal
+    // there: on any other opcode, and on a register destination, the 386
+    // raises #UD before executing anything (SingleStepTests/80386 v1).
+    if (lock) this._checkLock(op);
     const width = operand32 ? 32 : 16;
     const stringOpcode = op >= 0xa4 && op <= 0xaf && op !== 0xa8 && op !== 0xa9;
     const repeatIoOpcode = op >= 0x6c && op <= 0x6f;
@@ -5264,11 +5316,11 @@ export class ExperimentalI80386 {
       );
     } else if (op === 0xc6) {
       const ea = this._decodeEA(address32, override);
-      if (ea.reg !== 0) throw new UnsupportedI80386("C6 extension");
+      if (ea.reg !== 0) throw new I80386Fault(6, null, "invalid C6 extension");
       this._operandWrite(ea, 8, this._fetch8());
     } else if (op === 0xc7) {
       const ea = this._decodeEA(address32, override);
-      if (ea.reg !== 0) throw new UnsupportedI80386("C7 extension");
+      if (ea.reg !== 0) throw new I80386Fault(6, null, "invalid C7 extension");
       this._operandWrite(ea, width, this._fetchN(width >>> 3));
     } else if (op === 0xfe || op === 0xff) {
       if ((this.#owned0501ExcursionActive || this.#owned0501PostPfActive) &&
@@ -5552,6 +5604,7 @@ export class ExperimentalI80386 {
         this.eip = off;
       }
     } else if (op === 0x0f) this._step0f(address32, override, width);
+    else if (op === 0xd6) this.al = this.eflags & CF ? 0xff : 0; // SALC (undocumented)
     else
       throw new UnsupportedI80386(`opcode ${op.toString(16).padStart(2, "0")}`);
     this.cycles++;

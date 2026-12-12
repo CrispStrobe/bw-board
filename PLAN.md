@@ -1,5 +1,14 @@
 # bw-board — handover
 
+## Portable Z80 assembler (ASM-08a) — 10 December 2026
+
+The [Z80 source assembler and instruction codec](docs/z80-assembly.md)
+cover 696 canonical encodings. All matched SDASZ80 and the existing
+disassembler. The CPU executed both example bodies with two operand values
+each. The [CrispBASIC roadmap](https://github.com/CrispStrobe/crispbasic/blob/feat/w65c02-source/docs/assembler-roadmap.md)
+tracks the separate ASM-08b work on bounded calls, language integration,
+machine comparisons and the debugger.
+
 ## Bill Shen retrocomputer compatibility — independent implementation — 2026-11-29
 
 Status: **planned, unclaimed; documentation only**. Owner decision: implement

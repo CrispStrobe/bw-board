@@ -494,6 +494,27 @@ function registerPrecisionOpAmp(kind, specOrResolver, terminalsOverride = null) 
     const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
     const resolveSpec = typeof specOrResolver === 'function'
         ? specOrResolver : () => specOrResolver;
+    const initialState = (part) => {
+        const spec = resolveSpec(part);
+        const linear = lm741LinearParameters(part);
+        return {
+            drives: { out: linear ? null : { vTh: 0, rTh: R_OFF } },
+            ...(linear ? {transientModel: 'linear-pole'} : {}),
+            _spec: spec,
+            powered: false,
+            inputCommonMode: 'unknown',
+            offsetNull: 'unmodeled',
+            inputOffsetV: Number.isFinite(part.params?.inputOffsetV)
+                ? Number(part.params.inputOffsetV) : spec.defaultOffsetV,
+            _prev: null,
+            _beta: null,
+            _lastUpdateNs: null,
+            _wakeNs: null,
+            _currentLimitSign: null,
+            ...(spec.pin8Role === 'supply-current-set'
+                ? { supplyCurrentSet: 'unmodeled' } : {}),
+        };
+    };
     registerDevice(kind, {
         // The LT1001 and LM741 share the industry-standard PDIP-8 top view:
         // 1 null, 2 -, 3 +, 4 V-, 5 null, 6 output, 7 V+, 8 NC. Null pins
@@ -502,26 +523,19 @@ function registerPrecisionOpAmp(kind, specOrResolver, terminalsOverride = null) 
             || (typeof specOrResolver === 'function' ? null : specOrResolver.terminals)
             || ['offset_1', 'inn', 'inp', 'vneg', 'offset_5', 'out', 'vpos', 'nc'],
 
-        init(part) {
-            const spec = resolveSpec(part);
-            const linear = lm741LinearParameters(part);
-            return {
-                drives: { out: linear ? null : { vTh: 0, rTh: R_OFF } },
-                ...(linear ? {transientModel: 'linear-pole'} : {}),
-                _spec: spec,
-                powered: false,
-                inputCommonMode: 'unknown',
-                offsetNull: 'unmodeled',
-                inputOffsetV: Number.isFinite(part.params?.inputOffsetV)
-                    ? Number(part.params.inputOffsetV) : spec.defaultOffsetV,
-                _prev: null,
-                _beta: null,
-                _lastUpdateNs: null,
-                _wakeNs: null,
-                _currentLimitSign: null,
-                ...(spec.pin8Role === 'supply-current-set'
-                    ? { supplyCurrentSet: 'unmodeled' } : {}),
-            };
+        init(part) { return initialState(part); },
+
+        // A board reset is a new run from rest at t = 0. The controller's
+        // history (_lastUpdateNs, _wakeNs, the secant sample and the present
+        // drive) belongs to the old timeline: kept, `tNs <= _lastUpdateNs`
+        // held the output frozen wherever it was until board time caught up
+        // with the previous run. A designer that loaded a follower onto a
+        // board restored at 1 ms and reset it before the first tick read
+        // 0.9477 V instead of 1.001 V for the whole first millisecond.
+        reset(part, state) {
+            delete state.outputCurrentA;
+            delete state.outputCurrentLimited;
+            Object.assign(state, initialState(part));
         },
 
         stamp(ctx, part, state) {

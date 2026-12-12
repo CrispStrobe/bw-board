@@ -301,7 +301,7 @@ test("REP fault restarts only the uncompleted iteration", () => {
   assert.deepEqual([cpu.eip, cpu.ecx, cpu.edi], [0, 1, 1]);
 });
 
-test("faulting REPE restores flags from before the repeat span", () => {
+test("faulting REPE keeps the flags of the last completed iteration", () => {
   const { cpu, memory } = fixture([0xf3, 0xa6]);
   cpu.cx = 2;
   cpu.segmentCaches[3].base = 0x100;
@@ -313,7 +313,9 @@ test("faulting REPE restores flags from before the repeat span", () => {
   cpu.step();
   assert.equal(cpu.eflags & 0x8c5, 0x44);
   assert.throws(() => cpu.step(), (error) => error?.vector === 13);
-  assert.equal(cpu.eflags, 0x803);
+  // 386EX captures (SingleStepTests/80386) push the flags of the completed
+  // compare, not those from before the instruction.
+  assert.equal(cpu.eflags & 0x8c5, 0x44);
   assert.deepEqual([cpu.eip, cpu.cx, cpu.si, cpu.di], [0, 1, 1, 1]);
   assert.equal(cpu._repeatContext, null);
 });
