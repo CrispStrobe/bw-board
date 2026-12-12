@@ -114,6 +114,53 @@ describe('digital fast path', () => {
         assert.equal(board.readPin('P1.1'), 0);
     });
 
+    it('exposes slave ACK when only SCL qualifies for the fast path', () => {
+        const {board, scl, sda, start, stop, wByte} = rig();
+        board.setNetlist([
+            ...board.parts.map(part => part.id === 'U1' ?
+                {...part, kind: 'bh1750', params: {lux: 250}} : part),
+            {id: 'hold', kind: 'switch', params: {}, terminals: ['a', 'b']}
+        ], board.nets.map(n => {
+            if (n.id === 'ng') return {...n, terminals: [...n.terminals, {part: 'hold', terminal: 'a'}]};
+            if (n.id === 'nsda') return {...n, terminals: [...n.terminals, {part: 'hold', terminal: 'b'}]};
+            return n;
+        }));
+        assert.ok(board._digitalFastInfo('p1.0'), 'SCL has only digital listeners');
+        assert.equal(board._digitalFastInfo('p1.1'), null, 'the switch keeps SDA on the electrical solver');
+        board.setControl('hold', 1);
+        assert.equal(board.readPin('P1.1'), 0);
+        board.setControl('hold', 0);
+        assert.equal(board.readPin('P1.1'), 1);
+
+        start();
+        assert.equal(wByte(0x46), true);
+        assert.equal(wByte(0x10), true);
+        stop();
+
+        start();
+        // The read address ends high. The adapter has no new SDA event
+        // between its last address bit and the slave's ACK.
+        for (let bit = 7; bit >= 0; bit--) {
+            sda(Boolean((0x47 >> bit) & 1));
+            scl(true);
+            scl(false);
+        }
+        scl(true);
+        assert.equal(board.readPin('P1.1'), 0, 'read address ACK is visible without an analog probe');
+        scl(false);
+        let highByte = 0;
+        for (let bit = 0; bit < 8; bit++) {
+            scl(true);
+            highByte = (highByte << 1) | board.readPin('P1.1');
+            scl(false);
+        }
+        assert.equal(highByte, 1, 'first byte of 300 raw counts');
+        scl(true); // master NACK
+        scl(false);
+        stop();
+        assert.equal(board.readPin('P1.1'), 1, 'slave releases SDA after STOP');
+    });
+
     it('settles parallel LCD pins when the fast I²C expander latches a new byte', () => {
         const {board, start, stop, wByte} = rig();
         const outputs = [['p1', 'rw'], ['p2', 'e'], ['p5', 'd5']];

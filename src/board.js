@@ -1848,7 +1848,7 @@ export class BoardImpl {
    */
   _settleDigital() {
     if (!this._fastNets || this._fastNets.size === 0) return false;
-    let expanderOutputsChanged = false;
+    let needsSolve = false;
     for (let round = 0; round < 8; round++) {
       let changed = false;
       for (const [netId, info] of this._fastNets) {
@@ -1888,15 +1888,21 @@ export class BoardImpl {
             return Boolean(n) && n === f.terminalNets.get(t2);
           };
           const previousPort = f.part.kind === 'pcf8574' ? state.outputReg : undefined;
+          const previousSdaDrive = state._i2c?.driveLow;
           model.update(f.part, state, read, this.timeNs);
+          // A fast SCL edge can change ACK or data on a slow SDA net.
+          // Settle that electrical drive before the master samples SDA.
+          const sda = f.terminalNets.get('sda');
+          if (sda !== undefined && previousSdaDrive !== state._i2c?.driveLow && !this._fastNets.has(sda))
+            needsSolve = true;
           // Keep the expander’s pulse visible on downstream nets, for example
           // when its E output clocks a separate parallel HD44780.
           if (previousPort !== undefined && state.outputReg !== previousPort)
-            expanderOutputsChanged = true;
+            needsSolve = true;
         }
       }
     }
-    return expanderOutputsChanged;
+    return needsSolve;
   }
 
   /** Settle one shift register from the digital overlay — the same FSM
