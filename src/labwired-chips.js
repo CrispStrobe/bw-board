@@ -423,21 +423,20 @@ peripherals:
   - id: "gpio0"
     type: "gpio"
     base_address: 0x50000000
-    size: "4KB"
+    size: "2048B"
     config:
       debug_schema: "../peripherals/nrf52840/p0.yaml"
       profile: "nrf52"
-  # P1 is P1.00-P1.09 on the nRF52833 (10 pins; the family total is 42 GPIOs).
-  # The sim window is remapped to 0x50001000 to avoid GPIO0's 4KB window — same
-  # simulator memory map as nrf52840.yaml.
+  # P1 registers at block 0x50000300 + 0x500; no overlap with P0 PIN_CNF.
   - id: "gpio1"
     type: "gpio"
-    base_address: 0x50001000
-    size: "4KB"
+    base_address: 0x50000800
+    size: "768B"
     config:
-      debug_schema: "../peripherals/nrf52840/p1.yaml"
+      debug_schema: "../peripherals/nrf52833/p1.yaml"
       profile: "nrf52"
       num_pins: 10
+      reg_offset: 0x500
   - id: "uart1"
     type: "nrf52840_uart"
     base_address: 0x40028000
@@ -776,29 +775,8 @@ export const MICROBIT_V2_LABWIRED_PINS = {
   p20: { peripheral: 'gpio1', pin: 0 },
 };
 
-// The selected variant requires the newer engine's compact silicon P1 window.
-// Keep the legacy default descriptor/pin compatible until artifact promotion;
-// do not remap the guest's real P1 stores to the old synthetic 0x50001000 block.
-export const NRF52833_MOTION_CHIP_YAML = NRF52833_CHIP_YAML.replace(
-  /  - id: "gpio0"[\s\S]*?(?=  - id: "uart1")/,
-  `  - id: "gpio0"
-    type: "gpio"
-    base_address: 0x50000000
-    size: "2048B"
-    config:
-      debug_schema: "../peripherals/nrf52840/p0.yaml"
-      profile: "nrf52"
-  # P1 registers at block 0x50000300 + 0x500; no overlap with P0 PIN_CNF.
-  - id: "gpio1"
-    type: "gpio"
-    base_address: 0x50000800
-    size: "768B"
-    config:
-      debug_schema: "../peripherals/nrf52833/p1.yaml"
-      profile: "nrf52"
-      num_pins: 10
-      reg_offset: 0x500
-`);
+// Keep the published name used by the motion qualification tools.
+export const NRF52833_MOTION_CHIP_YAML = NRF52833_CHIP_YAML;
 
 const MICROBIT_V2_MATRIX = {
   externalDevicesYaml: [
@@ -825,7 +803,8 @@ export const MICROBIT_V2 = {
   flashOrigin: 0,
   name: 'bw-microbit-v2',
   adcPeripheral: 'saadc',
-  boardKinds: ['microbit', 'microbit_v2'],
+  boardKinds: ['microbit', 'microbit_v2', 'microbit_breakout'],
+  supplyTerminals: ['3v_l', '3v_r', 'gnd_l', 'gnd_r'],
   // Devices ON the micro:bit module itself, on labwired's side of the pad:
   // the 5x5 LED matrix is wired to internal nRF pins no circuit part can reach,
   // and no bw-board model draws it. labwired-core's `led-matrix-mux` (its

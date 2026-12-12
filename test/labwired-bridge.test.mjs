@@ -163,6 +163,22 @@ describe('labwired bridge: our netlist → their system manifest', () => {
         assert.match(built.chipYaml, /arch: "avr"/);
     });
 
+    it('bridges the micro:bit breakout pins without treating its rails as GPIO', () => {
+        const built = buildLabwiredSystem({
+            chipKind: 'microbit_v2',
+            netlist: netlist([['U1', 'microbit_breakout'], ['D1', 'led'], ['S1', 'button'], ['R1', 'resistor']], [
+                ['input', 'U1.p0', 'S1.a'],
+                ['output', 'U1.p16', 'D1.anode'],
+                ['ground', 'U1.gnd_l', 'U1.gnd_r', 'S1.b', 'D1.cathode'],
+                ['supply', 'U1.3v_l', 'U1.3v_r', 'R1.a'],
+            ]),
+        });
+        assert.deepEqual(built.refusals, []);
+        assert.equal(built.mcuId, 'U1');
+        assert.deepEqual(built.pins.p16, {peripheral: 'gpio1', pin: 2});
+        assert.equal(built.bindings.some(({id}) => id === 'gnd_l' || id === '3v_l'), false);
+    });
+
     it('bridges micro:bit v2 and PyBadge at their zero-based flash geometry', () => {
         const microbit = buildLabwiredSystem({
             netlist: netlist([['U1', 'microbit'], ['D1', 'led']], [['sig', 'U1.p0', 'D1.anode']]),
