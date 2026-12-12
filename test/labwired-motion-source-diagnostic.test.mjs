@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {MOTION_SOURCE as S, admitMotionTransfer, validateMotionEngine, validateMotionSources, motionElfImage}
     from '../scripts/prepare-labwired-motion-diagnostic.mjs';
 const run = (id, head, conclusion = 'success') => ({id, head_sha: head, status: 'completed',
@@ -74,10 +76,18 @@ test('runtime/source/retained-byte evidence refuses before engine code could exe
     assert.throws(() => validateMotionEngine({...input, transfer: {...input.transfer, retainedSource: {kind: 'original-artifact'}}}), /retained-byte source kind/);
     assert.throws(() => validateMotionEngine({...input, info: {...input.info, schema: 'producer-build-info'}}), /normalized retained-byte manifest/);
 });
-test('actual held harness, guest, adapter, bridge and diagnostic sources remain exact', () => {
-    const read = name => readFileSync(new URL('../' + name, import.meta.url));
+test('the pinned producer harness, guest, adapter, bridge and diagnostic sources remain exact', t => {
+    const cwd = fileURLToPath(new URL('../', import.meta.url));
+    const present = spawnSync('git', ['cat-file', '-e', S.producer + '^{tree}'], {cwd}).status === 0;
+    if (!present) {
+        const message = 'Fetch the historical diagnostic producer with git fetch origin ' + S.producer;
+        if (process.env.CI) assert.fail(message);
+        return t.skip(message);
+    }
+    const read = name => execFileSync('git', ['show', S.producer + ':' + name], {cwd});
     validateMotionSources(read);
-    assert.throws(() => validateMotionSources(name => Buffer.concat([read(name), Buffer.from('\n')])));
+    assert.throws(() => validateMotionSources(name => Buffer.concat([read(name), Buffer.from('\n')])),
+        /held source/);
 });
 test('workflow selects only manual execution, verified transfer, exact runtime and separate profile modes', () => {
     const source = readFileSync(new URL('../.github/workflows/labwired-motion-source-profile.yml', import.meta.url), 'utf8');
