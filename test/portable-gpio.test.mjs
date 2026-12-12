@@ -21,6 +21,7 @@ const anchors = [
   ['mcu', 'P3.2', 26], ['arduino_uno', 'A0', 14], ['arduino_nano', 'A5', 19],
   ['arduino_mega', 'A15', 69], ['pi_pico', 'GP25', 25], ['microbit', 'P2', 2],
   ['microbit_breakout', 'P16', 16], ['calliopemini', 'P3', 3],
+  ['microbit_breakout', 'P13', 13], ['microbit_breakout', 'P14', 14], ['microbit_breakout', 'P15', 15],
   ['circuit_playground_express', 'A7', 7], ['esp8266', 'GPIO12', 12],
   ['esp32_4848s040', 'GPIO44', 44], ['attiny85', 'PB5', 13],
   ['attiny88', 'PD7', 31], ['attiny88_qfn32', 'PA3', 3],

@@ -80,7 +80,7 @@ function measure(board) {
 // kind, one GPIO pad per program-facing name, its 3.3 V pad, its ground pad.
 const BOARDS = [
   { kind: 'microbit', pads: ['p0', 'p1', 'p2'], v3: '3v', gnd: 'gnd' },
-  { kind: 'microbit_breakout', pads: ['p0', 'p1', 'p2', 'p8', 'p12', 'p16'], v3: '3v_l', gnd: 'gnd_r' },
+  { kind: 'microbit_breakout', pads: ['p0', 'p1', 'p2', 'p8', 'p12', 'p13', 'p14', 'p15', 'p16'], v3: '3v_l', gnd: 'gnd_r' },
   { kind: 'calliopemini', pads: ['p0', 'p1', 'p2', 'p3'], v3: '3v', gnd: 'gnd' },
   { kind: 'circuit_playground_express',
     pads: ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'], v3: '3v3_2', gnd: 'gnd3' },

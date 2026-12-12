@@ -879,7 +879,6 @@ export function createLabwiredAdapter (opts) {
 
     syncInputs,
     maxBatchCycles,
-    nrfI2cOnly,
 
     advanceNs (deltaNs) {
       if (s040Circuit) {

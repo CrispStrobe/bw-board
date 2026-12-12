@@ -355,6 +355,7 @@ const MICROBIT_ROLES = { '3v': '3v3' };
 // sources nothing, the same defect as the bare board.
 const MICROBIT_BREAKOUT_TERMINALS = [
   'p0', 'p1', 'p2', '3v_l', 'gnd_l', 'p8', 'p12', 'p16', '3v_r', 'gnd_r',
+  'p13', 'p14', 'p15',
 ];
 const MICROBIT_BREAKOUT_ROLES = {
   '3v_l': '3v3', '3v_r': '3v3', gnd_l: 'gnd', gnd_r: 'gnd',

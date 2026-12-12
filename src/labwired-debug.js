@@ -749,7 +749,9 @@ export function createLabwiredDebugTarget (opts) {
 
       try {
         if (typeof adapter.assertRunnable === 'function') adapter.assertRunnable();
-        if (!mustWatch && adapter.nrfI2cOnly) {
+        // The adapter bounds GPIO sampling inside each slice. Pump serial
+        // and displays once per slice, including on mixed SPI/I²C circuits.
+        if (!mustWatch && adapter.maxBatchCycles) {
           adapter.advanceNs(budgetNs);
           return haltOnNewFault() ? 'halted' : 'running';
         }
