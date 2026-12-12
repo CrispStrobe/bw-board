@@ -149,6 +149,15 @@ all DIV/IDIV flags, remain unchanged as an explicit deterministic treatment
 of architecturally undefined outputs. The pinned PCjs comparator covers
 non-faulting unsigned and signed multiply/divide plus NEG and has a rejecting
 quotient mutation. Owned tests cover #DE delivery and boundary failures.
+AAM with an immediate of zero raises #DE without changing AX, but the 386EX
+first updates the flags: SF, ZF and PF as for a result of AL >> 1, with CF,
+AF and OF cleared. The fault keeps these flags in the pushed FLAGS image and
+afterwards; the rule matches all 12 `D4 00` captures in SingleStepTests/80386
+(none has AL below 2, so ZF=1 is extrapolated). In nine `F6.7`/`67F6.7`
+captures a byte IDIV whose true quotient is below -128 completes with AL=80h
+and AH = (AL & 7Fh) | dividend sign instead of raising #DE, while 78 other
+negative-quotient overflows trap. No rule separating the two groups has been
+found, so the core keeps raising #DE for every overflow.
 
 `scripts/run-i80386-test386-diagnostic.mjs` runs the unchanged 64 KiB capture
 build from pinned `barotto/test386.asm` revision
@@ -189,8 +198,12 @@ bounded protection contracts below. A pinned 386EX profile grades 21 fixed non-e
 exception and LOCK-prefixed inputs are counted and excluded.
 
 LES, LDS, LSS, LFS, and LGS load complete far pointers with independent
-address and operand sizes. The complete source pointer is admitted before bus
-reads; paging still exposes page-walk and earlier-byte read effects in address
+address and operand sizes. Both parts of the source pointer are admitted
+before bus reads, each against the segment limit on its own; with 16-bit
+addressing the selector's offset wraps at 64 KiB, so a pointer at offset FFFE
+takes its selector from offset 0000 (386EX captures in SingleStepTests/80386
+`C4`, `C5`, `0FB2`, `0FB4`, `0FB5`). Far indirect CALL/JMP (FF /3, /5) and
+BOUND use the same two-part rule; paging still exposes page-walk and earlier-byte read effects in address
 order. A selector-load failure leaves the destination register and segment
 cache unchanged. LSS establishes the same interrupt, NMI, and debug boundary
 shadows as MOV SS. A pinned 386EX profile grades 30 fixed real-mode samples;
@@ -207,17 +220,30 @@ flag masks and does not infer values for undefined flags.
 
 PUSHA/POPA support word and dword operand sizes independently of the stack
 address size. PUSHA records the pre-instruction SP/ESP value; POPA advances
-over the saved stack-pointer slot without loading it. The complete segment
-span is checked before stack memory effects, while paging accesses remain in
-architectural stack order. Instruction-fault rollback restores registers and
-SP/ESP; page-table and already-issued destination writes are not represented
-as transactional. A pinned 386EX profile grades 12 fixed non-exception cases.
+over the saved stack-pointer slot without loading it. In protected mode the
+complete segment span is checked before stack memory effects, while paging
+accesses remain in architectural stack order. Instruction-fault rollback
+restores registers and SP/ESP; page-table and already-issued destination
+writes are not represented as transactional.
+Real mode follows the 386EX captures in SingleStepTests/80386 instead, which
+reverse the earlier all-or-nothing choice there: PUSHA/PUSHAD store the image
+from the new stack top upward (EDI first, EAX last) and limit-check each slot,
+so a slot straddling offset FFFF raises #SS(0) after the lower slots were
+written (`6660`); POPA/POPAD read every slot in stack order, including the
+skipped SP slot, and on such an #SS(0) the registers already popped keep their
+new values while SP/ESP restart unchanged (`61`, `6661`). A pinned 386EX profile grades 12 fixed non-exception cases.
 The samples also pin a physical 386EX POPAD behavior with a 16-bit stack
 address: the nominally discarded dword supplies ESP's upper half while the low
 SP advances. This differs from the Intel pseudocode's simple `throwaway` and is
 reported as a sampled 386EX observation rather than a general x86 claim.
 Real-mode PUSHA/PUSHAD implements the Intel-documented shutdown at an original
 SP/ESP of 1, 3, or 5 and #GP at 7, 9, 11, 13, or 15.
+ENTER uses limit-checked stack accesses in every mode and steps the ancestor
+frame pointer by the stack address size (BP-2 or BP-4 on a 16-bit stack, even
+for a 32-bit operand). In real mode a frame word or dword that straddles
+offset FFFF therefore raises #SS(0) and the instruction restarts with EBP/ESP
+unchanged, as in the 386EX captures `C8` and `66C8`; SP itself still wraps
+through 16-bit stack-pointer arithmetic.
 Register encodings of FF /3 and /5 raise #UD before the bounded protected far
 transfer refusal.
 
@@ -226,8 +252,9 @@ segment overrides. Stores do not read their destination, and complete segment
 spans are admitted before load or store effects.
 
 BOUND compares a signed 16-bit or 32-bit register against two inclusive signed
-bounds from memory. It admits the complete pair within the source segment
-before reading either value, rejects register encodings with #UD, and raises a
+bounds from memory. It admits both bounds within the source segment before
+reading either value (the upper bound's offset wraps at 64 KiB under 16-bit
+addressing, as for far pointers), rejects register encodings with #UD, and raises a
 restartable #BR without changing the tested register or guest memory.
 
 ROL, ROR, RCL, and RCR support the immediate, one, and CL-count groups at all
@@ -504,6 +531,16 @@ last completed comparison, not those from before the instruction. An earlier
 revision restored the pre-instruction flags after later Intel manuals; the
 hardware captures supersede that choice. `scripts/grind-i80386.mjs` grades
 the whole real-mode suite.
+Its remaining differences are not core changes: the nine byte-IDIV captures
+described with group 3; six `E5`/`66E5` reads whose span includes ports
+22h/23h, where the 386EX returns 7Fh and 42h from on-chip registers rather
+than the FFh the suite README promises for external reads (every capture
+agrees on those two values); and four REP MOVS/STOS with 32-bit addresses
+(`67A5`, `67AB`, `6766A5`, `6766AB`) that overwrite their own encoding, which
+the CPU keeps executing from its prefetch queue while the core re-decodes
+each iteration from memory. A jump back into the instruction's own bytes is
+not given the injected HLT, because the captures (`C2`, `660F8x`) show the
+CPU executing the program bytes there.
 `scripts/compare-pcjs-protected386-paging.mjs` runs an owned PG=1 guest against
 the pinned PCjs revision. It compares two CR3 mappings, successful reads, CR2,
 and the delivered #PF restart/error frame. PCjs omits Intel's RF bit in the
