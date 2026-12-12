@@ -70,6 +70,9 @@ export { DMath } from './det-math.js';
  * the canonical deadline field (spec-updates/scheduled-device-events.md);
  * clear it (null) when consumed. Legacy per-device deadline fields keep
  * working.
+ * @property {(part: import('./types.js').Part, state: object, param: string) => void} [onParamChange]
+ *   Apply configuration that must take effect even while the board is unpowered.
+ *   Called after storing the new parameter, before solving the circuit.
  * @property {(part: import('./types.js').Part, state: object,
  *             verb: string, value: *) => boolean} [control]
  *   High-level user/program intent — the write counterpart of

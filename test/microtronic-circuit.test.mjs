@@ -129,6 +129,26 @@ test('program persistence and control reset do not erase program or restart on a
   board.reset(); assert.equal(state(board).programSource, edited); assert.equal(board.timeNs, 0n);
 });
 
+test('execution mode changes in either direction while unpowered and leaves other controls alone', () => {
+  const board = echoBoard();
+  board.setControl('switch', 1);
+  board.setPower(false);
+  const source = state(board).programSource;
+  const time = board.getTime();
+  for (const mode of ['tms1600', 'documented-behavior']) {
+    board.setPartParam('trainer', 'executionMode', mode);
+    assert.equal(state(board).model, mode);
+    assert.equal(state(board).running, false);
+    assert.equal(state(board).programSource, source);
+    assert.equal(board.powered, false);
+    assert.equal(board.getTime(), time);
+  }
+  board.setPower(true);
+  command(board, 'run');
+  board.advanceTo(time + 150_000_000n);
+  assert.equal(state(board).output, 1, 'the wired input is still closed');
+});
+
 test('two Microtronics own separate programs and cannot control one another', () => {
   const board = new BoardImpl(5);
   board.setNetlist([part('one', '1A0 FE0 F00'), part('two', '150 FE0 F00')], [
