@@ -6,13 +6,25 @@ import {createDebugTarget} from '../src/debug-target-factory.js';
 const elf = Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0, ...new Array(44).fill(0)]);
 const pinConfig = new Array(32).fill(0);
 
-test('the wired micro:bit I²C runner uses the current direction and output latch across ACK', async () => {
+async function checkI2cFeedback(topology) {
     const history = [];
     const injected = [];
     const batches = [];
     const readings = new Map();
     const parts = [{id: 'mcu', kind: 'microbit_breakout'}, {id: 'sensor', kind: 'tcs34725'}];
-    const net = (id, terminal, bus) => ({id, terminals: [{part: 'mcu', terminal}, {part: 'sensor', terminal: bus}]});
+    const net = (id, ...terminals) => ({id, terminals: terminals.map(([part, terminal]) => ({part, terminal}))});
+    const nets = [
+        net('clock', ['mcu', 'p0'], ['sensor', 'scl']),
+        net('data', ['mcu', 'p1'], ['sensor', 'sda'])
+    ];
+    if (topology !== 'direct') {
+        parts.push({id: 'level', kind: 'level_shifter4'});
+        nets.splice(0, 2,
+            net('clock-lv', ['mcu', 'p0'], ['level', 'lv1']),
+            net('data-lv', ['mcu', 'p1'], ['level', 'lv2']),
+            net('clock-hv', ['level', 'hv1'], ['sensor', 'scl']),
+            net('data-hv', ['level', topology === 'disconnected' ? 'hv3' : 'hv2'], ['sensor', 'sda']));
+    }
     let now = 0;
     let at = 0n;
     let sdaChannel;
@@ -20,8 +32,8 @@ test('the wired micro:bit I²C runner uses the current direction and output latc
     let direction = 0;
     const board = {
         parts,
-        nets: [net('clock', 'p0', 'scl'), net('data', 'p1', 'sda')],
-        getNets: () => [net('clock', 'p0', 'scl'), net('data', 'p1', 'sda')],
+        nets,
+        getNets: () => nets,
         advanceTo(time) { at = time; },
         setPin(pin, mode, high) {
             history.push({pin, mode, high, at});
@@ -61,6 +73,10 @@ test('the wired micro:bit I²C runner uses the current direction and output latc
         wasm, board, firmware: elf, chipKind: 'microbit_v2'
     });
     assert.deepEqual(refusals, []);
+    if (topology === 'disconnected') {
+        assert.equal(adapter.maxBatchCycles, undefined);
+        return;
+    }
     assert.equal(adapter.maxBatchCycles, 32);
     target.run();
     target.runFor(1000);
@@ -72,4 +88,11 @@ test('the wired micro:bit I²C runner uses the current direction and output latc
     ]);
     assert.ok(injected.some(sample => sample.pin === 'p1' && sample.now === 64 && !sample.high));
     assert.ok(!injected.some(sample => sample.pin === 'p1' && sample.now === 32));
-});
+}
+
+for (const topology of ['direct', 'shifted']) {
+    test(`the micro:bit ${topology} I²C runner samples GPIO direction and latch across ACK`,
+        () => checkI2cFeedback(topology));
+}
+test('a level shifter on the wrong channel cannot supply I²C feedback',
+    () => checkI2cFeedback('disconnected'));

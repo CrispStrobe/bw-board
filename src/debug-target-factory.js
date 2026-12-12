@@ -194,23 +194,51 @@ async function createRiscV32Target(opts = {}) {
  *   boards given the same bus hear each other. Give each a different `name`.
  */
 function microbitI2cWiring(board, controllerId, pins) {
+  const nets = board.getNets?.() ?? [];
+  const parts = board.getParts?.() ?? board.parts ?? [];
+  const shifters = new Set(parts.filter(({kind}) => kind === 'level_shifter4').map(({id}) => id));
+  const shifterNets = new Map();
+  for (const net of nets) {
+    for (const {part, terminal} of net.terminals) {
+      if (shifters.has(part)) shifterNets.set(`${part}.${terminal}`, net);
+    }
+  }
+
   const netPins = new Map();
   const wiredPins = new Set();
-  for (const net of board.getNets?.() ?? []) {
-    const controller = net.terminals.find(({part, terminal}) => part === controllerId && pins[terminal]);
-    if (!controller) continue;
-    wiredPins.add(controller.terminal);
-    for (const pin of net.terminals) {
-      if (pin.part !== controllerId && (pin.terminal === 'scl' || pin.terminal === 'sda')) {
-        const pair = netPins.get(pin.part) ?? {};
-        pair[pin.terminal] = controller.terminal;
-        netPins.set(pin.part, pair);
+  for (const net of nets) {
+    const controllers = net.terminals.filter(({part, terminal}) => part === controllerId && pins[terminal]);
+    if (!controllers.length) continue;
+    for (const {terminal} of controllers) wiredPins.add(terminal);
+
+    // Low-level feedback crosses a bidirectional shifter on the matching
+    // channel. The two sides keep separate analog nets and supply rails.
+    const connected = new Set([net]);
+    for (const linked of connected) {
+      for (const {part, terminal} of linked.terminals) {
+        const channel = shifters.has(part) && /^([lh])v([1-4])$/.exec(terminal);
+        if (channel) {
+          const other = shifterNets.get(`${part}.${channel[1] === 'l' ? 'h' : 'l'}v${channel[2]}`);
+          if (other) connected.add(other);
+        }
+        if (part === controllerId || (terminal !== 'scl' && terminal !== 'sda')) continue;
+        const pair = netPins.get(part) ?? {scl: new Set(), sda: new Set()};
+        for (const controller of controllers) pair[terminal].add(controller.terminal);
+        netPins.set(part, pair);
       }
     }
   }
-  const signals = [...new Set([...netPins.values()]
-    .filter(({scl, sda}) => scl && sda && scl !== sda).flatMap(({scl, sda}) => [scl, sda]))];
-  return {signals, exclusive: signals.length > 0 && signals.length === wiredPins.size};
+
+  const signals = new Set();
+  for (const {scl, sda} of netPins.values()) {
+    if (scl.size !== 1 || sda.size !== 1) continue;
+    const [clock] = scl;
+    const [data] = sda;
+    if (clock === data) continue;
+    signals.add(clock);
+    signals.add(data);
+  }
+  return {signals: [...signals], exclusive: signals.size > 0 && signals.size === wiredPins.size};
 }
 
 async function createLabwiredTarget(opts) {
