@@ -4649,6 +4649,8 @@ export class BoardImpl {
     }
     if (!part.params) part.params = {};
     part.params[param] = value;
+    const state = this._deviceStates.get(partId);
+    if (state) getDevice(part.kind)?.onParamChange?.(part, state, param);
     if (part.kind === 'function_gen') this._syncFunctionGen(part, param, value);
     this._solveForUserAction();
     this._notifyChange('param', { partId, param, value });

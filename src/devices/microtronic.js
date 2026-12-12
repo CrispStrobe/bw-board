@@ -33,6 +33,14 @@ function installMachine(part, state) {
   }
 }
 
+function syncExecutionMode(part, state) {
+  if (state.model === executionMode(part)) return false;
+  installMachine(part, state);
+  state._paramsProgram = part.params?.program;
+  state._nextInstructionNs = null;
+  return true;
+}
+
 function controlMachine(state, verb, value) {
   const native = nativeMachines.get(state);
   if (!native) return controlMicrotronicMachine(state, verb, value);
@@ -101,13 +109,14 @@ export function registerMicrotronicDevice() {
     stamp(ctx) {
       for (let i = 1; i <= 4; i++) ctx.conductance(`IN${i}`, 'gnd', 1 / 33000);
     },
+    onParamChange(part, state, param) {
+      if (param !== 'executionMode' || !syncExecutionMode(part, state)) return;
+      driveOutputs(state);
+      schedule(part, state);
+    },
     update(part, state, read, tNs) {
       state._timeNs = tNs;
-      if (state.model !== executionMode(part)) {
-        installMachine(part, state);
-        state._paramsProgram = part.params?.program;
-        state._nextInstructionNs = null;
-      }
+      syncExecutionMode(part, state);
       const native = nativeMachines.get(state);
       // Keypad persistence may write the exact current canonical source back
       // into params. Equality must preserve the running machine and its PC.
