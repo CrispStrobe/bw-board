@@ -75,6 +75,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch the commit that archived the WASM fastpath census receipt
         run: git fetch --no-tags --depth=1 origin 4c468e24833d59bebeae2486593df887289f29a9
+      - name: Fetch the pinned LabWired motion diagnostic producer
+        run: git fetch --no-tags --depth=1 origin 0f78a4a873f3126c24717903ab09de1a34031c2c
       - name: Fetch fixed compatible historical source context
         run: git fetch --no-tags --depth=1 origin c3ada315e9dfc51cd70ac6403d9e1ab18a0faf5c
       - name: Fetch fixed retained units for consolidated source-only diagnostics
