@@ -114,6 +114,29 @@ describe('servo pulse decode: synthetic edges', () => {
     } finally { teardown(); }
   });
 
+  it('moves during a bounded electrical transient without restarting its steps', () => {
+    setup();
+    try {
+      const board = new BoardImpl(5);
+      const {parts, nets} = makeServoCircuit();
+      parts.push({id: 'C1', kind: 'capacitor', params: {farads: 1e-6}, terminals: ['a', 'b']});
+      nets[0].terminals.push({part: 'C1', terminal: 'a'});
+      nets[1].terminals.push({part: 'C1', terminal: 'b'});
+      // Keep the servo moving across the full advance.
+      parts.find(part => part.id === 'S1').params.slewRate = 300;
+      board.setNetlist(parts, nets);
+      board.setPower(true);
+      // Start with a decoded target so this exercise is about slew, not
+      // PWM decoding, and the bounded advance can start at time zero.
+      board.getDeviceState('S1').targetAngle = 0;
+      const receipt = board.advanceToBounded(10_000_000n, {
+        maxAttempts: 200, maxSolves: 601, maxAdvances: 10,
+      });
+      assert.equal(receipt.completed, true);
+      assert.ok(Math.abs(board.getDeviceState('S1').actualAngle - 87) < 0.02);
+    } finally { teardown(); }
+  });
+
   it('period is ~20ms (50 Hz frame)', () => {
     setup();
     try {
