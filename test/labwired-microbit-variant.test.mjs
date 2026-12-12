@@ -30,15 +30,13 @@ test('selected LSM303AGR attaches both scoped devices on internal TWIM0 once', (
     assert.deepEqual(selected.bindings, build({}).bindings, 'circuit pad bindings do not change');
 });
 
-test('selected silicon GPIO windows admit P1 registers without hiding P0 PIN_CNF', () => {
-    const {chipYaml} = build({boardVariant: 'lsm303agr'});
+test('both V2 profiles admit silicon P1 registers without hiding P0 PIN_CNF', () => {
+    const {chipYaml} = build({});
     assert.match(chipYaml, /id: "gpio0"\n {4}type: "gpio"\n {4}base_address: 0x50000000\n {4}size: "2048B"/);
     assert.match(chipYaml, /id: "gpio1"\n {4}type: "gpio"\n {4}base_address: 0x50000800\n {4}size: "768B"/);
     assert.match(chipYaml, /num_pins: 10\n {6}reg_offset: 0x500/);
     assert.doesNotMatch(chipYaml, /0x50001000/);
-    // Same unrelated devices/memory; only the stale GPIO stanza is replaced.
-    const outsideGpio = yaml => yaml.replace(/  - id: "gpio0"[\s\S]*?(?=  - id: "uart1")/, '');
-    assert.equal(outsideGpio(chipYaml), outsideGpio(MICROBIT_V2.chipYaml));
+    assert.equal(build({boardVariant: 'lsm303agr'}).chipYaml, chipYaml);
 });
 
 test('selected devices retain the matrix publisher and both chip aliases', () => {

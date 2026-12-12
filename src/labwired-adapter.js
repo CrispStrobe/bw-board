@@ -417,9 +417,8 @@ export function createLabwiredAdapter (opts) {
    * that solved level back into IDR. That is the same route the light tier
    * takes, and it is why the two tiers now agree.
    *
-   * Defensive by construction: a family whose snapshot has no numeric `pupdr`
-   * (the F1's pulls live in CRL/CRH + ODR; nRF52 in PIN_CNF) simply reports no
-   * pull, and the pad stays a plain input rather than acquiring an invented one.
+   * AVR exposes DDR and PORT, while nRF52 exposes one PIN_CNF word per pad.
+   * Other families without a supported pull field leave the pad as a plain input.
    */
   function refreshPulls () {
     if (s040Circuit) return refreshS040Pads();
@@ -437,7 +436,7 @@ export function createLabwiredAdapter (opts) {
         // against a full routing + republish pass only when the firmware has
         // actually reconfigured something.
         const sig = snap
-          ? `${snap.moder}|${snap.pupdr}|${snap.otyper}|${snap.ddr}|${snap.port}`
+          ? `${snap.moder}|${snap.pupdr}|${snap.otyper}|${snap.ddr}|${snap.port}|${snap.dir}|${snap.pin_cnf}`
           : 'none';
         if (portConfig.get(port) !== sig) { portConfig.set(port, sig); changed = true; }
       }
@@ -454,6 +453,11 @@ export function createLabwiredAdapter (opts) {
       if (snap && typeof snap.ddr === 'number' && typeof snap.port === 'number') {
         const bit = 1 << pins[name].pin;
         pulls.set(name, (snap.ddr & bit) === 0 && (snap.port & bit) !== 0 ? 'up' : null);
+        continue;
+      }
+      if (Array.isArray(snap?.pin_cnf)) {
+        const field = (snap.pin_cnf[pins[name].pin] >>> 2) & 3;
+        pulls.set(name, field === 3 ? 'up' : field === 1 ? 'down' : null);
         continue;
       }
       const pupdr = snap && typeof snap.pupdr === 'number' ? snap.pupdr : null;
