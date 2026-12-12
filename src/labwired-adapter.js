@@ -227,6 +227,16 @@ export function createLabwiredAdapter (opts) {
   const clockHz = boot ? boot.clockHz : boardProfile ? boardProfile.clockHz : (opts.clockHz ?? 48_000_000);
   const clockHzBig = BigInt(clockHz);
   const names = Object.keys(pins);
+  const nrfI2cPins = new Set(opts.nrfI2c?.signals ?? []);
+  // Limit board feedback latency to 0.5 µs, shorter than a Standard-mode phase.
+  const maxBatchCycles = nrfI2cPins.size ? Math.max(1, Math.floor(clockHz / 2_000_000)) : undefined;
+  const nrfI2cOnly = opts.nrfI2c?.exclusive === true;
+  const i2cBanks = new Map();
+  for (const name of nrfI2cPins) {
+    const port = pins[name].peripheral;
+    if (!i2cBanks.has(port)) i2cBanks.set(port, []);
+    i2cBanks.get(port).push(name);
+  }
   // Channel index IS the ref's position (documented by watch_logic_signals),
   // so this array is the ch→name table for every edge record.
   const refs = names.map((n) => ({ kind: 'gpio', peripheral: pins[n].peripheral, pin: pins[n].pin }));
@@ -301,6 +311,7 @@ export function createLabwiredAdapter (opts) {
   const s040Circuit = boardProfile && !firmwareOnly;
   const connectedPins = new Set(boardProfile?.connectedPins ?? []);
   const outputLatch = new Map();
+  const nrfI2cOutputs = new Map();
   const matrixOutput = new Map();
   const outputEnabled = new Map();
   const padAdmission = new Map();
@@ -312,7 +323,7 @@ export function createLabwiredAdapter (opts) {
 
   /** labwired's routing vocabulary → the board's Thevenin mode names. */
   const modeOf = (name) => {
-    const r = routing.get(name);
+    const r = nrfI2cPins.has(name) ? (nrfI2cOutputs.get(name) ? 'output' : 'input') : routing.get(name);
     if (s040Circuit && padAdmission.get(name)?.state !== 'gpio') return 'input';
     if (s040Circuit && matrixOutput.get(name) !== 256) {
       if (connectedPins.has(name)) refuseS040Pad(name, 'alternate-function electrical binding is not qualified');
@@ -420,6 +431,16 @@ export function createLabwiredAdapter (opts) {
    * AVR exposes DDR and PORT, while nRF52 exposes one PIN_CNF word per pad.
    * Other families without a supported pull field leave the pad as a plain input.
    */
+  function refreshNrfI2cPin(name, snap) {
+    const pin = pins[name].pin;
+    const config = snap.pin_cnf[pin];
+    nrfI2cOutputs.set(name, ((snap.dir >>> pin) & 1) === 1);
+    outputLatch.set(name, ((snap.odr >>> pin) & 1) === 1);
+    openDrain.set(name, ((config >>> 8) & 7) >= 6);
+    const pull = (config >>> 2) & 3;
+    pulls.set(name, pull === 3 ? 'up' : pull === 1 ? 'down' : null);
+  }
+
   function refreshPulls () {
     if (s040Circuit) return refreshS040Pads();
     if (!sim.get_peripheral_snapshot) return false;
@@ -456,7 +477,13 @@ export function createLabwiredAdapter (opts) {
         continue;
       }
       if (Array.isArray(snap?.pin_cnf)) {
-        const field = (snap.pin_cnf[pins[name].pin] >>> 2) & 3;
+        const pin = pins[name].pin;
+        const config = snap.pin_cnf[pin];
+        if (nrfI2cPins.has(name)) {
+          refreshNrfI2cPin(name, snap);
+          continue;
+        }
+        const field = (config >>> 2) & 3;
         pulls.set(name, field === 3 ? 'up' : field === 1 ? 'down' : null);
         continue;
       }
@@ -522,14 +549,19 @@ export function createLabwiredAdapter (opts) {
     return changed;
   }
 
+  function levelOf(name, mode, highIn) {
+    // An input pad's level belongs to the board. Publish its pull, so the
+    // board does not feed back the level that it injected a moment ago.
+    if (isInputMode(mode)) return restLevelOf(name);
+    if (nrfI2cPins.has(name) || s040Circuit && openDrain.get(name) && routing.get(name) === 'output')
+      return outputLatch.get(name);
+    return highIn;
+  }
+
   const publish = (name, highIn, atNs) => {
     if (!board) return;
     const mode = modeOf(name);
-    // An input pad's level belongs to the board; what the chip contributes is
-    // its pull. Publishing the engine's read-back for an input would feed the
-    // board the value we injected into it a moment ago.
-    const high = isInputMode(mode) ? restLevelOf(name)
-      : s040Circuit && openDrain.get(name) && routing.get(name) === 'output' ? outputLatch.get(name) : highIn;
+    const high = levelOf(name, mode, highIn);
     const prev = published.get(name);
     if (prev && prev.mode === mode && prev.high === high) return;
     published.set(name, { mode, high });
@@ -538,6 +570,19 @@ export function createLabwiredAdapter (opts) {
     stats.pinChangeCount++;
     if (!inInputSync) syncInputs();
   };
+
+  function sampleNrfI2c() {
+    const now = timeNs();
+    if (board?.dueDeviceDeadline?.(now)) {
+      board.advanceTo(now);
+      syncInputs();
+    }
+    for (const [port, namesOnPort] of i2cBanks) {
+      const snap = plain(sim.get_peripheral_snapshot(port));
+      for (const name of namesOnPort) refreshNrfI2cPin(name, snap);
+    }
+    for (const name of nrfI2cPins) publish(name, false, now);
+  }
 
   function drainEdges () {
     const batch = plain(sim.read_logic_edges(cursor));
@@ -550,12 +595,15 @@ export function createLabwiredAdapter (opts) {
     if (edges.length || reconfigured) refreshRouting();
     for (const e of edges) {
       const name = names[e.ch];
-      if (name === undefined) continue;             // never fall through to ch 0
+      if (name === undefined || nrfI2cPins.has(name)) continue;             // never fall through to ch 0
       publish(name, !!e.value, cycleToNs(e.cycle));
     }
     // A reconfiguration moves no pad, so it produces no edge — republish
     // everything, or the board keeps a description the chip has abandoned.
     if (reconfigured) publishAll(timeNs());
+    // An event may show the former input level after DIR has changed.
+    // Couple these pins from the same register snapshot instead.
+    for (const name of nrfI2cPins) publish(name, false, timeNs());
   }
 
   /**
@@ -649,8 +697,8 @@ export function createLabwiredAdapter (opts) {
           continue;
         }
         // Only pads the firmware is NOT driving take a level from the board.
-        const releasedOpenDrain = s040Circuit && openDrain.get(name) &&
-          routing.get(name) === 'output' && outputLatch.get(name);
+        const releasedOpenDrain = openDrain.get(name) && outputLatch.get(name) &&
+          (s040Circuit && routing.get(name) === 'output' || nrfI2cOutputs.get(name));
         if (!isInputMode(modeOf(name)) && !releasedOpenDrain) {
           if (s040Circuit) releaseS040Input(name);
           continue;
@@ -819,9 +867,7 @@ export function createLabwiredAdapter (opts) {
           // `value: null` means the engine cannot say (unknown pad). Seat it
           // low rather than skipping: an unseated pin is the bug pillar 1
           // exists to catch, and the board must have a level for every pin.
-          const high = isInputMode(mode) ? restLevelOf(name)
-            : s040Circuit && openDrain.get(name) && routing.get(name) === 'output'
-              ? outputLatch.get(name) : (row && row.value === true);
+          const high = levelOf(name, mode, row && row.value === true);
           published.set(name, { mode, high });
           if (board.advanceTo) board.advanceTo(atNs);
           board.setPin(name, mode, high);
@@ -832,6 +878,8 @@ export function createLabwiredAdapter (opts) {
     },
 
     syncInputs,
+    maxBatchCycles,
+    nrfI2cOnly,
 
     advanceNs (deltaNs) {
       if (s040Circuit) {
@@ -840,8 +888,21 @@ export function createLabwiredAdapter (opts) {
       }
       syncInputs();
       const cycles = Number((BigInt(deltaNs) * clockHzBig) / NS_PER_S);
-      if (cycles > 0) sim.step_batch(cycles);
-      drainEdges();
+      if (maxBatchCycles) {
+        const end = cycleNow + BigInt(cycles);
+        while (cycleNow < end) {
+          const advanced = sim.step_batch(Math.min(maxBatchCycles, Number(end - cycleNow)));
+          if (nrfI2cOnly) {
+            cycleNow += BigInt(advanced);
+            sampleNrfI2c();
+          } else drainEdges();
+          if (!advanced) break;
+        }
+        if (nrfI2cOnly) drainEdges();
+      } else {
+        if (cycles > 0) sim.step_batch(cycles);
+        drainEdges();
+      }
       drainSerial();
       publishMatrix();
       if (board && board.advanceTo) {
@@ -865,6 +926,7 @@ export function createLabwiredAdapter (opts) {
       openDrain.clear();
       portConfig.clear();
       outputLatch.clear();
+      nrfI2cOutputs.clear();
       matrixOutput.clear();
       outputEnabled.clear();
       padAdmission.clear();

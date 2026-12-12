@@ -493,6 +493,7 @@ peripherals:
     size: "4KB"
     irq: 8
     config:
+      peripheral_hz: 16000000
       debug_schema: "../peripherals/nrf52840/timer0.yaml"
   - id: "timer1"
     type: "nrf52840_timer"
@@ -500,6 +501,7 @@ peripherals:
     size: "4KB"
     irq: 9
     config:
+      peripheral_hz: 16000000
       debug_schema: "../peripherals/nrf52840/timer1.yaml"
   - id: "timer2"
     type: "nrf52840_timer"
@@ -507,6 +509,7 @@ peripherals:
     size: "4KB"
     irq: 10
     config:
+      peripheral_hz: 16000000
       debug_schema: "../peripherals/nrf52840/timer2.yaml"
   - id: "rtc0"
     type: "nrf52840_rtc"

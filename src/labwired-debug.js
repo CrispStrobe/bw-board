@@ -749,6 +749,10 @@ export function createLabwiredDebugTarget (opts) {
 
       try {
         if (typeof adapter.assertRunnable === 'function') adapter.assertRunnable();
+        if (!mustWatch && adapter.nrfI2cOnly) {
+          adapter.advanceNs(budgetNs);
+          return haltOnNewFault() ? 'halted' : 'running';
+        }
         if (!mustWatch) {
           // Batch size from the OBSERVED cycles per instruction: a batch of
           // "cycles left" instructions overshoots by the CPI (4x at CPI 4). The
@@ -759,7 +763,7 @@ export function createLabwiredDebugTarget (opts) {
           while (stepsLeft > 0) {
             const left = cyclesLeft();
             if (left <= 0) break;
-            const chunk = Math.max(1, Math.min(stepsLeft, FREE_RUN_CHUNK,
+            const chunk = Math.max(1, Math.min(stepsLeft, adapter.maxBatchCycles ?? FREE_RUN_CHUNK,
               first ? Math.min(left, 4096) : Math.floor(left / cpi)));
             const before = adapter.timeNs();
             sim().step_batch(chunk);

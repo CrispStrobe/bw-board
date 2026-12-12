@@ -193,6 +193,26 @@ async function createRiscV32Target(opts = {}) {
  *   board's radio on (firmware-only, `opts.labwiredBoard` with a SoftDevice);
  *   boards given the same bus hear each other. Give each a different `name`.
  */
+function microbitI2cWiring(board, controllerId, pins) {
+  const netPins = new Map();
+  const wiredPins = new Set();
+  for (const net of board.getNets?.() ?? []) {
+    const controller = net.terminals.find(({part, terminal}) => part === controllerId && pins[terminal]);
+    if (!controller) continue;
+    wiredPins.add(controller.terminal);
+    for (const pin of net.terminals) {
+      if (pin.part !== controllerId && (pin.terminal === 'scl' || pin.terminal === 'sda')) {
+        const pair = netPins.get(pin.part) ?? {};
+        pair[pin.terminal] = controller.terminal;
+        netPins.set(pin.part, pair);
+      }
+    }
+  }
+  const signals = [...new Set([...netPins.values()]
+    .filter(({scl, sda}) => scl && sda && scl !== sda).flatMap(({scl, sda}) => [scl, sda]))];
+  return {signals, exclusive: signals.length > 0 && signals.length === wiredPins.size};
+}
+
 async function createLabwiredTarget(opts) {
   const { wasm, board, firmware, name } = opts;
   if (!wasm) throw new Error("labwired target requires opts.wasm (the labwired-wasm module)");
@@ -307,6 +327,7 @@ async function createLabwiredTarget(opts) {
   let refusals = [];
   let onBoardDisplays = [];
   let boardMatrix;
+  let controllerId = opts.mcuId;
   if (!chipYaml || !pins) {
     const derived = labwiredAdapterOptionsFor({
       netlist: board, chipKind: opts.chipKind ?? 'stm32f030', mcuId: opts.mcuId, name,
@@ -318,6 +339,7 @@ async function createLabwiredTarget(opts) {
     systemYaml = systemYaml ?? derived.systemYaml;
     firmwareAddress = firmwareAddress ?? derived.firmwareAddress;
     refusals = derived.refusals;
+    controllerId = derived.mcuId;
     // A display ON the controller module (the micro:bit's LED matrix): the
     // target draws it (video()) and the adapter keeps the part's face current.
     onBoardDisplays = derived.onBoardDisplays ?? [];
@@ -330,7 +352,8 @@ async function createLabwiredTarget(opts) {
   // attachBoard is what arms the engine's logic capture AND seats every pin, so
   // a target built before it would read a board nothing has published to.
   const adapter = createLabwiredAdapter({ wasm, chipYaml, firmware, firmwareAddress, pins, clockHz, systemYaml, name,
-    boardMatrix, extraSegments: opts.extraSegments });
+    boardMatrix, extraSegments: opts.extraSegments,
+    nrfI2c: opts.chipKind === 'microbit_v2' ? microbitI2cWiring(board, controllerId, pins) : undefined });
   adapter.attachBoard(board);
   const target = createLabwiredDebugTarget({ adapter,
     displays: onBoardDisplays.length ? onBoardDisplays : undefined });
