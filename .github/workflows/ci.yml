@@ -68,7 +68,7 @@ jobs:
   test:
     # Full PR qualification needs source and vector jobs in the same run.
     # Ordinary same-repository PRs still use their branch-push verdict.
-    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name != github.repository && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name != github.repository && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))
     # GNU as 2.46 changes implicit .align padding in the two sealed x86 images.
     # 24.04/GNU 2.42 reproduces both seals; admit and record tools before tests.
     runs-on: ubuntu-24.04
