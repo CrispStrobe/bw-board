@@ -103,3 +103,27 @@ test('physical NC pads cannot be used as circuit terminals', () => {
         editWires: wires => [...wires, {from: 'inputs', fromTerminal: 'vcc', to: 'cpu', toTerminal: 'a4'}]
     }), /PGA_NO_CONNECT/);
 });
+
+test('the topology describes installed wiring without exposing mutable solver state', () => {
+    let authored;
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132',
+        editWires(wires, parts) {
+            const cpu = parts.find(part => part.id === 'cpu');
+            assert.equal(cpu.terminals.length, 124);
+            assert.ok(cpu.terminals.includes('H12'));
+            assert.ok(!cpu.terminals.includes('A4'));
+            cpu.terminals.length = 0;
+            authored = wires.filter(wire => !(wire.from === 'cpu' && wire.fromTerminal === 'H12' && wire.to === 'rom0'));
+            return authored;
+        }
+    });
+    const topology = board.describeTopology();
+    assert.equal(topology.parts.find(part => part.id === 'cpu').terminals.length, 124);
+    assert.deepEqual(topology.wires, authored);
+    authored[0].from = 'unknown';
+    topology.wires[0].from = 'also unknown';
+    assert.equal(board.describeTopology().wires[0].from, 'cpu');
+    board.stepPhase({reset: true});
+    assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
+});

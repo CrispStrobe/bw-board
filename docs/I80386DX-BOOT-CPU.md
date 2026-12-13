@@ -90,3 +90,13 @@ This profile uses fixed-width 32-bit memory banks, an ideal address
 decoder, and instruction-boundary CPU inspection. HLT stops instruction
 execution without emitting a physical HALT cycle. The boot instruction
 subset remains the limit for both package options.
+
+### Circuit document handoff
+
+The memory-board factory exposes `describeTopology()` with the part IDs,
+wireable terminals, and wires actually installed in the solver. In PGA mode
+its CPU terminals are the package coordinates, omitting NC pads. The
+`editWires(stockWires, parts)` callback also receives that terminal manifest
+and can supply a circuit document's complete set of wires. Omitting a wire
+from the returned array leaves it disconnected. Both the manifest and the
+returned topology are copies.

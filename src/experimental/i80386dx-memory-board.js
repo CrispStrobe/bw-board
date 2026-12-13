@@ -125,8 +125,15 @@ export function createI80386DXMemoryBoard({
             }
         }
     }
-    const editedWires = editWires(pinWires);
-    if (pga && Array.isArray(editedWires)) {
+    const describeParts = () => parts.map(({id, pins}) => ({
+        id,
+        terminals: pins.filter(pin => !pga || id !== 'cpu' || I80386DX_PGA132[pin] !== null)
+    }));
+    const authoredWires = editWires(pinWires, describeParts());
+    if (!Array.isArray(authoredWires)) throw new TypeError('editWires must return an array');
+    const editedWires = authoredWires.map(({from, fromTerminal, to, toTerminal}) =>
+        wire(from, fromTerminal, to, toTerminal));
+    if (pga) {
         for (const {from, fromTerminal, to, toTerminal} of editedWires) {
             for (const [part, pin] of [[from, fromTerminal], [to, toTerminal]]) {
                 if (part === 'cpu' && I80386DX_PGA132[String(pin).toUpperCase()] === null) {
@@ -209,6 +216,9 @@ export function createI80386DXMemoryBoard({
     return {
         stepPhase,
         snapshot,
+        describeTopology() {
+            return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
+        },
         runPhases(budget) {
             if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
             for (let i = 0; i < budget && cpu.snapshot().status !== 'halted'; i++) stepPhase();

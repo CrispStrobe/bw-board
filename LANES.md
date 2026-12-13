@@ -1,4 +1,4 @@
-## Expose the exact wired 386DX topology — ACTIVE, 2026-12-13
+## Expose the exact wired 386DX topology — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `2bf75312e9b9d4c6982728af3ad74cb5c2fa9519`.
 Scope: Continue wired 386DX candidate `8c43aa5f9` on its branch. Expose a
@@ -6,6 +6,10 @@ defensive description of the PGA board's parts and actual edited wires,
 and allow a caller to validate wiring against the part manifest while
 constructing the board. Scope is the memory-board factory, its PGA tests,
 and boot documentation. No CPU, package-pin, or device model behavior change.
+
+The factory provides the exact installed wires and a defensive terminal
+manifest. All 134 focused tests passed, including a cut ROM data pin and
+mutation of caller-owned topology copies.
 
 ## Intel386 DX PGA-132 package for the wired 386 — DONE CANDIDATE, 2026-12-13
 
