@@ -1,3 +1,13 @@
+## Intel386 DX PGA-132 package for the wired 386 — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `16b42efc1cacf5826ace0faac098822f51acf885`.
+Scope: Continue wired 386DX candidate `ea83d84d3` on its branch. Add
+`src/experimental/i80386dx-pga.js` and its test. Update the reusable wired
+memory board, its headless runner and its boot documentation for optional
+physical PGA terminals. Verify Intel's assignments and prove the same
+ROM through actual package pin nets. No package-pin or editor adoption,
+general clock timing, external interrupts, DMA, or CPU implementation changes.
+
 ## Reusable wired 386DX memory board — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `1b56b2e17e1a12b6a2bbe9c8aeadf623ab16cad7`.
