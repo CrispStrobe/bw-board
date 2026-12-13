@@ -1,3 +1,21 @@
+## Complete source qualification in explicitly requested full PR CI — CLAIMED, 2026-12-13
+
+Owner: Codex Brickwright native application supplier integration.
+Branch: `fix/complete-full-ci-pr`; isolated checkout.
+Base: `1a47fb94fd923c3383061f9f42361705cad0c10a`.
+Scope: the `test` job condition and corresponding explanation in
+`.github/workflows/ci.yml`, a focused event-matrix test in
+`test/ci-full-qualification.test.mjs`, and this claim. An explicitly requested
+`ci:full` pull request must run ordinary source tests in the same workflow
+as the vector and program-corpus jobs. Preserve the existing branch-push,
+fork-PR, nightly and dispatch behavior, and avoid restarting qualification
+when an unrelated label is added. All test commands, required steps, runtime
+sources, thresholds and Brickwright's exact-supplier evidence gate stay fixed.
+Qualification: evaluate the real workflow conditions across relevant events,
+prove the old source-test condition fails the full-PR case, and obtain one
+successful exact-head upstream run with `test`, `vectors`, `corpus` and
+`vectors186` before the separately claimed Brickwright pin adoption.
+
 ## Expose the exact wired 386DX topology — ACTIVE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `2bf75312e9b9d4c6982728af3ad74cb5c2fa9519`.
