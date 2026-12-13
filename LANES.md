@@ -1,4 +1,4 @@
-## 386DX reset ROM accesses wired SRAM — ACTIVE, 2026-12-13
+## 386DX reset ROM accesses wired SRAM — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `5adaedba164291007d8dd6c9f98ac1c2c0424a3f`.
 Scope: Continue the wired 386DX candidate `3a90cbbc2` on its branch.
@@ -7,6 +7,17 @@ Admit direct real-mode MOV operands for wired SRAM reads and writes, including
 cross-word dwords. Prove the existing SRAM models on four independently wired
 data lanes. No general decoder, changes to `i80386.js`, device model,
 production pin, firmware binary, or UI changes.
+
+The owned ROM round-trips an unaligned dword across four wired 62256
+banks, clears the accumulator before reading and emits the reloaded
+byte on the wired POST port. Byte and word paths, DS bounds, disconnected
+SRAM reads and writes, and RESET between two writes are covered. All
+124 focused tests passed with no skips. A mutation publishing a store
+after its first bus word failed the stalled-second-write test. The prior
+reset-ROM head passed [hosted CI](https://github.com/CrispStrobe/bw-board/actions/runs/49151374871).
+The byte-wide memory models and the 386 CPU core were reused unchanged.
+The SRAM controller/test circuit is a fixture. Board packaging
+and editor adoption remain open.
 
 ## 386DX executes the wired reset ROM — DONE CANDIDATE, 2026-12-13
 
