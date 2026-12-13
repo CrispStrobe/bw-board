@@ -1,11 +1,11 @@
-# Experimental fixed-width Intel386 DX bus
+# Experimental Intel386 DX bus with dynamic sizing
 
 This is the first non-pipelined bus phase slice of the
 [wired 386DX plan](https://github.com/CrispStrobe/brickwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
-It models one outstanding physical transfer on a fixed 32-bit bus, with
-memory code, memory data and I/O read/write status. The host supplies the
-transfer and the processor reset input. The first ROM fixture reads the
-reset-vector address through the connected digital nets.
+It models one outstanding transfer on a 32-bit bus with dynamic 16-bit
+sizing, memory code, memory data and I/O read/write status. The host
+supplies the transfer and the processor reset input. The ROM fixtures read
+the reset-vector address through connected 32-bit and 16-bit digital nets.
 
 ## Clock and wire contract
 
@@ -26,17 +26,31 @@ of the [Intel386 DX datasheet](https://datasheets.chipdb.org/Intel/x86/386/datas
 
 The bus accepts one to four consecutive byte lanes within one aligned
 word. Instruction-side decomposition of operands that span multiple
-words belongs to the future CPU adapter. The current model rejects an
-acknowledged BS16# cycle. RESET cancels a pending transfer or recovers from
-a circuit input fault. The phase caller owns clock ordering and the
-power-on delay. CLK2 pulse widths, reset self-test, idle electrical
-characteristics, a full PGA pinout, interrupt acknowledge, HOLD/HLDA,
-LOCK#, and address pipelining need separate qualification.
+words belongs to the future CPU adapter.
+
+An acknowledged BS16# cycle uses D0–D15. Upper-only writes mirror the
+upper logical data on those pins even before the target asserts BS16#.
+When both halves are enabled, the first acknowledgement transfers the
+lower bytes and a new T1 carries the same address with BE0#/BE1#
+deasserted. The target must acknowledge READY# and assert BS16# again.
+Only the last acknowledgement returns a request completion. A target
+observes and commits its physical writes at each acknowledgement.
+The completion's wait count sums the repeated T2 periods across both
+beats. The remap follows sections 5.3.4 and 5.4.3.3, figure 5-14, and
+table 5-1 of the datasheet above.
+
+RESET cancels a pending transfer, drops any latched partial read and
+recovers from a circuit input fault. It cannot undo writes already
+acknowledged by an external device. The phase caller owns clock ordering
+and the power-on delay. CLK2 pulse widths, reset self-test, idle
+electrical characteristics, a full PGA pinout, interrupt acknowledge,
+HOLD/HLDA, LOCK#, and address pipelining need separate qualification.
 
 ## Verification
 
 Run `node --test test/i80386dx-bus.test.mjs`. The fixture uses
 `DigitalCircuit` and an original constant ROM responder. It checks the
 active-low lane signals, the fetched bytes, READY# holds, write-data
-holdover and reset cancellation. Disconnecting a ROM data line must
-produce a floating-net fault at acknowledgement.
+holdover, upper-lane duplication, both beats of a split transfer and reset
+cancellation. Disconnecting a ROM data line must produce a floating-net
+fault at acknowledgement.

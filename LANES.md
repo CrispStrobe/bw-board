@@ -1,4 +1,4 @@
-## 386DX dynamic bus sizing — ACTIVE, 2026-12-13
+## 386DX dynamic bus sizing — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `8c978b438a1854172458d298ce341d39f8a8e3d2`.
 Scope: Continue the first wired 386DX candidate `1e8e54638` on its existing
@@ -7,6 +7,16 @@ remote branch. Update `src/experimental/i80386dx-bus.js`,
 BS16# read remapping, write duplication and two-beat transfers. Preserve
 existing fixed-width results and unrelated CPU, AT, and Harris behavior.
 No UI, firmware, supplier pin or packaging changes.
+
+The candidate now samples BS16# at READY# acknowledgement. Upper-only
+writes duplicate their data, and split transfers retain the original
+address while changing enables for the second physical beat. The decoded
+16-bit ROM test failed on the fixed-width baseline and now covers every
+contiguous byte selection. A split-write regression detected corruption
+when old low-word bits were ORed into the duplicated data. The corrected
+implementation passes 64 focused tests with no skips, including existing
+Harris bus and digital circuit coverage. CPU integration and PGA packaging
+remain open.
 
 ## 386DX non-pipelined bus phases — DONE CANDIDATE, 2026-12-13
 

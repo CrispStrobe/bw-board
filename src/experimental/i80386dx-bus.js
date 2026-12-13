@@ -20,6 +20,10 @@ const CYCLES = Object.freeze({
     'io-write': [1, 0, 1]
 });
 
+function mirrorUpperWord(word) {
+    return (word & 0xffff0000) | (word >>> 16);
+}
+
 function input(read, pin) {
     const level = read(pin);
     if (level !== 0 && level !== 1) {
@@ -28,7 +32,7 @@ function input(read, pin) {
     return level;
 }
 
-/** Fixed 32-bit, non-pipelined bus phase model. See docs/I80386DX-BUS.md. */
+/** Non-pipelined 32/16-bit bus phase model. See docs/I80386DX-BUS.md. */
 export class I80386DXBus {
     #state = 'reset-required';
     #phase = 1;
@@ -60,14 +64,16 @@ export class I80386DXBus {
         }
         const lane = address & 3;
         const enables = ((1 << width) - 1) << lane;
+        const word = write ? value << (lane * 8) : 0;
         this.#cycle = {
-            kind, address, width, lane, write, waits: 0,
+            kind, address, width, lane, write, word, waits: 0, secondBeat: false, lowerWord: 0,
             pins: {
                 ...bitDrives(ADDRESS, address >>> 2),
                 ...bitDrives(ENABLE, ~enables),
                 w_r: write, m_io: memory, d_c: data
             },
-            data: write ? bitDrives(DATA, value << (lane * 8)) : RELEASED_DATA
+            // Upper-only writes always mirror their bytes to the lower pins.
+            data: write ? bitDrives(DATA, lane >= 2 ? mirrorUpperWord(word) : word) : RELEASED_DATA
         };
         this.#state = 'T1';
     }
@@ -114,25 +120,39 @@ export class I80386DXBus {
                 cycle.waits++;
                 return null;
             }
-            if (!input(read, 'bs16_n')) {
-                throw new CircuitFault('UNSUPPORTED_INPUT', 'BS16# requires a 16-bit bus adapter');
-            }
-            let value;
-            if (cycle.write) {
-                this.#writeHold = cycle.data;
-            } else {
-                // Intel requires defined values on every data line at read acknowledgement.
-                value = Math.floor(readBits(DATA, pin => input(read, pin)) / 2 ** (8 * cycle.lane)) %
-                    2 ** (8 * cycle.width);
-            }
-            this.#cycle = null;
-            this.#state = 'idle';
-            return {kind: cycle.kind, address: cycle.address, width: cycle.width, waits: cycle.waits, value};
+            return this.#acknowledge(read, cycle);
         } catch (error) {
             this.#reset();
             this.#state = 'fault';
             throw error;
         }
+    }
+
+    #acknowledge(read, cycle) {
+        const narrow = input(read, 'bs16_n') === 0;
+        if (cycle.secondBeat && !narrow) {
+            throw new CircuitFault('BUS_SIZE_MISMATCH', 'BS16# must remain asserted for the second beat');
+        }
+
+        // Even when logical bytes are ignored, every read pin needs a defined level.
+        const data = cycle.write ? 0 : readBits(DATA, pin => input(read, pin));
+        if (cycle.write) this.#writeHold = cycle.data;
+        if (narrow && !cycle.secondBeat && cycle.lane < 2 && cycle.lane + cycle.width > 2) {
+            cycle.secondBeat = true;
+            cycle.lowerWord = data & 0xffff;
+            cycle.pins = {...cycle.pins, be0_n: 1, be1_n: 1};
+            if (cycle.write) cycle.data = bitDrives(DATA, mirrorUpperWord(cycle.word));
+            this.#state = 'T1';
+            return null;
+        }
+
+        // An upper logical word arrives on D0–D15 for any 16-bit upper beat.
+        const upperWordRemapped = narrow && (cycle.secondBeat || cycle.lane >= 2);
+        const word = upperWordRemapped ? (cycle.lowerWord | (data << 16)) >>> 0 : data;
+        const value = cycle.write ? undefined : (word >>> (8 * cycle.lane)) % 2 ** (8 * cycle.width);
+        this.#cycle = null;
+        this.#state = 'idle';
+        return {kind: cycle.kind, address: cycle.address, width: cycle.width, waits: cycle.waits, value};
     }
 
     #reset() {

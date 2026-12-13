@@ -12,17 +12,24 @@ const ROM_WORD = 0x561234eb;
 const RESET_VECTOR = 0xfffffff0;
 const wire = (part, pin) => ({from: part, fromTerminal: pin, to: 'cpu', toTerminal: pin});
 
-function fixture({disconnect} = {}) {
+function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} = {}) {
     const bus = new I80386DXBus({enabled: true});
-    const controlPins = Object.keys(INACTIVE);
+    const controlPins = Object.keys(INACTIVE).filter(pin => !narrowRom || pin !== 'bs16_n');
     const romInputs = [...ADDRESS, ...ENABLE, 'w_r', 'm_io', 'd_c'];
     const rom = {
-        id: 'rom', pins: [...romInputs, ...DATA], outputs: DATA,
+        id: 'rom',
+        pins: [...romInputs, ...DATA, ...(narrowRom ? ['bs16_n'] : [])],
+        outputs: narrowRom ? [...DATA, 'bs16_n'] : DATA,
         evaluate(read) {
             const addressWord = readBits(ADDRESS, read);
-            const enabled = addressWord === RESET_VECTOR / 4 &&
-                read('m_io') === 1 && read('w_r') === 0;
-            return enabled ? bitDrives(DATA, ROM_WORD) : RELEASED;
+            const selected = addressWord === mappedAddress / 4 && read('m_io') === 1;
+            const enabled = selected && read('w_r') === 0;
+            if (!narrowRom) return enabled ? bitDrives(DATA, ROM_WORD) : RELEASED;
+            // Decode the lower word if either lower byte is enabled.
+            const upper = read('be0_n') === 1 && read('be1_n') === 1;
+            const word = upper ? ROM_WORD >>> 16 : ROM_WORD & 0xffff;
+            const lines = enabled ? bitDrives(DATA, 0xffff0000 | word) : RELEASED;
+            return {...lines, bs16_n: Number(!selected)};
         }
     };
     const circuit = new DigitalCircuit({
@@ -30,7 +37,7 @@ function fixture({disconnect} = {}) {
         parts: [bus.part(), {id: 'control', pins: controlPins, outputs: controlPins}, rom],
         wires: [
             ...controlPins.filter(pin => pin !== disconnect).map(pin => wire('control', pin)),
-            ...[...romInputs, ...DATA].filter(pin => pin !== disconnect).map(pin => wire('rom', pin))
+            ...[...romInputs, ...rom.outputs].filter(pin => pin !== disconnect).map(pin => wire('rom', pin))
         ]
     });
     const read = pin => circuit.require('cpu', pin);
@@ -50,9 +57,10 @@ function fixture({disconnect} = {}) {
         begin(values);
         return end();
     };
-    set(INACTIVE);
+    set(Object.fromEntries(controlPins.map(pin => [pin, INACTIVE[pin]])));
     return {
         bus, begin, end, phase, set,
+        readDataBus: () => readBits(DATA, pin => circuit.read('rom', pin)),
         reset() {
             phase({reset: 1});
             phase({reset: 0});
@@ -149,7 +157,7 @@ test('RESET during T2 cancels the transfer without latching read data', () => {
     assert.equal(f.phase(), null);
 });
 
-test('rejects unsupported bus sizing, an unreset session and an operand spanning two bus words', () => {
+test('rejects an unreset session and an operand spanning two bus words', () => {
     assert.throws(() => new I80386DXBus(), /EXPERIMENT_DISABLED/);
     const f = fixture();
     assert.throws(() => f.begin(), /RESET_REQUIRED/);
@@ -157,9 +165,6 @@ test('rejects unsupported bus sizing, an unreset session and an operand spanning
     assert.throws(() => f.bus.submit({kind: 'memory-read', address: 3, width: 2}), /aligned bus word/);
     assert.throws(() => f.bus.submit({kind: 'io-read', address: 0x10000, width: 1}), /aligned bus word/);
     assert.throws(() => f.bus.submit({kind: 'memory-write', address: 0, width: 1, value: 256}), /byte lanes/);
-    f.bus.submit({kind: 'memory-read', address: RESET_VECTOR, width: 4});
-    for (let phase = 0; phase < 3; phase++) f.phase();
-    assert.throws(() => f.phase({ready_n: 0, bs16_n: 0}), /UNSUPPORTED_INPUT: BS16#/);
 });
 
 test('all ten contiguous byte selections expose the expected active-low enables', () => {
@@ -206,4 +211,121 @@ test('a disconnected READY# cannot acknowledge a read', () => {
     f.bus.submit({kind: 'code-read', address: RESET_VECTOR, width: 4});
     for (let phase = 0; phase < 3; phase++) assert.equal(f.phase(), null);
     assert.throws(() => f.phase({ready_n: 0}), /FLOATING: cpu\.ready_n/);
+});
+
+test('a wired 16-bit ROM returns every contiguous operand with the proper physical byte enables', () => {
+    const f = fixture({narrowRom: true});
+    f.reset();
+    for (let lane = 0; lane < 4; lane++) {
+        for (let width = 1; width + lane <= 4; width++) {
+            f.bus.submit({kind: 'code-read', address: RESET_VECTOR + lane, width});
+            const first = f.begin({ready_n: 1});
+            assert.equal(first.ads_n, 0);
+            assert.deepEqual(ENABLE.map(pin => first[pin]),
+                ENABLE.map((_, i) => Number(i < lane || i >= lane + width)));
+            assert.equal(f.end(), null);
+            f.phase();
+            f.phase();
+            let completion = f.phase({ready_n: 0});
+            if (lane < 2 && lane + width > 2) {
+                assert.equal(completion, null);
+                const upper = f.begin({ready_n: 1});
+                assert.equal(upper.ads_n, 0);
+                assert.equal(readBits(ADDRESS, pin => upper[pin]), RESET_VECTOR / 4);
+                assert.deepEqual(ENABLE.map(pin => upper[pin]), [1, 1, 0, Number(lane + width < 4)]);
+                assert.equal(f.end(), null);
+                f.phase();
+                f.phase();
+                assert.equal(f.phase(), null);
+                f.phase();
+                completion = f.phase({ready_n: 0});
+                assert.equal(completion.waits, 1);
+            }
+            const bytes = [0xeb, 0x34, 0x12, 0x56].slice(lane, lane + width);
+            const value = bytes.reduce((sum, byte, index) => sum + byte * 256 ** index, 0);
+            assert.equal(completion.value, value);
+        }
+    }
+});
+
+test('upper-only writes duplicate data before the target asserts BS16#', () => {
+    const f = fixture();
+    f.reset();
+    for (const [lane, width, value, word] of [
+        [2, 1, 0x34, 0x00340034],
+        [3, 1, 0xef, 0xef00ef00],
+        [2, 2, 0x1234, 0x12341234]
+    ]) {
+        f.bus.submit({kind: 'io-write', address: 0x80 + lane, width, value});
+        assert.equal(f.phase({bs16_n: 1}), null);
+        const drive = f.begin();
+        assert.equal(readBits(DATA, pin => drive[pin]), word);
+        assert.equal(f.end(), null);
+        assert.equal(f.phase(), null);
+        assert.equal(f.phase({ready_n: 0, bs16_n: 0}).kind, 'io-write');
+    }
+});
+
+test('a split write holds the first beat and then drives the upper word on the low data pins', () => {
+    const f = fixture({narrowRom: true, mappedAddress: 0x1000});
+    f.reset();
+    f.bus.submit({kind: 'memory-write', address: 0x1001, width: 3, value: 0xccbbaa});
+    f.phase();
+    f.begin();
+    assert.equal(f.readDataBus(), 0xccbbaa00);
+    f.end();
+    f.phase();
+    assert.equal(f.phase({ready_n: 0}), null);
+    assert.throws(() => f.bus.submit({kind: 'memory-read', address: 0, width: 1}), /BUS_UNAVAILABLE/);
+
+    const upper = f.begin({ready_n: 1});
+    assert.deepEqual(ENABLE.map(pin => upper[pin]), [1, 1, 0, 0]);
+    assert.equal(readBits(DATA, pin => upper[pin]), 0xccbbaa00);
+    f.end();
+    f.begin();
+    assert.equal(f.readDataBus(), 0xccbbccbb);
+    f.end();
+    f.phase();
+    assert.equal(f.phase(), null);
+    f.phase();
+    assert.deepEqual(f.phase({ready_n: 0}), {
+        kind: 'memory-write', address: 0x1001, width: 3, waits: 1, value: undefined
+    });
+});
+
+test('a second beat must acknowledge BS16# and RESET discards any partial read', () => {
+    const f = fixture();
+    f.reset();
+    const split = () => {
+        f.bus.submit({kind: 'memory-read', address: RESET_VECTOR, width: 4});
+        f.phase();
+        f.phase();
+        f.phase();
+        assert.equal(f.phase({ready_n: 0, bs16_n: 0}), null);
+    };
+    split();
+    f.phase();
+    f.phase();
+    f.phase();
+    assert.throws(() => f.phase({bs16_n: 1}), /BUS_SIZE_MISMATCH/);
+    f.reset();
+    split();
+    f.reset();
+    f.bus.submit({kind: 'code-read', address: RESET_VECTOR, width: 4});
+    f.phase();
+    f.phase();
+    f.phase();
+    assert.equal(f.phase({bs16_n: 1}).value, ROM_WORD);
+});
+
+test('a BS16# change during a wait affects only the acknowledged transfer', () => {
+    const f = fixture();
+    f.reset();
+    f.bus.submit({kind: 'memory-read', address: RESET_VECTOR, width: 4});
+    f.phase();
+    f.phase();
+    f.phase();
+    assert.equal(f.phase({ready_n: 1, bs16_n: 0}), null);
+    f.phase();
+    assert.equal(f.phase({ready_n: 0, bs16_n: 1}).value, ROM_WORD);
 });
