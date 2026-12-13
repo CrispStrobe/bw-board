@@ -1,4 +1,4 @@
-## 386DX executes the wired reset ROM — ACTIVE, 2026-12-13
+## 386DX executes the wired reset ROM — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `00106fc18867509ccbb03241e0b7775dce660d57`.
 Scope: Continue the wired 386DX candidate `65bb97273` on its branch.
@@ -8,6 +8,17 @@ Prove an original reset ROM executes on the existing 386 core, with resolved
 fetches, far jump and a single wired POST write despite READY# waits.
 Leave `i80386.js`, the separate SingleStepTests PR, AT and Harris behavior,
 package pins, and the UI outside the lane.
+
+The candidate now executes five admitted reset-ROM instructions on the
+existing 386 CPU. All code fetches and the POST write pass through
+resolved nets. The proof checks the high reset fetch, low far-jump alias,
+two distinct ROM-selected POST bytes, missing wires, unsupported opcodes,
+READY# waits and reset cancellation. Publishing a pending OUT as retired
+reproduced the wait regression in a mutation. All 83 focused checks passed
+with zero skips. The preceding bus-sizing candidate
+[passed hosted CI](https://github.com/CrispStrobe/bw-board/actions/runs/49148764808).
+Wired memory operands, the full PGA component and Brickwright adoption
+remain open.
 
 ## 386DX dynamic bus sizing — DONE CANDIDATE, 2026-12-13
 

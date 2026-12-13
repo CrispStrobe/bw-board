@@ -48,8 +48,12 @@ export class I80386DXBus {
         return {id, pins: [...INPUTS, ...OUTPUTS], outputs: [...OUTPUTS]};
     }
 
+    get canSubmit() {
+        return this.#state === 'idle' && this.#phase === 1 && !this.#open;
+    }
+
     submit({kind, address, width, value}) {
-        if (this.#state !== 'idle' || this.#phase !== 1 || this.#open || this.#cycle) {
+        if (!this.canSubmit) {
             throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');
         }
         if (!Object.hasOwn(CYCLES, kind)) throw new RangeError('unsupported 386DX bus cycle');
