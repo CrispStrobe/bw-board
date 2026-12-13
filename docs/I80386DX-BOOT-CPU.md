@@ -30,24 +30,42 @@ The public snapshot stays at the previous instruction until READY#
 acknowledges the final write. RESET cancels a pending transfer and restores
 the core's reset state. A physical write already acknowledged by an external
 device remains committed. An unsupported instruction or CPU access requires
-another reset. The fixture drives each SRAM write strobe from the decoded
-ADS#/READY# phase before the CPU publishes completion. The SRAMs use the
-same registered 62256 device model and digital bus adapter used in the
-Harris circuit.
+another reset. ## Reusable board and headless lesson
 
-Run the fixture with:
+[`createI80386DXMemoryBoard`](../src/experimental/i80386dx-memory-board.js)
+constructs the ideal digital topology with four 62256 SRAMs and four
+read-only 28c256 EEPROM models. It maps SRAM from `0x0000` to `0xFFFF`,
+ROM from `0xFFFF0000` to `0xFFFFFFFF`, and the default ROM alias from
+`0xF0000` to `0xFFFFF`. The decoder selects byte lanes for writes.
+The phase controller derives acknowledgement from ADS#, drives READY#,
+and pulses the SRAM write-enable line before the CPU retires the bus
+transfer. The POST latch samples resolved data at port `0x80`.
+
+Pass `enabled: true` to opt in and `netBackend: 'compiled'` to use the
+indexed ideal-net solver. Both modes use the same wiring and device
+controllers. Use `stepPhase({reset: true})` before running. The
+`runPhases(budget)` limit leaves a waiting or running board resumable.
+Pass `holdReady: true` to `stepPhase` to hold an eligible transfer.
+Use `editWires` at construction to alter the topology. Memory inspection
+returns copied diagnostics. After a circuit fault, construct a fresh
+board to run again.
 
 ```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental
+node scripts/run-i80386dx-memory-board.mjs --experimental --compiled
 node --test test/i80386dx-boot-cpu.test.mjs
 ```
 
-The tests check the physical fetch sequence, resolved POST data, byte and
-word moves, the unaligned dword round trip, and distinct writes on all
-four SRAM lanes. Negative cases exercise wait-state retirement, reset
-between writes, disconnected ROM and SRAM pins, missing low ROM alias,
-a segment-limit violation and an unadmitted opcode. The original fixture
-bytes are in the test source. HLT stops instruction execution without
-emitting a physical HALT cycle. The test decoder and write strobes are
-fixture logic. The reusable circuit board, full PGA pinout, actual
-clock/reset timing, general instruction execution and editor integration
-still need qualification.
+The two headless runs check an original ROM that retires seven
+instructions, restores `EAX=0x1796C35A`, and outputs `0x5A` once. The
+tests compare ordered transfers, all four SRAM lane writes and POST
+output across both solvers. They also cover byte and word moves,
+unmapped or disconnected ROM/SRAM nets, missing READY#, bounded
+resumption, and reset between physical writes. A CPU reset leaves
+already acknowledged SRAM writes in place.
+
+This profile uses fixed-width 32-bit memory banks, an ideal address
+decoder, and instruction-boundary CPU inspection. It has no physical
+PGA component, clock/reset timing qualification, or general wired 386
+support. HLT stops instruction execution without emitting a physical
+HALT cycle.
