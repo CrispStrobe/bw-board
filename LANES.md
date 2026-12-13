@@ -1,3 +1,13 @@
+## 386DX non-pipelined bus phases — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `40cf6beb985b9b21677c7521092f3d3255333a49`.
+Scope: new `src/experimental/i80386dx-bus.js`,
+`test/i80386dx-bus.test.mjs`, `docs/I80386DX-BUS.md` and this entry.
+Deliver the fixed 32-bit physical transfer subset of W386-02 using the existing
+digital net solver, including T1/T2, READY# waits, byte enables and a reset
+vector ROM read with a disconnected-net control. Existing CPU, AT, and
+Harris semantics, UI, pins, and upstream media are outside the claim.
+
 ## Standard-speed Spectrum TZX tape insertion — DONE CANDIDATE, 2026-12-06
 
 Owner: Codex Media Lab continuation. Worktree: /private/tmp/bw-spectrum-tzx.nU0BOC/board.
