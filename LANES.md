@@ -1,4 +1,4 @@
-## 386DX non-pipelined bus phases — ACTIVE, 2026-12-13
+## 386DX non-pipelined bus phases — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `40cf6beb985b9b21677c7521092f3d3255333a49`.
 Scope: new `src/experimental/i80386dx-bus.js`,
@@ -7,6 +7,14 @@ Deliver the fixed 32-bit physical transfer subset of W386-02 using the existing
 digital net solver, including T1/T2, READY# waits, byte enables and a reset
 vector ROM read with a disconnected-net control. Existing CPU, AT, and
 Harris semantics, UI, pins, and upstream media are outside the claim.
+
+The initial fixed-width implementation qualified nine new tests and fifty
+adjacent digital-circuit and Harris bus tests. A mutation that accepts
+transfers without READY# failed the wait regression. The reference circuit
+read the reset-vector address from connected ROM and rejected independently
+disconnected data and READY# nets. The i80386 adapter, power-on timing,
+BS16# remapping and the full PGA component remain open.
+
 
 ## Standard-speed Spectrum TZX tape insertion — DONE CANDIDATE, 2026-12-06
 
