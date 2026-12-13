@@ -1,3 +1,13 @@
+## 386DX reset ROM accesses wired SRAM — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `5adaedba164291007d8dd6c9f98ac1c2c0424a3f`.
+Scope: Continue the wired 386DX candidate `3a90cbbc2` on its branch.
+Update `src/experimental/i80386dx-boot-cpu.js`, its test and its documentation.
+Admit direct real-mode MOV operands for wired SRAM reads and writes, including
+cross-word dwords. Prove the existing SRAM models on four independently wired
+data lanes. No general decoder, changes to `i80386.js`, device model,
+production pin, firmware binary, or UI changes.
+
 ## 386DX executes the wired reset ROM — ACTIVE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `00106fc18867509ccbb03241e0b7775dce660d57`.
