@@ -1,3 +1,13 @@
+## 386DX dynamic bus sizing — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `8c978b438a1854172458d298ce341d39f8a8e3d2`.
+Scope: Continue the first wired 386DX candidate `1e8e54638` on its existing
+remote branch. Update `src/experimental/i80386dx-bus.js`,
+`test/i80386dx-bus.test.mjs`, `docs/I80386DX-BUS.md` and this entry for
+BS16# read remapping, write duplication and two-beat transfers. Preserve
+existing fixed-width results and unrelated CPU, AT, and Harris behavior.
+No UI, firmware, supplier pin or packaging changes.
+
 ## 386DX non-pipelined bus phases — ACTIVE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `40cf6beb985b9b21677c7521092f3d3255333a49`.
