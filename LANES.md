@@ -1,4 +1,4 @@
-## Complete source qualification in explicitly requested full PR CI — CLAIMED, 2026-12-13
+## Complete source qualification in explicitly requested full PR CI — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex Brickwright native application supplier integration.
 Branch: `fix/complete-full-ci-pr`; isolated checkout.
@@ -15,6 +15,16 @@ Qualification: evaluate the real workflow conditions across relevant events,
 prove the old source-test condition fails the full-PR case, and obtain one
 successful exact-head upstream run with `test`, `vectors`, `corpus` and
 `vectors186` before the separately claimed Brickwright pin adoption.
+
+All 17 event-matrix cases pass. Before the condition changed, five full-PR
+cases failed specifically because the source-test job was absent. The other
+12 cases already passed. Hosted [run 49161913388](https://github.com/CrispStrobe/bw-board/actions/runs/49161913388)
+passed every vector/corpus job but its ordinary suite found one existing workflow source guard requiring
+the bare `if:` expression spelling. Removing only the optional expression
+wrapper preserves that guard. The original toolchain suite and all event
+cases now pass together, 25/25 without skips; the guard failed before the fix.
+A fresh complete exact-head run remains required before landing and adoption;
+the failed verdict and consumer's evidence verifier are unchanged.
 
 ## Expose the exact wired 386DX topology — DONE CANDIDATE, 2026-12-13
 
