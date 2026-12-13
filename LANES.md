@@ -1,4 +1,4 @@
-## Complete source qualification in explicitly requested full PR CI — CLAIMED, 2026-12-13
+## Complete source qualification in explicitly requested full PR CI — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex Brickwright native application supplier integration.
 Branch: `fix/complete-full-ci-pr`; isolated checkout.
@@ -15,6 +15,11 @@ Qualification: evaluate the real workflow conditions across relevant events,
 prove the old source-test condition fails the full-PR case, and obtain one
 successful exact-head upstream run with `test`, `vectors`, `corpus` and
 `vectors186` before the separately claimed Brickwright pin adoption.
+
+All 17 event-matrix cases pass. Before the condition changed, five full-PR
+cases failed specifically because the source-test job was absent. The other
+12 cases already passed. Hosted qualification remains required before landing
+and adoption; the consumer's evidence verifier is unchanged.
 
 ## Expose the exact wired 386DX topology — ACTIVE, 2026-12-13
 
