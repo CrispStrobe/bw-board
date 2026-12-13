@@ -102,6 +102,27 @@ function createMockWasm() {
   };
 }
 
+it('polling feeds a circuit response back before the next instruction slice', () => {
+  const wasm = createMockWasm();
+  const advance = wasm._emu_advance_to_ns;
+  wasm._emu_advance_to_ns = (lo, hi) => {
+    if (lo === 1000) wasm._emu_set_sfr(0x90, 0xfe);
+    if (lo === 2000) assert.equal(wasm._emu_get_pin_input(1, 7), 0);
+    return advance(lo, hi);
+  };
+  let clockHigh = true;
+  const adapter = createEmu8051Adapter(wasm, {mode: 'poll', ports: [1]});
+  adapter.attachBoard({
+    setPin(pin, mode, high) {
+      if (pin === 'P1.0') clockHigh = high;
+    },
+    readPin: pin => pin === 'P1.7' ? Number(clockHigh) : 1,
+    readAnalog: () => 0,
+    advanceTo() {}
+  });
+  adapter.runNs(2000);
+});
+
 describe('emu8051 adapter: basic wiring', () => {
   it('creates adapter without crashing', () => {
     const wasm = createMockWasm();

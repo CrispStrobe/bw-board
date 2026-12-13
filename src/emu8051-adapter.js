@@ -298,7 +298,8 @@ export function createEmu8051Adapter(wasm, opts = {}) {
   }
 
   function pollPins() {
-    if (!board) return;
+    if (!board) return false;
+    let changed = false;
     stats.pollCount++;
     for (const port of ports) {
       for (let bit = 0; bit < 8; bit++) {
@@ -312,9 +313,11 @@ export function createEmu8051Adapter(wasm, opts = {}) {
           lastState.set(pinId, { mode, driveHigh });
           board.setPin(pinId, mode, driveHigh);
           stats.pinChangeCount++;
+          changed = true;
         }
       }
     }
+    return changed;
   }
 
   function syncPinInputs() {
@@ -515,11 +518,13 @@ export function createEmu8051Adapter(wasm, opts = {}) {
             const end = stepEnd < targetNs ? stepEnd : targetNs;
             const [lo, hi] = splitNs(end);
             wasm._emu_advance_to_ns(lo, hi);
-            pollPins();
+            const pinsChanged = pollPins();
             if (board) {
               stats.advanceToCount++;
               board.advanceTo(getCurrentTimeNs());
             }
+            // A shift clock or keypad row can change a different input pin.
+            if (pinsChanged) syncPinInputs();
             const next = getCurrentTimeNs();
             // A slice that advanced nothing would spin for ever; the emulator
             // always moves at least one clock, but assert the contract rather
@@ -530,11 +535,12 @@ export function createEmu8051Adapter(wasm, opts = {}) {
         } else {
           const [lo, hi] = splitNs(targetNs);
           wasm._emu_advance_to_ns(lo, hi);
-          pollPins();
+          const pinsChanged = pollPins();
           if (board) {
             stats.advanceToCount++;
             board.advanceTo(getCurrentTimeNs());
           }
+          if (pinsChanged) syncPinInputs();
         }
       }
     },
