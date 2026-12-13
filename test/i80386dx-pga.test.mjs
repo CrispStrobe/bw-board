@@ -1,0 +1,105 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {I80386DXPGA, I80386DX_PGA132, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
+
+test('Intel PGA-132 exposes distinct holes for the 20 VCC, 21 VSS, and eight NC pins', () => {
+    const pga = Object.entries(I80386DX_PGA132);
+    assert.equal(pga.length, 132);
+    assert.ok(pga.every(([pin]) => /^[A-HJ-NP](?:[1-9]|1[0-4])$/.test(pin)));
+    const pinsOf = signal => pga.filter(([, value]) => value === signal).map(([pin]) => pin);
+    assert.equal(pinsOf('vcc').length, 20);
+    assert.equal(pinsOf('vss').length, 21);
+    assert.deepEqual(pinsOf(null), ['A4', 'B4', 'B6', 'B12', 'C6', 'C7', 'E13', 'F13']);
+    assert.equal(new Set(pga.map(([, signal]) => signal)).size, 86);
+    assert.throws(() => i80386DXPackagePin('vcc'), /no single/);
+    const part = new I80386DXPGA({enabled: true}).part('u1');
+    assert.equal(part.id, 'u1');
+    assert.deepEqual(part.pins, Object.keys(I80386DX_PGA132));
+    assert.ok(['H12', 'M5', 'C4', 'N2', 'E14', 'M14', 'C10'].every(pin => part.outputs.includes(pin)));
+    for (const pin of ['C9', 'G13', 'C14', 'F12', 'A4', 'A1', 'A2']) assert.ok(!part.outputs.includes(pin));
+});
+
+test('the physical reset, readiness, width, address and data assignments agree with Intel table 1-1', () => {
+    const assignments = {
+        a2: 'C4', a16: 'G1', a31: 'N2', d0: 'H12', d16: 'N11', d31: 'M5',
+        be0_n: 'E12', be1_n: 'C13', be2_n: 'B13', be3_n: 'A13', ads_n: 'E14',
+        clk2: 'F12', reset: 'C9', ready_n: 'G13', bs16_n: 'C14', m_io: 'A12',
+        w_r: 'B10', d_c: 'A11', lock_n: 'C10', hlda: 'M14'
+    };
+    for (const [signal, pin] of Object.entries(assignments)) assert.equal(i80386DXPackagePin(signal), pin);
+});
+
+function execute(options) {
+    const board = createI80386DXMemoryBoard({enabled: true, ...options});
+    const transfers = [];
+    board.stepPhase({reset: true});
+    for (let i = 0; i < 512; i++) {
+        const transfer = board.stepPhase();
+        if (transfer) transfers.push(transfer);
+        const snapshot = board.snapshot();
+        if (snapshot.cpu.status === 'halted') return {snapshot, transfers};
+    }
+    assert.fail('386DX did not halt within the phase budget');
+}
+
+test('the same ROM and SRAM transfers reach POST through the PGA pins in both net solvers', () => {
+    const signalBoard = execute();
+    const reference = execute({
+        cpuPackage: 'pga132',
+        editWires(wires) {
+            assert.ok(wires.some(wire => wire.from === 'cpu' && wire.fromTerminal === 'H12' &&
+                wire.to === 'rom0' && wire.toTerminal === 'd0'));
+            assert.ok(wires.some(wire => wire.from === 'control' && wire.fromTerminal === 'ready_n' &&
+                wire.to === 'cpu' && wire.toTerminal === 'G13'));
+            assert.equal(wires.filter(wire => wire.to === 'cpu' && wire.from === 'inputs' &&
+                wire.fromTerminal === 'vcc').length, 20);
+            assert.equal(wires.filter(wire => wire.to === 'cpu' && wire.from === 'inputs' &&
+                wire.fromTerminal === 'gnd').length, 21);
+            return wires;
+        }
+    });
+    const compiled = execute({cpuPackage: 'pga132', netBackend: 'compiled'});
+    assert.deepEqual(reference, signalBoard);
+    assert.deepEqual(compiled, reference);
+    assert.equal(reference.transfers[0].address, 0xfffffff0);
+    assert.equal(reference.snapshot.postByte, 0x5a);
+    assert.equal(reference.snapshot.postWrites, 1);
+});
+
+test('disconnecting a physical ROM data pin stops the first fetch', () => {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132',
+        editWires: wires => wires.filter(wire =>
+            !(wire.from === 'cpu' && wire.fromTerminal === 'H12' && wire.to === 'rom0'))
+    });
+    board.stepPhase({reset: true});
+    assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
+    assert.equal(board.snapshot().cpu.retired, 0);
+    assert.equal(board.snapshot().postWrites, 0);
+});
+
+test('missing supplies and CLK2, wrong power, and a requested HOLD fail at the package boundary', () => {
+    for (const pin of ['C12', 'F2', 'F12']) {
+        const board = createI80386DXMemoryBoard({
+            enabled: true, cpuPackage: 'pga132',
+            editWires: wires => wires.filter(wire => !(wire.to === 'cpu' && wire.toTerminal === pin))
+        });
+        assert.throws(() => board.stepPhase({reset: true}), new RegExp(`FLOATING: cpu\\.${pin.toLowerCase()}`));
+    }
+    for (const [pin, source, error] of [['C12', 'gnd', /PGA_POWER: C12/], ['D14', 'vcc', /UNSUPPORTED_INPUT: hold at PGA D14/]]) {
+        const board = createI80386DXMemoryBoard({
+            enabled: true, cpuPackage: 'pga132',
+            editWires: wires => wires.map(wire =>
+                wire.to === 'cpu' && wire.toTerminal === pin ? {...wire, fromTerminal: source} : wire)
+        });
+        assert.throws(() => board.stepPhase({reset: true}), error);
+    }
+});
+
+test('physical NC pads cannot be used as circuit terminals', () => {
+    assert.throws(() => createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132',
+        editWires: wires => [...wires, {from: 'inputs', fromTerminal: 'vcc', to: 'cpu', toTerminal: 'a4'}]
+    }), /PGA_NO_CONNECT/);
+});

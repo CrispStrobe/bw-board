@@ -1,4 +1,4 @@
-## Intel386 DX PGA-132 package for the wired 386 — ACTIVE, 2026-12-13
+## Intel386 DX PGA-132 package for the wired 386 — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `16b42efc1cacf5826ace0faac098822f51acf885`.
 Scope: Continue wired 386DX candidate `ea83d84d3` on its branch. Add
@@ -7,6 +7,14 @@ memory board, its headless runner and its boot documentation for optional
 physical PGA terminals. Verify Intel's assignments and prove the same
 ROM through actual package pin nets. No package-pin or editor adoption,
 general clock timing, external interrupts, DMA, or CPU implementation changes.
+
+All 132 pin assignments match extracted Intel Table 1-1. The memory
+lesson runs through the actual package nets with the same phase receipts
+and POST byte as the signal-level board in both solvers. A disconnected
+ROM data net faults on the first fetch. Separate checks refuse missing
+rails, CLK2, wrong power, active HOLD and wires on NC pins.
+All 133 focused tests passed. Swapping D0 and D1 failed the independent
+pin assertion. Clock timing and the Circuit Editor component remain open.
 
 ## Reusable wired 386DX memory board — DONE CANDIDATE, 2026-12-13
 

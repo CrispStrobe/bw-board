@@ -3,6 +3,7 @@ import {registerBusMemory} from '../devices/bus-memory.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitPins, readBits} from './digital-circuit.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
+import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
@@ -60,21 +61,26 @@ export function createI80386DXMemoryBoard({
     rom = createI80386DXBootROM(),
     romLowAlias = true,
     netBackend = 'reference',
+    cpuPackage = 'signals',
     editWires = wires => wires
 } = {}) {
-    const cpu = new I80386DXBootCPU({enabled});
+    if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
+    const pga = cpuPackage === 'pga132';
+    const cpu = pga ? new I80386DXPGA({enabled}) : new I80386DXBootCPU({enabled});
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
 
     const memories = new Map();
+    const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
+    const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
         cpu.part(), memoryDecoder(romLowAlias),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n'],
             outputs: ['ready_n', 'ram_we_n']},
         {id: 'post', pins: DATA.slice(0, 8)},
-        {id: 'inputs', pins: ['reset', 'bs16_n', 'vcc', 'gnd'], outputs: ['reset', 'bs16_n', 'vcc', 'gnd']}
+        {id: 'inputs', pins: inputPins, outputs: inputPins}
     ];
     const wires = [
         ...DECODE_INPUTS.map(pin => wire('cpu', pin, 'decode')),
@@ -105,9 +111,34 @@ export function createI80386DXMemoryBoard({
     }
 
     const Circuit = netBackend === 'compiled' ? CompiledDigitalCircuit : DigitalCircuit;
-    const circuit = new Circuit({enabled, parts, wires: editWires(wires)});
+    const cpuTerminal = pga ? i80386DXPackagePin : signal => signal;
+    const pinWires = wires.map(({from, fromTerminal, to, toTerminal}) => wire(
+        from, from === 'cpu' ? cpuTerminal(fromTerminal) : fromTerminal,
+        to, to === 'cpu' ? cpuTerminal(toTerminal) : toTerminal
+    ));
+    if (pga) {
+        for (const [pin, signal] of Object.entries(I80386DX_PGA132)) {
+            if (signal === 'vcc' || signal === 'vss') {
+                pinWires.push(wire('inputs', signal === 'vcc' ? 'vcc' : 'gnd', 'cpu', pin));
+            } else if (Object.hasOwn(packageInputs, signal)) {
+                pinWires.push(wire('inputs', signal, 'cpu', pin));
+            }
+        }
+    }
+    const editedWires = editWires(pinWires);
+    if (pga && Array.isArray(editedWires)) {
+        for (const {from, fromTerminal, to, toTerminal} of editedWires) {
+            for (const [part, pin] of [[from, fromTerminal], [to, toTerminal]]) {
+                if (part === 'cpu' && I80386DX_PGA132[String(pin).toUpperCase()] === null) {
+                    throw new CircuitFault('PGA_NO_CONNECT', `leave pin ${pin} unconnected`);
+                }
+            }
+        }
+    }
+    const circuit = new Circuit({enabled, parts, wires: editedWires});
     const chips = [...memories.values()];
-    const readCPU = pin => circuit.require('cpu', pin);
+    const readCPUTerminal = pin => circuit.require('cpu', pin);
+    const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
     const readControl = pin => circuit.require('control', pin);
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
@@ -117,10 +148,10 @@ export function createI80386DXMemoryBoard({
         if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
         if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean') throw new TypeError('phase inputs must be boolean');
         try {
-            circuit.drive('inputs', {reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
+            circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
             circuit.settle();
-            circuit.drive('cpu', cpu.beginPhase(readCPU));
+            circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
 
             const write = readControl('w_r') === 1;
@@ -151,7 +182,7 @@ export function createI80386DXMemoryBoard({
                 } else if (write) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
             }
 
-            const completed = cpu.endPhase(readCPU);
+            const completed = cpu.endPhase(readCPUTerminal);
             if (Boolean(completed) !== acknowledge) {
                 throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and CPU disagree on completion');
             }

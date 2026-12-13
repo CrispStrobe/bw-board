@@ -6,7 +6,8 @@ if (!process.argv.includes('--experimental')) {
     process.exitCode = 1;
 } else {
     const netBackend = process.argv.includes('--compiled') ? 'compiled' : 'reference';
-    const board = createI80386DXMemoryBoard({enabled: true, netBackend});
+    const cpuPackage = process.argv.includes('--pga') ? 'pga132' : 'signals';
+    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage});
     board.stepPhase({reset: true});
     const result = board.runPhases(512);
     assert.equal(result.cpu.status, 'halted');
@@ -16,5 +17,5 @@ if (!process.argv.includes('--experimental')) {
     const bytes = [0x503, 0x504, 0x505, 0x506].map(address =>
         board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
     assert.deepEqual(bytes, [0x5a, 0xc3, 0x96, 0x17]);
-    console.log(JSON.stringify({netBackend, bytes, ...result}, null, 2));
+    console.log(JSON.stringify({netBackend, cpuPackage, bytes, ...result}, null, 2));
 }

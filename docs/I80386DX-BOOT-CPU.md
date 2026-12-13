@@ -53,10 +53,11 @@ board to run again.
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental
 node scripts/run-i80386dx-memory-board.mjs --experimental --compiled
-node --test test/i80386dx-boot-cpu.test.mjs
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled
+node --test test/i80386dx-boot-cpu.test.mjs test/i80386dx-pga.test.mjs
 ```
 
-The two headless runs check an original ROM that retires seven
+The headless runs check an original ROM that retires seven
 instructions, restores `EAX=0x1796C35A`, and outputs `0x5A` once. The
 tests compare ordered transfers, all four SRAM lane writes and POST
 output across both solvers. They also cover byte and word moves,
@@ -64,8 +65,28 @@ unmapped or disconnected ROM/SRAM nets, missing READY#, bounded
 resumption, and reset between physical writes. A CPU reset leaves
 already acknowledged SRAM writes in place.
 
+## PGA-132 terminals
+
+Pass `cpuPackage: 'pga132'` to `createI80386DXMemoryBoard` or `--pga`
+to the headless lesson. With that option the circuit endpoints are the
+physical positions, for example `cpu.C9` for RESET, `cpu.G13` for READY#,
+`cpu.E14` for ADS# and `cpu.H12` for D0. The direct signal-name topology
+remains the default. The [package module](../src/experimental/i80386dx-pga.js)
+exports the mapping and a digital part descriptor with 132 coordinates.
+The assignments match Table 1-1 in the
+[Intel386 DX datasheet](https://datasheets.chipdb.org/Intel/x86/386/datashts/23163011.pdf),
+document 231630-011, SHA-256
+`5bdd57095a6e12aa79a8dda5931df24569f113bb937da0fb7f5aff759c5164d4`.
+
+Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
+level. The memory-board circuit refuses wires on NC positions and the
+package requires a driven CLK2. HLDA and LOCK# stay inactive. HOLD,
+interrupt, pipelining and coprocessor requests are refused on this subset.
+The caller still defines the simulated phase boundaries. A connected
+CLK2 establishes a defined input level here. Clock edges, reset latency,
+the Circuit Editor palette and graphics remain separate milestones.
+
 This profile uses fixed-width 32-bit memory banks, an ideal address
-decoder, and instruction-boundary CPU inspection. It has no physical
-PGA component, clock/reset timing qualification, or general wired 386
-support. HLT stops instruction execution without emitting a physical
-HALT cycle.
+decoder, and instruction-boundary CPU inspection. HLT stops instruction
+execution without emitting a physical HALT cycle. The boot instruction
+subset remains the limit for both package options.
