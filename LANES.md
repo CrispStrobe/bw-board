@@ -1,3 +1,14 @@
+## 386DX executes the wired reset ROM — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `00106fc18867509ccbb03241e0b7775dce660d57`.
+Scope: Continue the wired 386DX candidate `65bb97273` on its branch.
+Add `src/experimental/i80386dx-boot-cpu.js`, its test and its documentation,
+plus an idle submission query on `src/experimental/i80386dx-bus.js`.
+Prove an original reset ROM executes on the existing 386 core, with resolved
+fetches, far jump and a single wired POST write despite READY# waits.
+Leave `i80386.js`, the separate SingleStepTests PR, AT and Harris behavior,
+package pins, and the UI outside the lane.
+
 ## 386DX dynamic bus sizing — ACTIVE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `8c978b438a1854172458d298ce341d39f8a8e3d2`.
