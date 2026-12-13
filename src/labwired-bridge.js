@@ -110,6 +110,10 @@ const ANALOG_SOURCE = new Set(['potentiometer', 'ldr', 'ntc', 'thermistor',
   'force_sensor', 'flex_sensor', 'hall_analog', 'ambient_light', 'light_sensor', 'flame_sensor',
   'analog_meter', 'voltmeter', 'ammeter', 'adxl335', 'memsic2125', 'msgeq7']);
 
+function isAnalogSource({kind, terminal}) {
+  return ANALOG_SOURCE.has(kind) && !SUPPLY_TERMINALS.has(String(terminal).toLowerCase());
+}
+
 /** Passive contacts: the thing `kind: button` was invented for. */
 const CONTACT = new Set(['button', 'switch', 'slide_switch', 'dip_switch',
   'dip_switch_spst', 'dip_switch_dpst', 'reed_switch', 'tilt_sensor',
@@ -222,7 +226,7 @@ function reachableLeaves (nl, startNetId, mcuId) {
 export function classifyAttachment (leaves) {
   if (!leaves.length) return 'floating';
   const kinds = leaves.map((l) => l.kind);
-  if (kinds.some((k) => ANALOG_SOURCE.has(k))) return 'analog';
+  if (leaves.some(isAnalogSource)) return 'analog';
   if (kinds.some((k) => CONTACT.has(k))) return 'contact';
   if (kinds.some((k) => INDICATOR.has(k))) return 'indicator';
   if (kinds.every((k) => RAIL.has(k))) return 'rail';
@@ -398,14 +402,14 @@ export function buildLabwiredSystem (opts = {}) {
         refusals.push({
           code: 'pin-unmapped', subject: header,
           reason: `${header} is wired to an analog source `
-            + `(${leaves.filter((l) => ANALOG_SOURCE.has(l.kind)).map((l) => l.kind).join(', ')}) `
+            + `(${leaves.filter(isAnalogSource).map((l) => l.kind).join(', ')}) `
             + 'but has no ADC channel on this chip.',
         });
       } else {
         bindings.push({
           id: `${header}.adc`, kind: 'adc_input', peripheral: chip.adcPeripheral,
           pin: def.pin, signal: 'input', activeHigh: true, role,
-          why: `ADC_IN${channel} — ${leaves.filter((l) => ANALOG_SOURCE.has(l.kind)).map((l) => l.kind).join(', ')}`,
+          why: `ADC_IN${channel} — ${leaves.filter(isAnalogSource).map((l) => l.kind).join(', ')}`,
         });
         // THE ONE THING THE MANIFEST CANNOT CARRY. Our board solves the wiper
         // voltage; labwired's wasm boundary offers `set_adc_value(peripheral,

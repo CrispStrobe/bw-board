@@ -142,6 +142,7 @@ export function chipArch (chipYaml) {
  * @param {number} [opts.firmwareAddress] load address of a raw image; ignored for ELF
  * @param {Record<string,{peripheral:string,pin:number}>} opts.pins header map
  * @param {number} [opts.clockHz]       engine cycle rate, for cycle→ns
+ * @param {boolean} [opts.gpioFeedback] bound the delay between GPIO edges and circuit input updates
  * @param {string} [opts.systemYaml]    override the generated manifest
  * @param {Array<{address: number, bytes: Uint8Array}>} [opts.extraSegments]
  *   records beside a raw image (an nRF .hex's UICR words), loaded with it
@@ -228,8 +229,9 @@ export function createLabwiredAdapter (opts) {
   const clockHzBig = BigInt(clockHz);
   const names = Object.keys(pins);
   const nrfI2cPins = new Set(opts.nrfI2c?.signals ?? []);
-  // Limit board feedback latency to 0.5 µs, shorter than a Standard-mode phase.
-  const maxBatchCycles = nrfI2cPins.size ? Math.max(1, Math.floor(clockHz / 2_000_000)) : undefined;
+  // Return device responses to the guest inside the same GPIO transaction.
+  const maxBatchCycles = nrfI2cPins.size || opts.gpioFeedback
+    ? Math.max(1, Math.floor(clockHz / 2_000_000)) : undefined;
   const nrfI2cOnly = opts.nrfI2c?.exclusive === true;
   const i2cBanks = new Map();
   for (const name of nrfI2cPins) {

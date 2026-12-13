@@ -379,8 +379,11 @@ async function createLabwiredTarget(opts) {
   // Ordering, as everywhere in this factory: adapter, then board, then target.
   // attachBoard is what arms the engine's logic capture AND seats every pin, so
   // a target built before it would read a board nothing has published to.
+  const circuitParts = board.getParts?.() ?? board.parts ?? [];
+  const gpioFeedback = opts.chipKind === 'microbit_v2' && circuitParts.some(({kind}) =>
+    kind === 'keypad_4x4' || kind === '74hc165' || kind === 'mcp3008');
   const adapter = createLabwiredAdapter({ wasm, chipYaml, firmware, firmwareAddress, pins, clockHz, systemYaml, name,
-    boardMatrix, extraSegments: opts.extraSegments,
+    boardMatrix, gpioFeedback, extraSegments: opts.extraSegments,
     nrfI2c: opts.chipKind === 'microbit_v2' ? microbitI2cWiring(board, controllerId, pins) : undefined });
   adapter.attachBoard(board);
   const target = createLabwiredDebugTarget({ adapter,

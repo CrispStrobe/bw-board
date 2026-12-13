@@ -120,6 +120,18 @@ describe('labwired bridge: our netlist → their system manifest', () => {
         assert.equal(built.refusals[0].subject, 'PA1');
     });
 
+    it('an SPI select pulled up to a sensor supply stays digital', () => {
+        const nl = netlist(
+            [['u1', 'microbit_breakout'], ['R1', 'resistor'], ['ADC', 'mcp3008'], ['TEMP', 'tmp36']],
+            [['select', 'u1.p16', 'ADC.csb', 'R1.b'],
+                ['rail', 'u1.3v_l', 'R1.a', 'ADC.vcc', 'ADC.vref', 'TEMP.vcc'],
+                ['channel', 'ADC.ch0', 'TEMP.out']],
+        );
+        const built = buildLabwiredSystem({netlist: nl, chipKind: 'microbit_v2'});
+        assert.deepEqual(built.refusals, []);
+        assert.equal(built.attachments.find(({pin}) => pin === 'p16').role, 'digital');
+    });
+
     it('a connection on a pad outside the header map is refused BY NAME', () => {
         // pa13 is SWDIO on the package and has no GPIO role in the codegen's
         // cap, so it is deliberately absent from the header map. Wiring an LED
