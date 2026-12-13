@@ -1,3 +1,14 @@
+## Reusable wired 386DX memory board — ACTIVE, 2026-12-13
+
+Owner: Codex. Worktree: isolated sparse checkout. Base: `1b56b2e17e1a12b6a2bbe9c8aeadf623ab16cad7`.
+Scope: Continue the wired 386DX candidate `fa53375f9` on its branch.
+Add `src/experimental/i80386dx-memory-board.js` and
+`scripts/run-i80386dx-memory-board.mjs`. Drive the existing
+`test/i80386dx-boot-cpu.test.mjs` through the reusable board and document
+it in `docs/I80386DX-BOOT-CPU.md`. Reuse the SRAM/EEPROM device models and
+both ideal-net solvers. No changes to the CPU core, device models, package
+pins, firmware binaries or Circuit Editor.
+
 ## 386DX reset ROM accesses wired SRAM — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `5adaedba164291007d8dd6c9f98ac1c2c0424a3f`.
