@@ -1,3 +1,13 @@
+## Wired 386DX COM1 echo lesson — CLAIMED, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-com1` (PR #878).
+Base: `cb8a6db29e248146af718444c59219a9db36a289`, plus `f1e2c86fa02d5beccdca961e4346064f8133b7bf`.
+Scope: admit the AL status test and short branches in the boot CPU,
+add an original COM1 echo ROM, and run it with stdin/stdout through
+`scripts/run-i80386dx-memory-board.mjs --com1`. Cover the ROM and CLI
+through the wired solver and preserve the original POST command. No
+supplier pins, native builds, GUI or hosted workflow changes.
+
 ## Wired 386DX COM1 UART — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-com1`. Isolated checkout.
