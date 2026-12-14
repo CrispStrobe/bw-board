@@ -11,7 +11,7 @@ memory buffer to fall back to.
 
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
-`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX`,
+`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX` or `MOV ES, AX`,
 direct `MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
 immediate or DX port, `TEST AL, imm8`, `CMP AX, imm16`, short `JZ`, `JNZ` and `JMP`, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
 The phase caller settles the circuit between `beginPhase(read)` and
@@ -535,13 +535,20 @@ IRQ6, then edits the saved carry flag and returns through IRET. The
 call follows the CHS read register and carry conventions for its
 supported requests. See [Ralf Brown's INT 13h read entry](https://delorie.com/djgpp/doc/rbinter/id/13/6.html).
 
-The service reads 1–63 contiguous 512-byte sectors on drive A, cylinder
-0, head 0 or 1. The requested range must stay within the addressed
-track. It assumes the bootstrap's DS and SS are zero. ES must be zero,
-and the entire buffer, starting at BX, must fit in `8000h–FFFFh`.
-The last byte may be at FFFFh. On success it returns the sector count
-in AL with AH and carry clear. Invalid commands, sector errors, and
-invalid DMA buffers set carry and return AH=01h, 04h, or 09h respectively.
+The service reads 1–63 contiguous 512-byte sectors from either head
+of drive A. It takes the cylinder from CH and explicitly issues SEEK.
+The ROM waits for IRQ6, issues SENSE INTERRUPT STATUS, and verifies both
+ST0 and the reported cylinder before programming DMA. The requested
+range must stay within the addressed track.
+[Floppy controller SEEK and SENSE commands](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
+
+The service assumes the bootstrap's DS and SS are zero. The physical
+range computed from ES:BX must fit entirely within `8000h–FFFFh`.
+The last byte may be at FFFFh, including for different segment:offset
+pairs representing the same address. On success it returns the sector
+count in AL with AH and carry clear. Invalid commands, sector errors,
+invalid DMA buffers, and failed seeks set carry and return AH=01h,
+04h, 09h, or 40h respectively.
 
 If a read runs beyond the actual end of the track, the controller
 reports an error and leaves any already acknowledged sectors in SRAM.
@@ -556,5 +563,13 @@ The ROM loads the first floppy sector. Its loader requests sectors 2
 and 3 together through INT 13h, and the second-stage code reads a marker
 from sector 3. The CLI verifies all three sectors across two DMA
 services. The second stage prints `Stage 2` and reports POST `0xD2`.
-Additional BIOS services, general cylinder addressing, and DOS boot
-remain separate work.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-seek
+```
+
+This image places the second-stage code and data on cylinder 1,
+head 1. Its loader requests sectors 2 and 3 into ES:BX=`0800:0000`.
+The CLI checks the three IRQ6 deliveries for the boot read, seek and
+second read, and verifies both SRAM buffers against the image.
+Additional BIOS services and DOS boot remain separate work.

@@ -3,7 +3,7 @@ import {registerBusMemory} from '../devices/bus-memory.js';
 import {I8254} from '../i8254.js';
 import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
-import {FDC_PORT_BASE} from '../upd765.js';
+import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
 import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
@@ -224,10 +224,15 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false} = {}
     return rom;
 }
 
-export function createI80386DXFloppyStage2Image({int13 = false, trackRead = false} = {}) {
-    const count = trackRead ? 2 : 1;
-    const floppyImage = new Uint8Array(512 * (1 + count));
-    floppyImage.set(int13 || trackRead ? assembleInt13BootSector({count}) : [
+export function createI80386DXFloppyStage2Image({int13 = false, trackRead = false, seekRead = false} = {}) {
+    const count = trackRead || seekRead ? 2 : 1;
+    const cylinder = seekRead ? 1 : 0;
+    const head = seekRead ? 1 : 0;
+    const floppyGeometry = {cylinders: 1 + cylinder, heads: 1 + head, sectors: 1 + count, bytesPerSector: 512};
+    const payloadOffset = chsToLba(floppyGeometry, cylinder, head, 2) * 512;
+    const floppyImage = new Uint8Array(imageSize(floppyGeometry));
+    const bootRequest = seekRead ? {count, cylinder, head, segment: 0x800, offset: 0} : {count};
+    floppyImage.set(int13 || trackRead || seekRead ? assembleInt13BootSector(bootRequest) : [
         0xb0, 0xb7, 0xe6, 0x80, // First-sector POST
         ...floppyReadProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
             sector: 2, resultsAt: 0x520}),
@@ -238,15 +243,15 @@ export function createI80386DXFloppyStage2Image({int13 = false, trackRead = fals
         0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee,             // COM1 line control: 8 data bits
         0xba, 0xf8, 0x03,
         ...[...'Stage 2\r\n'].flatMap(char => [0xb0, char.charCodeAt(0), 0xee]),
-        0x66, 0xa1, 0x00, trackRead ? 0x83 : 0x81,      // Marker from the last loaded sector
+        0x66, 0xa1, 0x00, count === 2 ? 0x83 : 0x81,      // Marker from the last loaded sector
         0x66, 0xa3, 0x00, 0x05, 0xe6, 0x80, 0xf4
-    ], 0x200);
-    if (trackRead) {
-        floppyImage.set(Uint8Array.from({length: 512}, (_, index) => (index * 29 + 7) & 0xff), 0x400);
+    ], payloadOffset);
+    if (count === 2) {
+        floppyImage.set(Uint8Array.from({length: 512}, (_, index) => (index * 29 + 7) & 0xff), payloadOffset + 512);
     }
-    floppyImage.set([0xd2, 0x42, 0x57, 0x33], trackRead ? 0x500 : 0x300);
-    floppyImage.set([0x55, 0xaa], 0x3fe);
-    return {floppyImage, floppyGeometry: {cylinders: 1, heads: 1, sectors: 1 + count, bytesPerSector: 512}};
+    floppyImage.set([0xd2, 0x42, 0x57, 0x33], payloadOffset + (count - 1) * 512 + 0x100);
+    floppyImage.set([0x55, 0xaa], payloadOffset + 0x1fe);
+    return {floppyImage, floppyGeometry};
 }
 
 export function createI80386DXCOM1EchoROM() {

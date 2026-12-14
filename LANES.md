@@ -8,6 +8,20 @@ data and receive the BIOS result. Verify both circuit solvers and the
 existing INT 13h, DMA, COM1 and memory suites. Keep the existing
 multi-sector candidate, shared 386 core, and Brickwright pins intact.
 
+## Wired 386DX BIOS cylinder seeks — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-seek`. Base: `237fbff6`.
+Scope: INT 13h uses CH and DH, issues SEEK and verifies SENSE INTERRUPT
+STATUS on IRQ6 before programming DMA. The caller's ES:BX is translated
+to a physical address and checked against the installed 64 KiB fixture.
+The seek demo boots from cylinder 0 and loads its payload from cylinder 1,
+head 1, sectors 2 and 3.
+
+All 482 focused tests passed. Five new cases cover cylinder and head
+selection, a nonzero ES, an
+out-of-range seek, DMA page rejection and two calls that move the head
+back to cylinder 0. No Brickwright pin changed.
+
 ## Wired 386DX multi-sector INT 13h reads — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-track`. Base: `7292a8a7`.
