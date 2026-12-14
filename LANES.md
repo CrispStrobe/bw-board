@@ -1,3 +1,16 @@
+## Wired 386DX NMI switch — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-nmi`. Base: `dc6f02e`.
+Scope: route NMI from an explicit switch into the board, latch one pending
+rising edge, and use the real-mode vector 2 frame over the wired SRAM bus.
+The headless `--nmi` ROM waits after CLI and returns to HLT. Keep app
+release pins and the native integration source cut stable.
+
+Local qualification: 206 tests passed. Both solvers covered IF clear,
+NMI priority, pending-edge coalescing while in service, a held-high
+switch, reset, and disconnected and grounded input controls. The
+compiled PGA CLI delivered vector 2 and restored SP to 0x8000.
+
 ## Wired 386DX COM1 receive interrupts — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-com1-irq`. Base: `7107cd7`.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard,
+    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -61,11 +61,13 @@ if (!process.argv.includes('--experimental')) {
     const pic = process.argv.includes('--pic');
     const irq = process.argv.includes('--irq');
     const com1IRQ = process.argv.includes('--com1-irq');
-    if ([com1, com1IRQ, pic, irq].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic or --irq.');
+    const nmi = process.argv.includes('--nmi');
+    if ([com1, com1IRQ, pic, irq, nmi].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq or --nmi.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
+    else if (nmi) runNMI(netBackend, cpuPackage);
     else runPOST(netBackend, cpuPackage);
 }
 
@@ -99,5 +101,20 @@ function runTimer(netBackend, cpuPackage, interrupts) {
     }
     assert.equal(result.postWrites, 1);
     assert.equal(result.pic.isr, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runNMI(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, nmi: true, rom: createI80386DXNMIROM()
+    });
+    board.stepPhase({reset: true});
+    assert.equal(board.runPhases(240).cpu.status, 'halted');
+    board.stepPhase({nmiLevel: true});
+    const result = board.runPhases(240);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.lastVector, 2);
+    assert.equal(result.cpu.sp, 0x8000);
+    assert.equal(result.postWrites, 1);
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }

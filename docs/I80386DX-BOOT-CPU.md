@@ -90,7 +90,7 @@ Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
 level. The memory-board circuit refuses wires on NC positions and the
 package requires a driven CLK2. HLDA stays inactive and LOCK# is
 asserted during the interrupt-acknowledge pair. HOLD,
-NMI, pipelining and coprocessor requests are refused on this subset.
+address pipelining and coprocessor requests are refused on this subset.
 The CPU accepts maskable interrupts only with the optional wired PIC
 interrupt path.
 The caller still defines the simulated phase boundaries. A connected
@@ -214,8 +214,8 @@ handler writes a RAM marker, sends EOI and returns. The interrupted
 program reads the marker, reports POST `0x86` and halts with SP restored.
 This path covers maskable interrupts with a 16-bit real-mode stack and an
 aligned IVT. Each saved word must fit within SS, and the entry frame
-must fit contiguously within SS. Protected-mode vectors and NMI remain
-separate milestones.
+must fit contiguously within SS. Protected-mode vectors remain a
+separate milestone.
 
 ## Optional wired COM1 interrupt lesson
 
@@ -233,3 +233,24 @@ printf 'Wired COM1 IRQ\n' | node scripts/run-i80386dx-memory-board.mjs --experim
 
 The command waits for IRET before submitting the next byte. The original
 `--com1` command remains the polling lesson.
+
+## Optional wired non-maskable interrupt lesson
+
+Pass `nmi: true` to connect a virtual switch to the CPU NMI terminal.
+Use `stepPhase({nmiLevel: true})` to drive the switch high and a
+subsequent phase with `nmiLevel: false` to release it. RESET drives the
+switch low and clears latched requests.
+
+The CPU accepts a low-to-high transition at an instruction boundary even
+with IF clear. It fetches vector 2 directly from the IVT. One additional
+edge can be retained during service and dispatched after IRET. These are
+logical phase transitions rather than minimum CLK2 pulse-width checks.
+See section 5.2.9.3 of the
+[Intel386 DX datasheet](https://files.tholin.dev/Public/Datasheets/CPUs/80386.pdf#page=66).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --nmi
+```
+
+The ROM sleeps after CLI, reports POST `0x02` from its handler, and
+returns to HLT with SP restored.

@@ -51,12 +51,16 @@ export class I80386DXBootCPU {
     #pendingInput = null;
     #memory = null;
     #interrupts;
+    #hasNMI;
+    #nmiLevel = 0;
+    #nmiPending = false;
     #frame = null;
     #interruptCount = 0;
     #lastVector = null;
 
-    constructor({enabled = false, interrupts = false} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false} = {}) {
         this.#interrupts = interrupts;
+        this.#hasNMI = nmi;
         this.#bus = new I80386DXBus({enabled});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
@@ -98,26 +102,32 @@ export class I80386DXBootCPU {
     part(id = 'cpu') {
         const part = this.#bus.part(id);
         if (this.#interrupts) part.pins.push('intr');
+        if (this.#hasNMI) part.pins.push('nmi');
         return part;
     }
 
     snapshot() {
-        return {...this.#visibleState, status: this.#status};
+        return {...this.#visibleState, status: this.#status,
+            ...(this.#hasNMI ? {nmiPending: this.#nmiPending || this.#frame?.nmi === true} : {})};
     }
 
     beginPhase(read) {
         try {
-            if (read('reset') === 1) this.#reset();
+            const reset = read('reset') === 1;
+            if (reset) this.#reset();
             else if (this.#status === 'reset') this.#status = 'running';
             else if (this.#status === 'faulted') {
                 throw new CircuitFault('RESET_REQUIRED', 'assert RESET to recover boot CPU');
             }
+            if (this.#hasNMI && !reset) {
+                const level = read('nmi');
+                if (this.#nmiLevel === 0 && level === 1) this.#nmiPending = true;
+                this.#nmiLevel = level;
+            }
             if (this.#bus.canSubmit) {
-                if (this.#interrupts && this.#canTakeInterrupt() && read('intr') === 1) {
-                    this.#frame = {stage: 'inta'};
-                    this.#bus.submitInterruptAcknowledge();
-                } else if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
-                else if (this.#status === 'running') this.#bus.submit(this.#nextTransfer());
+                if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
+                if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
+                else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
             return this.#bus.beginPhase(read);
         } catch (error) {
@@ -148,10 +158,20 @@ export class I80386DXBootCPU {
         }
     }
 
-    #canTakeInterrupt() {
+    #atInstructionBoundary() {
         return (this.#status === 'running' || this.#status === 'halted') &&
-            (this.#cpu.eflags & 0x200) && !this.#cpu._interruptShadow &&
             !this.#frame && !this.#bytes.length && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+    }
+
+    #acceptInterrupt(read) {
+        const cpu = this.#cpu;
+        if (this.#nmiPending && !cpu._nmiActive && !cpu._nmiShadow) {
+            this.#nmiPending = false;
+            this.#startInterruptEntry(2, true);
+        } else if (this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow && read('intr') === 1) {
+            this.#frame = {stage: 'inta'};
+            this.#bus.submitInterruptAcknowledge();
+        }
     }
 
     #realModeStack() {
@@ -162,7 +182,7 @@ export class I80386DXBootCPU {
         return stack;
     }
 
-    #startInterruptEntry(vector) {
+    #startInterruptEntry(vector, nmi = false) {
         const table = this.#cpu.idtr;
         const address = (table.base + 4 * vector) >>> 0;
         if (4 * vector + 3 > table.limit || (address & 3)) {
@@ -173,7 +193,7 @@ export class I80386DXBootCPU {
         if (offset + 5 > stack.limit) {
             throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
         }
-        this.#frame = {stage: 'entry', vector, stackAddress: (stack.base + offset) >>> 0,
+        this.#frame = {stage: 'entry', vector, nmi, stackAddress: (stack.base + offset) >>> 0,
             transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
     }
 
@@ -211,7 +231,7 @@ export class I80386DXBootCPU {
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
-            if (!this.#cpu.interrupt(frame.vector) || frame.accessed !== 4 || frame.writes.length !== 6) {
+            if (!this.#cpu.interrupt(frame.vector, {nmi: frame.nmi}) || frame.accessed !== 4 || frame.writes.length !== 6) {
                 throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
             }
             frame.stage = 'push';
@@ -356,7 +376,7 @@ export class I80386DXBootCPU {
         this.#visibleState = {
             cs: cpu.cs, eip: cpu.eip, csBase: cpu.segmentCaches[SEG_CS].base,
             eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles,
-            ...(this.#interrupts ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
+            ...(this.#interrupts || this.#hasNMI ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
         };
         if (cpu.halted) this.#status = 'halted';
     }
@@ -372,6 +392,8 @@ export class I80386DXBootCPU {
         this.#frame = null;
         this.#interruptCount = 0;
         this.#lastVector = null;
+        this.#nmiLevel = 0;
+        this.#nmiPending = false;
         this.#publish();
     }
 }

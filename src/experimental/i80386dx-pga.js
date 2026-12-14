@@ -47,9 +47,11 @@ function level(read, pin) {
 export class I80386DXPGA {
     #cpu;
     #interrupts;
+    #nmi;
 
     constructor(options) {
         this.#interrupts = options?.interrupts === true;
+        this.#nmi = options?.nmi === true;
         this.#cpu = new I80386DXBootCPU(options);
     }
 
@@ -89,7 +91,7 @@ export class I80386DXPGA {
         // but this adapter does not infer a phase from its waveform.
         level(read, i80386DXPackagePin('clk2'));
         for (const [signal, idle] of Object.entries(I80386DX_PGA_IDLE_INPUTS)) {
-            if (signal === 'intr' && this.#interrupts) continue;
+            if ((signal === 'intr' && this.#interrupts) || (signal === 'nmi' && this.#nmi)) continue;
             const pin = i80386DXPackagePin(signal);
             if (level(read, pin) !== idle) throw new CircuitFault('UNSUPPORTED_INPUT', `${signal} at PGA ${pin}`);
         }

@@ -110,6 +110,18 @@ export function createI80386DXCOM1InterruptROM() {
     return rom;
 }
 
+export function createI80386DXNMIROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xbc, 0x00, 0x80,                   // MOV SP,8000h
+        0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0, // MOV EAX,F0000200h
+        0x66, 0xa3, 0x08, 0x00,             // Set vector 2 to F000:0200
+        0xfa, 0xf4, 0xeb, 0xfd              // CLI; wait: HLT; JMP wait
+    ], 0x100);
+    rom.set([0xb0, 0x02, 0xe6, 0x80, 0xcf], 0x200); // Report vector 2, then IRET
+    return rom;
+}
+
 export function createI80386DXTimerInterruptROM() {
     const rom = createI80386DXBootROM();
     rom.set([
@@ -214,13 +226,15 @@ export function createI80386DXMemoryBoard({
     pit = false,
     pic = false,
     interrupts = false,
+    nmi = false,
     editWires = wires => wires
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
     const pga = cpuPackage === 'pga132';
     if (typeof interrupts !== 'boolean') throw new TypeError('interrupts');
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
-    const cpu = pga ? new I80386DXPGA({enabled, interrupts}) : new I80386DXBootCPU({enabled, interrupts});
+    if (typeof nmi !== 'boolean') throw new TypeError('nmi');
+    const cpu = pga ? new I80386DXPGA({enabled, interrupts, nmi}) : new I80386DXBootCPU({enabled, interrupts, nmi});
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof pit !== 'boolean') throw new TypeError('pit');
@@ -249,6 +263,7 @@ export function createI80386DXMemoryBoard({
     let previousIRQ = 0, picLevel = 0;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
+    if (nmi) delete packageInputs.nmi;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
         cpu.part(), memoryDecoder(romLowAlias),
@@ -266,6 +281,10 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
+    if (nmi) {
+        parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
+        wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
+    }
     const uartIRQ = Boolean(uart && controller);
     const devicePins = {com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
     const deviceOutputs = {com1: devicePins.com1, pit: ['out0'], pic: ['int']};
@@ -369,12 +388,16 @@ export function createI80386DXMemoryBoard({
         previousIRQ = irq;
     }
 
-    function stepPhase({reset = false, holdReady = false} = {}) {
+    function stepPhase({reset = false, holdReady = false, nmiLevel = false} = {}) {
         if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
-        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean') throw new TypeError('phase inputs must be boolean');
+        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean' || typeof nmiLevel !== 'boolean') {
+            throw new TypeError('phase inputs must be boolean');
+        }
+        if (nmiLevel && !nmi) throw new RangeError('NMI input requires the wired NMI switch');
         try {
             circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
+            if (nmi) circuit.drive('nmi_switch', {out: Number(nmiLevel && !reset)});
             if (uart && reset) uart.reset();
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
@@ -559,7 +582,7 @@ export function createI80386DXMemoryBoard({
             if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
             for (let i = 0; i < budget; i++) {
                 const state = cpu.snapshot();
-                if (state.status === 'halted' && !(interrupts && (state.eflags & 0x200))) break;
+                if (state.status === 'halted' && !state.nmiPending && !(interrupts && (state.eflags & 0x200))) break;
                 stepPhase();
             }
             return snapshot();
