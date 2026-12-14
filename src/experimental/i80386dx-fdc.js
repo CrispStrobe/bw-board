@@ -2,9 +2,9 @@ import {DOR, imageSize} from '../upd765.js';
 import {CircuitFault} from './digital-circuit.js';
 import {PinTransferFDC} from './pin-transfer-fdc.js';
 
-/** Read-only diskette adapter for the wired 386DX board. */
+/** Diskette adapter for the wired 386DX board. */
 export class Wired386DXFloppy extends PinTransferFDC {
-    constructor(image, geometry) {
+    constructor(image, geometry, writable) {
         super();
         if (image !== undefined) {
             if (!(image instanceof Uint8Array)) throw new TypeError('floppy image must be a Uint8Array');
@@ -12,16 +12,20 @@ export class Wired386DXFloppy extends PinTransferFDC {
             if (imageSize(resolved) !== image.length) {
                 throw new RangeError('floppy image size must match its geometry');
             }
-            this.setWriteProtect(0, true);
+            this.setWriteProtect(0, !writable);
         }
     }
 
     get requesting() {
-        return this.phase === 'exec' && this.exec.toHost && Boolean(this.dor & DOR.DMAEN);
+        return this.phase === 'exec' && Boolean(this.dor & DOR.DMAEN);
+    }
+
+    get toMemory() {
+        return this.phase === 'exec' && this.exec.toHost;
     }
 
     get dmaByte() {
-        if (!this.requesting) throw new CircuitFault('FDC_DMA_PHASE', 'no floppy byte available for DMA');
+        if (!this.requesting || !this.toMemory) throw new CircuitFault('FDC_DMA_PHASE', 'no floppy byte available for DMA');
         return this.exec.buf[this.exec.idx];
     }
 
@@ -41,17 +45,22 @@ export class Wired386DXFloppy extends PinTransferFDC {
         if (!(this.dor & DOR.NRESET)) throw new CircuitFault('FDC_HELD_RESET', 'floppy FIFO write');
         if (this.phase !== 'command') throw new CircuitFault('FDC_FIFO_DIRECTION', 'drain floppy results before writing a command');
         if (this.cmdBuf.length) return;
-        if ((value & 0x1f) === 6) {
-            if (this.nonDma) throw new CircuitFault('UNSUPPORTED_FDC_PIO', 'floppy READ DATA uses wired DMA');
+        if ((value & 0x1f) === 6 || (value & 0x1f) === 5) {
+            if (this.nonDma) throw new CircuitFault('UNSUPPORTED_FDC_PIO', 'floppy sector transfers use wired DMA');
         } else if (![3, 4, 7, 8, 15].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA and controller setup');
+            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA, WRITE DATA and controller setup');
         }
+    }
+
+    exportImage() {
+        return this.drives[0].image?.slice() ?? null;
     }
 
     inspect() {
         return {
             dor: this.dor, irq6: Number(this.irq), phase: this.phase, requesting: this.requesting,
-            diskInserted: this.drives[0].image !== null, resultRemaining: this.resultBuf.length - this.resultIdx
+            diskInserted: this.drives[0].image !== null, writeProtected: this.drives[0].writeProtect,
+            resultRemaining: this.resultBuf.length - this.resultIdx
         };
     }
 }

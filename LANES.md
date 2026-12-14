@@ -1,3 +1,18 @@
+## Wired 386DX diskette sector write DMA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-write`. Base: `5d36f1ff`
+with Board master through `e3ff6529`.
+Scope: optional writable diskette media. WRITE DATA samples the byte on
+the FDC's wired lanes after a DMA memory read. Drive A starts protected
+unless configured writable, and the caller can export a copy of the
+modified media. The parallel INT 13h caller-DS lane remains independent.
+
+All 526 focused tests passed. Six new cases cover write and readback,
+image ownership, write
+protection, a short write terminated by TC, reset of a pending write,
+and a rerouted data lane. The ROM reads, patches, writes, and reads back
+one sector. BIOS INT 13h writes and app integration remain pending.
+
 ## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
