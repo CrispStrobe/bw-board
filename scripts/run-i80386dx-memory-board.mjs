@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
-    createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXFloppyWriteImage, createI80386DXFloppyWriteROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXFloppyWriteImage, createI80386DXFloppyWriteROM, createI80386DXFloppyBIOSWriteImage, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -78,6 +78,7 @@ if (!process.argv.includes('--experimental')) {
     const floppyTrack = process.argv.includes('--floppy-int13-track');
     const floppySeek = process.argv.includes('--floppy-int13-seek');
     const floppyWrite = process.argv.includes('--floppy-write');
+    const floppyBIOSWrite = process.argv.includes('--floppy-bios-write');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -89,8 +90,8 @@ if (!process.argv.includes('--experimental')) {
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek, floppyWrite].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track, --floppy-int13-seek or --floppy-write.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek, floppyWrite, floppyBIOSWrite].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track, --floppy-int13-seek, --floppy-write or --floppy-bios-write.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
@@ -99,7 +100,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (floppyWrite) runFloppyWrite(netBackend, cpuPackage);
+    else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
     else if (atDMAEOP) runATDMAEOP(netBackend, cpuPackage);
@@ -355,30 +356,31 @@ function runFloppyStage2(netBackend, cpuPackage, int13, trackRead, seekRead) {
     console.log(JSON.stringify({netBackend, cpuPackage, bootAddresses: [0x7c00, 0x8000], marker, serial, ...result}, null, 2));
 }
 
-function runFloppyWrite(netBackend, cpuPackage) {
-    const media = createI80386DXFloppyWriteImage();
+function runFloppyWrite(netBackend, cpuPackage, bios) {
+    const media = bios ? createI80386DXFloppyBIOSWriteImage() : createI80386DXFloppyWriteImage();
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, floppyWritable: true, pic: true, interrupts: true,
-        rom: createI80386DXFloppyWriteROM(), ...media
+        rom: bios ? createI80386DXFloppyBootROM({int13: true}) : createI80386DXFloppyWriteROM(), ...media
     });
     board.stepPhase({reset: true});
-    const result = board.runPhases(24000);
-    const expected = media.floppyImage.slice(0, 512);
+    const result = board.runPhases(bios ? 32000 : 24000);
+    const expected = bios ? media.floppyImage.slice(512) : media.floppyImage.slice(0, 512);
     expected.set([0xd6, 0x6b, 0x34, 0x21]);
     expected.set([0xfe, 0xdc, 0xba, 0x98], 508);
     const exported = board.exportFloppyImage();
     const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
     const readback = Uint8Array.from({length: 512}, (_, index) => {
-        const address = 0x800 + index;
+        const address = (bios ? 0x8200 : 0x800) + index;
         return banks[address & 3][address >>> 2];
     });
     assert.deepEqual(exported.subarray(0, 512), media.floppyImage.subarray(0, 512));
     assert.deepEqual(exported.subarray(512), expected);
     assert.deepEqual(readback, expected);
     assert.ok(media.floppyImage.subarray(512).every(byte => byte === 0xe5));
-    assert.equal(result.isa8237.transferred, 1536);
-    assert.equal(result.isa8237.terminalCounts, 3);
-    assert.equal(result.cpu.interruptCount, 3);
+    assert.equal(result.isa8237.transferred, bios ? 2048 : 1536);
+    assert.equal(result.isa8237.terminalCounts, bios ? 4 : 3);
+    assert.equal(result.cpu.interruptCount, bios ? 7 : 3);
+    assert.equal(result.cpu.softwareInterruptCount ?? 0, bios ? 3 : 0);
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.postByte, 0xd6);
     console.log(JSON.stringify({netBackend, cpuPackage, verifiedSector: 2, ...result}, null, 2));

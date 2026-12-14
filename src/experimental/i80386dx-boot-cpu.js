@@ -37,6 +37,7 @@ const FORMS = new Map([
     [0xb9, {length: 3}], // MOV CX, imm16
     [0xbb, {length: 3}], // MOV BX, imm16
     [0x88e0, {length: 2}], // MOV AL, AH
+    [0x88c4, {length: 2}], // MOV AH, AL
     [0x88f0, {length: 2}], // MOV AL, DH
     [0x89c8, {length: 2}], // MOV AX, CX
     [0x89d0, {length: 2}], // MOV AX, DX

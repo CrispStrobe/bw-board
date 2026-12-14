@@ -523,7 +523,7 @@ sector reports the controller's diskette error. A corrupt second
 signature reports `0xE1` before jumping. BIOS `INT 13h` services and
 general-purpose disk boot remain separate work.
 
-## BIOS-style INT 13h disk reads and writes
+## BIOS-style INT 13h disk read
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13
@@ -606,3 +606,22 @@ CLI checks all 512 bytes in both the exported image and the readback
 buffer. Each operation delivers its own wired IRQ6. The ROM reports
 POST `0xD6`. The BIOS AH=03h service uses the same wired transfer
 path. On-disk export from the Brickwright app remains separate work.
+
+
+## BIOS disk status and write CLI
+
+The ROM records the result in the BIOS data area at `0040:0041`.
+AH=01h returns that status in AH and sets carry when the saved
+status indicates failure. A successful read or write clears the
+saved error. The handler uses SS-relative scratch storage, so callers
+keep their DS value. See [Ralf Brown's INT 13h status entry](https://fd.lod.bz/rbil/interrup/bios/1301.html).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-bios-write
+```
+
+The boot sector reads sector 2 through INT 13h, modifies its contents,
+writes it back, and reads it into another SRAM buffer. The CLI opts
+into writable media and verifies all 512 bytes in both the exported
+working image and the separate readback buffer. The original input
+bytes are preserved. See [Ralf Brown's INT 13h write entry](https://fd.lod.bz/rbil/interrup/bios/1303.html).

@@ -9,7 +9,7 @@ import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digi
 import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
-import {assembleInt13BootSector, assembleWiredInt13, WIRED_INT13_ENTRY} from './i80386dx-int13-rom.js';
+import {assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredInt13, WIRED_INT13_ENTRY} from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -215,7 +215,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false} = {}
     rom.set([
         ...(int13 ? [
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
-            0x66, 0xa3, 0x4c, 0x00                           // Vector 13h points to the disk service
+            0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
+            0xb0, 0x00, 0xa2, 0x41, 0x04                    // Clear BIOS diskette status on boot
         ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
@@ -278,6 +279,13 @@ export function createI80386DXFloppyWriteImage() {
     const floppyImage = new Uint8Array(1024).fill(0xe5);
     floppyImage.set(source);
     return {floppyImage, floppyGeometry: {...floppyGeometry, sectors: 2}};
+}
+
+export function createI80386DXFloppyBIOSWriteImage() {
+    const media = createI80386DXFloppyWriteImage();
+    media.floppyImage.set(assembleInt13WriteBootSector());
+    media.floppyImage.set([0x55, 0xaa], 0x1fe);
+    return media;
 }
 
 export function createI80386DXCOM1EchoROM() {

@@ -8,6 +8,12 @@ export function assembleWiredInt13() {
     return assembleRaw(`
         mov ss:[0534h],dx
         mov ss:[0536h],bp
+        cmp ax,0100h
+        jb invalid_function
+        cmp ax,01ffh
+        ja check_transfer
+        jmp get_status
+    check_transfer:
         mov ss:[0538h],al
         cmp ax,0201h
         jb invalid_function
@@ -177,12 +183,28 @@ export function assembleWiredInt13() {
         in al,08h
         test al,4
         jz bad_buffer
+        mov al,ss:[0538h]
+        xor ah,ah
+        mov ss:[0532h],ax
+        mov al,0
+        mov ss:[0441h],al
+        jmp clear_carry
+
+    get_status:
+        mov ax,dx
+        cmp al,0
+        jne bad_function
+        mov al,ss:[0441h]
+        mov ah,al
+        mov al,0
+        mov ss:[0532h],ax
+        cmp ax,0
+        jnz set_carry
+    clear_carry:
         mov bp,sp
         mov ax,[bp+4]
         and al,0feh
         mov [bp+4],ax
-        mov al,ss:[0538h]
-        xor ah,ah
         jmp done
 
     bad_function:
@@ -201,12 +223,15 @@ export function assembleWiredInt13() {
         mov ax,4000h
     fail:
         mov ss:[0532h],ax
+        mov al,ah
+        mov ss:[0441h],al
+    set_carry:
         mov bp,sp
         mov ax,[bp+4]
         or al,1
         mov [bp+4],ax
-        mov ax,ss:[0532h]
     done:
+        mov ax,ss:[0532h]
         mov dx,ss:[0534h]
         mov bp,ss:[0536h]
         iret
@@ -237,6 +262,45 @@ export function assembleInt13BootSector({count = 1, cylinder = 0, head = 0, segm
         jmp far 0000h:8000h
     bad_signature:
         mov al,0e1h
+        out 80h,al
+        hlt
+    `, 0x7c00);
+}
+
+export function assembleInt13WriteBootSector() {
+    return assembleRaw(`
+        mov ax,0201h
+        mov bx,8000h
+        mov cx,2
+        mov dx,0
+        int 13h
+        jc report_error
+
+        mov ax,6bd6h
+        mov [8000h],ax
+        mov ax,2134h
+        mov [8002h],ax
+        mov ax,0dcfeh
+        mov [81fch],ax
+        mov ax,98bah
+        mov [81feh],ax
+        mov ax,0301h
+        stc
+        int 13h
+        jc report_error
+
+        mov ax,0201h
+        mov bx,8200h
+        int 13h
+        jc report_error
+        mov al,[8200h]
+        out 80h,al
+        hlt
+
+    report_error:
+        mov ax,0100h
+        int 13h
+        mov al,ah
         out 80h,al
         hlt
     `, 0x7c00);

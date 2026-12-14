@@ -1,3 +1,15 @@
+## Wired 386DX BIOS disk status and write CLI — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-status`. Base: `de55feca`.
+AH=01h reports the last disk status through AH and carry using the BIOS
+Data Area. Success clears the saved error. The `--floppy-bios-write`
+CLI exercises AH=02h and AH=03h from a boot sector and verifies the
+complete exported sector and readback buffer on both circuit solvers.
+Five focused cases, five existing read regressions, and all eight
+upstream BIOS write cases passed with the status handler in place.
+The original direct-DMA write CLI also passed. Firmware reset, geometry
+and app integration remain pending.
+
 ## Wired 386DX BIOS INT 13h disk writes — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-write`. Base: caller-DS
