@@ -31,6 +31,14 @@ const FORMS = new Map([
     [0xf4, {length: 1}]  // HLT
 ]);
 
+function stackWordTransfers(kind, address, value = 0) {
+    if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
+    return [
+        {kind, address, width: 1, value: value & 0xff},
+        {kind, address: address + 1, width: 1, value: value >>> 8}
+    ];
+}
+
 export class I80386DXBootCPU {
     #bus;
     #cpu;
@@ -146,14 +154,12 @@ export class I80386DXBootCPU {
             !this.#frame && !this.#bytes.length && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
     }
 
-    #stackAddress(popping) {
-        const {sp, segmentCaches} = this.#cpu;
-        const stack = segmentCaches[SEG_SS];
-        const offset = popping ? sp : (sp - 6) & 0xffff;
-        if (this.#cpu.protectedMode || stack.default32 || (offset & 1) || offset + 5 > stack.limit) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'requires an aligned real-mode frame within SS');
+    #realModeStack() {
+        const stack = this.#cpu.segmentCaches[SEG_SS];
+        if (this.#cpu.protectedMode || stack.default32) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'requires a 16-bit real-mode stack');
         }
-        return (stack.base + offset) >>> 0;
+        return stack;
     }
 
     #startInterruptEntry(vector) {
@@ -162,14 +168,25 @@ export class I80386DXBootCPU {
         if (4 * vector + 3 > table.limit || (address & 3)) {
             throw new CircuitFault('UNSUPPORTED_BOOT_IVT', 'requires an aligned real-mode IVT entry');
         }
-        this.#frame = {stage: 'entry', vector, stackAddress: this.#stackAddress(false),
+        const stack = this.#realModeStack();
+        const offset = (this.#cpu.sp - 6) & 0xffff;
+        if (offset + 5 > stack.limit) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
+        }
+        this.#frame = {stage: 'entry', vector, stackAddress: (stack.base + offset) >>> 0,
             transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
     }
 
     #startInterruptReturn() {
-        const address = this.#stackAddress(true);
-        this.#frame = {stage: 'return', reads: [], accessed: 0,
-            transfers: [0, 2, 4].map(offset => ({kind: 'memory-read', address: address + offset, width: 2}))};
+        const stack = this.#realModeStack();
+        const transfers = [0, 2, 4].flatMap(index => {
+            const offset = (this.#cpu.sp + index) & 0xffff;
+            if (offset + 1 > stack.limit) {
+                throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved interrupt word exceeds the SS limit');
+            }
+            return stackWordTransfers('memory-read', (stack.base + offset) >>> 0);
+        });
+        this.#frame = {stage: 'return', reads: [], accessed: 0, transfers};
     }
 
     #readFrameByte(address) {
@@ -200,10 +217,9 @@ export class I80386DXBootCPU {
             frame.stage = 'push';
             // The core stages IP, CS and FLAGS in final memory order.
             // Issue the external transfers in architectural push order.
-            frame.transfers = [4, 2, 0].map(offset => ({
-                kind: 'memory-write', address: frame.stackAddress + offset, width: 2,
-                value: frame.writes[offset] | (frame.writes[offset + 1] << 8)
-            }));
+            frame.transfers = [4, 2, 0].flatMap(offset => stackWordTransfers(
+                'memory-write', frame.stackAddress + offset, frame.writes[offset] | (frame.writes[offset + 1] << 8)
+            ));
         } else if (frame.stage === 'return') {
             this.#execute();
         } else {

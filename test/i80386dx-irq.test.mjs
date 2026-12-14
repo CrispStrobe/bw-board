@@ -47,6 +47,67 @@ for (const backend of ['reference', 'compiled']) {
             [0x7ffa, 0x7ffc, 0x7ffe].includes(address)).map(({value}) => value), [0x123, 0xf000, 0x202]);
     });
 
+    test(`${backend}: an odd SP splits stack words at the physical bus boundary`, () => {
+        const rom = createI80386DXTimerInterruptROM();
+        rom[0x101] = 1; // MOV SP,8001h
+        const board = boot(backend, {rom});
+        const stack = [];
+        for (let phase = 0; phase < 640 && board.snapshot().postWrites === 0; phase++) {
+            const receipt = board.stepPhase();
+            if (receipt?.address >= 0x7ffb && receipt.address <= 0x8000) stack.push(receipt);
+        }
+        const result = board.runPhases(64);
+        assert.equal(result.postByte, 0x86);
+        assert.equal(result.cpu.sp, 0x8001);
+        assert.equal(result.cpu.interruptCount, 1);
+        const physical = ({address, width}) => [address, width];
+        assert.deepEqual(stack.filter(t => t.kind === 'memory-write').map(physical),
+            [[0x7fff, 1], [0x8000, 1], [0x7ffd, 2], [0x7ffb, 1], [0x7ffc, 1]]);
+        assert.deepEqual(stack.filter(t => t.kind === 'memory-read').map(physical),
+            [[0x7ffb, 1], [0x7ffc, 1], [0x7ffd, 2], [0x7fff, 1], [0x8000, 1]]);
+    });
+
+    test(`${backend}: a reset between split push beats preserves just the acknowledged byte`, () => {
+        const rom = createI80386DXTimerInterruptROM();
+        rom[0x101] = 1;
+        const board = boot(backend, {rom});
+        const low = until(board, t => t.kind === 'memory-write' && t.address === 0x7fff);
+        assert.equal(low.width, 1);
+        for (let i = 0; i < 10; i++) assert.equal(board.stepPhase({holdReady: true}), null);
+        assert.equal(board.snapshot().cpu.sp, 0x8001);
+        assert.equal(board.snapshot().cpu.interruptCount, 0);
+        board.stepPhase({reset: true});
+        assert.equal(board.inspectMemory('ram3').bytes[0x7fff >>> 2], 0x02);
+        assert.equal(board.inspectMemory('ram0').bytes[0x8000 >>> 2], 0x00);
+        assert.equal(board.runPhases(640).postByte, 0x86);
+    });
+
+    test(`${backend}: real-mode IRET wraps SP between individually valid words`, () => {
+        const rom = createI80386DXTimerInterruptROM();
+        rom.set([
+            0xbc, 0xfc, 0xff,                   // MOV SP,FFFCh
+            0x66, 0xb8, 0x00, 0x03, 0x00, 0xf0, // MOV EAX,F0000300h
+            0x66, 0xa3, 0xfc, 0xff,             // Set saved IP and CS
+            0xb8, 0x02, 0x00, 0xa3, 0x00, 0x00, // Store saved FLAGS at SS:0000
+            0xcf                                // IRET
+        ], 0x100);
+        rom.set([0xb0, 0x42, 0xe6, 0x80, 0xf4], 0x300);
+        const board = boot(backend, {rom});
+        const result = board.runPhases(350);
+        assert.equal(result.postByte, 0x42);
+        assert.equal(result.cpu.sp, 2);
+        assert.equal(result.cpu.eip, 0x305);
+    });
+
+    test(`${backend}: a return word straddling the end of SS faults before the stack read`, () => {
+        const rom = createI80386DXTimerInterruptROM();
+        rom.set([0xbc, 0xff, 0xff, 0xcf], 0x100);
+        const board = boot(backend, {rom});
+        assert.throws(() => board.runPhases(100), /UNSUPPORTED_BOOT_STACK/);
+        assert.equal(board.snapshot().cpu.sp, 0xffff);
+        assert.equal(board.snapshot().cpu.eip, 0x103);
+    });
+
     test(`${backend}: grounding PGA INTR leaves the PIC pending and the CPU sleeping`, () => {
         const board = boot(backend, {editWires: wires => wires.map(link => link.from !== 'pic' ||
             link.fromTerminal !== 'int' || link.to !== 'cpu' ? link : {

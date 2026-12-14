@@ -1,3 +1,16 @@
+## Real-mode unaligned stack transfers for the wired 386DX — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-unaligned-stack`. Base: `c50e6bf`.
+Scope: split real-mode interrupt stack words across physical bus boundaries
+and schedule IRET reads at wrapped 16-bit offsets. Keep native integration
+pins stable while its current source cut is being qualified.
+
+The previous adapter failed six new cases on odd SP and wrapped IRET across
+the two solvers. After the change, 180 focused tests passed. Negative coverage
+includes a return word outside SS and reset after one acknowledged byte of a
+split push. The staged Board and Circuit UI pair also passed 23 editor checks
+before this separate stack extension.
+
 ## Combined wired 386DX and Pico 2 supplier candidate — 2026-12-14
 
 Owner: Codex. Branch: `integrate/wired-386dx-irq-pico2`.

@@ -200,8 +200,10 @@ PIC INT to 386DX INTR and route the decoded INTA# strobe back to the PIC.
 The CPU samples maskable INTR at an instruction boundary with IF set and
 observes the STI delay. An accepted interrupt wakes HLT. The two
 acknowledge cycles yield the vector, followed by a wired IVT read and
-three acknowledged stack writes. Real-mode IRET reads the saved frame
-over the same SRAM bus.
+writes for the three saved stack words. A word spanning two physical bus
+words is split across two acknowledgements. Real-mode IRET reads the
+saved frame over the same SRAM bus and wraps the 16-bit stack pointer
+between saved words.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --irq
@@ -210,5 +212,7 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --irq
 The ROM installs vector 8 in SRAM, starts the PIT, and sleeps. Its
 handler writes a RAM marker, sends EOI and returns. The interrupted
 program reads the marker, reports POST `0x86` and halts with SP restored.
-This path covers maskable interrupts with an aligned 16-bit real-mode
-stack and IVT; protected-mode vectors and NMI remain separate milestones.
+This path covers maskable interrupts with a 16-bit real-mode stack and an
+aligned IVT. Each saved word must fit within SS, and the entry frame
+must fit contiguously within SS. Protected-mode vectors and NMI remain
+separate milestones.
