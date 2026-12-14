@@ -1,3 +1,16 @@
+## Wired 386DX DMA demand and block transfers — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-modes`. Base: `cd287c9d`.
+Scope: demand and block transfers on the primary channel 2 and AT word
+channels 5–7. Retain the physical grant between beats. Demand resumes
+at the saved counter after DREQ returns. Block keeps the grant through
+terminal count. The current unit commits only after READY#.
+
+All 372 focused tests passed. Twenty-two new cases cover DREQ drops,
+READY# stalls, resume, grant priority, buffer exhaustion and reset
+across both solvers. Twelve PGA CLI combinations of route, mode, and
+solver returned EAX 89ABCDEFh and POST EFh. No Brickwright pin changed.
+
 ## Wired 386DX expanded SRAM and AT DMA page wrap — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-at-dma-128k`. Base: `3efc97b3`.

@@ -169,7 +169,7 @@ for (const backend of ['reference', 'compiled']) {
 
     test(`${backend}: unsupported channel modes or page addresses fault at the I/O write`, () => {
         for (const [offset, byte, expected] of [[0x101, 1, /UNSUPPORTED_DMA_PAGE/],
-            [modeByte(createI80386DX8237ROM()), 0x86, /UNSUPPORTED_DMA_MODE/]]) {
+            [modeByte(createI80386DX8237ROM()), 0x66, /UNSUPPORTED_DMA_MODE/]]) {
             const rom = createI80386DX8237ROM();
             rom[offset] = byte;
             const board = boot(backend, {rom});

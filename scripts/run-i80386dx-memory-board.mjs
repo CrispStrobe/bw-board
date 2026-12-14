@@ -70,7 +70,13 @@ if (!process.argv.includes('--experimental')) {
     const atDMAWrap = process.argv.includes('--at-dma-wrap');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
-    if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
+    const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
+    const mode = modeOptions.length ? modeOptions[0].slice('--dma-mode='.length) : 'single';
+    if (modeOptions.length && (modeOptions.length > 1 || !['demand', 'single', 'block'].includes(mode) ||
+        !(isa8237 || atDMA || atDMA16))) {
+        console.error('Use --dma-mode=demand, --dma-mode=single or --dma-mode=block with --8237, --at-dma or --at-dma16.');
+        process.exitCode = 1;
+    } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
     } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap].filter(Boolean).length > 1) {
@@ -81,8 +87,8 @@ if (!process.argv.includes('--experimental')) {
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
     else if (atDMAWrap) runATDMAWrap(netBackend, cpuPackage);
-    else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel);
-    else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA);
+    else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel, mode);
+    else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA, mode);
     else runPOST(netBackend, cpuPackage, hold);
 }
 
@@ -161,9 +167,9 @@ function runDMA(netBackend, cpuPackage) {
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }
 
-function run8237(netBackend, cpuPackage, atDMA) {
+function run8237(netBackend, cpuPackage, atDMA, mode) {
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, isa8237: true, atDMA, rom: createI80386DX8237ROM({cascade: atDMA})
+        enabled: true, netBackend, cpuPackage, isa8237: true, atDMA, rom: createI80386DX8237ROM({cascade: atDMA, mode})
     });
     board.stepPhase({reset: true});
     assert.ok(board.stageDMA8237(Uint8Array.of(0xef, 0xcd, 0xab, 0x89)));
@@ -177,9 +183,9 @@ function run8237(netBackend, cpuPackage, atDMA) {
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }
 
-function runATDMA16(netBackend, cpuPackage, channel) {
+function runATDMA16(netBackend, cpuPackage, channel, mode) {
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, atDMA: true, rom: createI80386DX8237WordROM({channel})
+        enabled: true, netBackend, cpuPackage, atDMA: true, rom: createI80386DX8237WordROM({channel, mode})
     });
     board.stepPhase({reset: true});
     assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel}));

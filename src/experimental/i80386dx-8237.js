@@ -8,9 +8,18 @@ const pagePort = (core, mapPort) => ({
     setState: state => core.setState(state)
 });
 
+const wiredMode = (value, firstChannel, lastChannel) => {
+    const channel = value & 3;
+    const direction = value & 0x0c;
+    return channel >= firstChannel && channel <= lastChannel &&
+        (direction === 4 || direction === 8) &&
+        (value & 0x30) === 0 && value >>> 6 !== 3;
+};
+
 /** A wired DMA channel and its staged peripheral stream. */
 export class Wired386DX8237 {
     #peripheral = null;
+    #requestEnabled = true;
     #moved = 0;
     #terminalCounts = 0;
 
@@ -34,6 +43,7 @@ export class Wired386DX8237 {
 
     resetStream() {
         this.#peripheral = null;
+        this.#requestEnabled = true;
         this.#moved = 0;
         this.#terminalCounts = 0;
     }
@@ -44,10 +54,11 @@ export class Wired386DX8237 {
         }
         if (!write) return;
         const supported = {
-            8: [0, 4], 9: [2], 10: [2, 6], 11: [0x46, 0x4a], 14: [], 15: [0x0b, 0x0f]
+            8: [0, 4], 9: [2], 10: [2, 6], 14: [], 15: [0x0b, 0x0f]
         };
-        if (Object.hasOwn(supported, register) && !supported[register].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires channel 2, single, incrementing byte transfers');
+        if ((register === 11 && !wiredMode(value, 2, 2)) ||
+            (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
+            throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires channel 2 and incrementing byte transfers');
         }
     }
 
@@ -58,18 +69,27 @@ export class Wired386DX8237 {
     };
 
     stage(dataOrLength) {
-        if (this.requesting) return false;
+        if (this.#hasUnit) return false;
         const ArrayType = this.width === 1 ? Uint8Array : Uint16Array;
         const intoMemory = dataOrLength instanceof ArrayType;
         const length = intoMemory ? dataOrLength.length : dataOrLength;
         if (!Number.isInteger(length) || length < 1 || length > 0x10000) {
             throw new RangeError('DMA peripheral requires 1–65536 transfer units');
         }
+        this.#requestEnabled = true;
         this.#peripheral = {intoMemory, data: intoMemory ? ArrayType.from(dataOrLength) : new ArrayType(length), offset: 0, terminated: false};
         return true;
     }
 
+    setRequest(asserted) {
+        this.#requestEnabled = asserted;
+    }
+
     get requesting() {
+        return this.#requestEnabled && this.#hasUnit;
+    }
+
+    get #hasUnit() {
         const device = this.#peripheral;
         return Boolean(device && !device.terminated && device.offset < device.data.length);
     }
@@ -78,12 +98,13 @@ export class Wired386DX8237 {
         this.core.dreq(this.channel, dreq);
     }
 
-    nextTransfer() {
-        const channel = this.core.pendingChannel();
+    nextTransfer({granted = false} = {}) {
+        const channel = granted ? this.core.channels[this.channel] : this.core.pendingChannel();
         if (channel?.n !== this.channel) return null;
         const device = this.#peripheral;
-        if (!this.requesting || channel.transferType !== (device.intoMemory ? 1 : 2) ||
-            channel.mode !== 1 || channel.autoinit || channel.decrement) {
+        if (!this.#hasUnit) throw new CircuitFault('DMA_PERIPHERAL_UNDERRUN', 'the granted stream has no transfer unit');
+        if (channel.transferType !== (device.intoMemory ? 1 : 2) ||
+            channel.mode === 3 || channel.autoinit || channel.decrement) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
         const page = this.width === 1 ? channel.page : channel.page & 0xfe;
@@ -95,6 +116,11 @@ export class Wired386DX8237 {
         };
     }
 
+    continuesGrant(requestLevel) {
+        const {mode} = this.core.channels[this.channel];
+        return mode === 2 || (mode === 0 && requestLevel === 1);
+    }
+
     get terminalUnit() {
         return this.core.channels[this.channel].curCount === 0;
     }
@@ -104,13 +130,15 @@ export class Wired386DX8237 {
         const wasTerminal = this.terminalUnit;
         // The wired master has already transferred the unit. Advance only
         // the 8237 counters so the byte-oriented callback cannot narrow a word.
-        const moved = this.core.transfer(undefined, undefined, 1);
-        if (moved !== 1) throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a pending channel');
+        if (!this.core.completeExternalTransfer(this.channel)) {
+            throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a serviceable channel');
+        }
         if (kind === 'memory-read') device.data[device.offset] = readValue;
         device.offset++;
         if (terminalCount) device.terminated = true;
         if (wasTerminal) this.#terminalCounts++;
         this.#moved++;
+        return !wasTerminal && this.core.channels[this.channel].mode !== 1;
     }
 
     output() {
@@ -182,11 +210,12 @@ export class Wired386DX8237Cascade {
         }
         if (!write) return;
         const supported = {
-            8: [0, 4], 9: [0], 11: [0xc0, 0x45, 0x46, 0x47, 0x49, 0x4a, 0x4b], 14: []
+            8: [0, 4], 9: [0], 14: []
         };
-        if ((register === 10 && value > 7) || (register === 15 && value > 15) ||
+        if ((register === 11 && value !== 0xc0 && !wiredMode(value, 1, 3)) ||
+            (register === 10 && value > 7) || (register === 15 && value > 15) ||
             (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and word channels in single mode');
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and incrementing word transfers');
         }
     }
 

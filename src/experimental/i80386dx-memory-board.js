@@ -42,7 +42,16 @@ export function createI80386DXBootROM() {
     return rom;
 }
 
-export function createI80386DX8237ROM({cascade = false} = {}) {
+function dmaModeBits(mode) {
+    switch (mode) {
+    case 'demand': return 0x00;
+    case 'single': return 0x40;
+    case 'block': return 0x80;
+    default: throw new RangeError('DMA mode must be demand, single or block');
+    }
+}
+
+export function createI80386DX8237ROM({cascade = false, mode = 'single'} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
         ...(cascade ? [
@@ -55,7 +64,7 @@ export function createI80386DX8237ROM({cascade = false} = {}) {
         0xb0, 0x05, 0xe6, 0x04,             // DMA address high
         0xb0, 0x03, 0xe6, 0x05,             // Four bytes, count low
         0xb0, 0x00, 0xe6, 0x05,             // Count high
-        0xb0, 0x46, 0xe6, 0x0b,             // Channel 2 single write to memory
+        0xb0, dmaModeBits(mode) | 0x06, 0xe6, 0x0b, // Channel 2 write to memory
         0xb0, 0x02, 0xe6, 0x0a,             // Unmask channel 2
         0xe4, 0x08, 0xa8, 0x04, 0x74, 0xfa, // Poll terminal count on channel 2
         0x66, 0xa1, 0x03, 0x05,             // MOV EAX,[0503h]
@@ -64,7 +73,7 @@ export function createI80386DX8237ROM({cascade = false} = {}) {
     return rom;
 }
 
-function programWordDMA(channel, page, address) {
+function programWordDMA(channel, page, address, mode = 'single') {
     const pagePort = {5: 0x8b, 6: 0x89, 7: 0x8a}[channel];
     if (pagePort === undefined) throw new RangeError('expected AT DMA word channel 5, 6 or 7');
     const localChannel = channel - 4;
@@ -77,16 +86,16 @@ function programWordDMA(channel, page, address) {
         0xb0, address >>> 8, 0xe6, addressPort,
         0xb0, 0x01, 0xe6, countPort,                     // Two words
         0xb0, 0x00, 0xe6, countPort,
-        0xb0, 0x44 | localChannel, 0xe6, 0xd6,           // Single write to memory
+        0xb0, dmaModeBits(mode) | 4 | localChannel, 0xe6, 0xd6, // Write to memory
         0xb0, localChannel, 0xe6, 0xd4,                 // Unmask the word channel
         0xe4, 0xd0, 0xa8, 1 << localChannel, 0x74, 0xfa // Poll terminal count
     ];
 }
 
-export function createI80386DX8237WordROM({channel = 5} = {}) {
+export function createI80386DX8237WordROM({channel = 5, mode = 'single'} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
-        ...programWordDMA(channel, 0, 0x281),
+        ...programWordDMA(channel, 0, 0x281, mode),
         0x66, 0xa1, 0x02, 0x05, // MOV EAX,[0502h]
         0xe6, 0x80, 0xf4
     ], 0x100);
@@ -507,6 +516,7 @@ export function createI80386DXMemoryBoard({
     const readControl = pin => circuit.require('control', pin);
     const readDMA = pin => circuit.require('dma', pin);
     let dmaJob = null, dmaResult = null, busHeld = false, isaBusYield = 0, isaTransferGranted = false;
+    let burstChannel = null;
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
@@ -581,6 +591,13 @@ export function createI80386DXMemoryBoard({
         }
     }
 
+    function yieldISABus() {
+        // Leave a full bus state for the CPU after HLDA falls.
+        isaBusYield = 3;
+        isaTransferGranted = false;
+        burstChannel = null;
+    }
+
     function finishDMA(transfer) {
         const channel = dmaJob.channel;
         if (transfer.kind === 'memory-read') dmaJob.readValue += transfer.value * 256 ** dmaJob.completed;
@@ -592,10 +609,11 @@ export function createI80386DXMemoryBoard({
                 const readValue = transfer.kind === 'memory-read' ?
                     readBits(DATA.slice(lane, lane + transfer.width * 8),
                         pin => circuit.require(stream.part, pin)) : undefined;
-                stream.model.acknowledge(transfer, {readValue, terminalCount: stream.handshake[stream.tc] === 1});
-                // Leave a full bus state for the CPU after HLDA falls.
-                isaBusYield = 3;
-                isaTransferGranted = false;
+                const burst = stream.model.acknowledge(transfer, {
+                    readValue, terminalCount: stream.handshake[stream.tc] === 1
+                });
+                if (burst) burstChannel = channel;
+                else yieldISABus();
             }
             dmaResult = {...dmaJob, status: 'complete'};
             dmaJob = null;
@@ -622,8 +640,9 @@ export function createI80386DXMemoryBoard({
                     cascade?.reset();
                     isaBusYield = 0;
                     isaTransferGranted = false;
+                    burstChannel = null;
                 }
-                const primaryRequestsBus = dmaJob && (!cascade || dmaJob.channel === 2);
+                const primaryRequestsBus = !cascade ? dmaJob || burstChannel : (dmaJob?.channel ?? burstChannel) === 2;
                 circuit.drive('dma', {...idleDMA, hold_out: Number(holdLevel || Boolean(primaryRequestsBus))});
             } else if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
             if (uart && reset) uart.reset();
@@ -634,7 +653,20 @@ export function createI80386DXMemoryBoard({
                 circuit.drive(part, {...RELEASED_DATA, dreq: Number(model.requesting)});
             }
             circuit.settle();
-            if (isaDMA && !reset && !isaTransferGranted) {
+            if (burstChannel !== null) {
+                const {model, controller, request} = streams.get(burstChannel);
+                const requestLevel = circuit.require(controller, request);
+                model.sampleRequest(requestLevel);
+                if (model.continuesGrant(requestLevel)) {
+                    const transfer = model.nextTransfer({granted: true});
+                    dmaJob = {...transfer, channel: burstChannel, completed: 0, readValue: 0};
+                    burstChannel = null;
+                } else {
+                    yieldISABus();
+                    circuit.drive('dma', {hold_out: Number(holdLevel)});
+                    circuit.settle();
+                }
+            } else if (isaDMA && !reset && !isaTransferGranted) {
                 for (const {model, controller, request} of streams.values()) {
                     model.sampleRequest(circuit.require(controller, request));
                 }
@@ -875,6 +907,13 @@ export function createI80386DXMemoryBoard({
         },
         stageDMA8237(dataOrLength, {channel = 2} = {}) {
             return !fault && Boolean(streams.get(channel)?.model.stage(dataOrLength));
+        },
+        setDMA8237Request(channel, asserted) {
+            if (typeof asserted !== 'boolean') throw new TypeError('DMA request level must be boolean');
+            const stream = streams.get(channel);
+            if (!stream || fault) return false;
+            stream.model.setRequest(asserted);
+            return true;
         },
         dma8237Output(channel = 2) {
             return streams.get(channel)?.model.output() ?? new Uint8Array();

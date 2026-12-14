@@ -299,13 +299,13 @@ adds CPU-programmed channel registers and a peripheral request line.
 
 Pass `isa8237: true` to connect the primary 8237 control registers and
 the channel 2 page register to the I/O bus. The board supports channel 2
-single, incrementing, byte transfers. The default SRAM occupies page zero. The test
+incrementing byte transfers. The default SRAM occupies page zero. The test
 peripheral requests service through a wired DREQ2 net. Each byte runs
 through HOLD/HLDA and the existing SRAM READY# path. The peripheral
 receives DACK2# and drives the selected data lane for a write, or samples
 its own data terminals for a read. After an acknowledged beat, the
-shared I8237 model updates the address and count. The bus is released
-between bytes.
+shared I8237 model updates the address and count. In single mode the
+bus is released between bytes.
 
 Use `stageDMA8237(Uint8Array.of(...))` to attach bytes for a memory write
 or `stageDMA8237(length)` to receive bytes from memory. Read the latter
@@ -362,7 +362,7 @@ word address, word count and page latch through its own ports.
 
 The board uses fixed priority. When requests are pending together at
 arbitration, the secondary services the channel 4 cascade first, then
-channels 5, 6 and 7. Each transfer releases the bus after one unit.
+channels 5, 6 and 7. In single mode the bus is released after each word.
 The low bit of each page latch is stored but has no effect on a word
 address. See the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=24).
 
@@ -380,8 +380,7 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
 byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
 and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
-channel 5. The fixture covers single, incrementing transfers within
-installed SRAM.
+channel 5. The fixture covers incrementing transfers within installed SRAM.
 
 ## Expanded SRAM and DMA page wrapping
 
@@ -403,5 +402,30 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 The ROM programs channel 6 at the end of the upper 128 KiB page. The
 first word reaches `0x3FFFE` and the second wraps to `0x20000`. The
 CPU reads both through the wired bus and reports POST bytes `0xEF`,
-then `0xAB`. Block mode, demand mode and full ISA electrical timing
-remain separate work.
+then `0xAB`.
+
+## Demand and block transfers
+
+Primary channel 2 and secondary word channels 5–7 accept single, demand,
+and block modes. In demand mode the controller holds the grant while the
+wired DREQ stays asserted. A falling DREQ allows the in-flight unit to
+complete, then releases the CPU bus while saving the address and count.
+Reasserting DREQ resumes that transfer. In block mode DREQ starts the
+transfer and the grant stays with that channel through terminal count
+even if DREQ drops. A higher-priority request waits for the current grant
+to end. See the [Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5).
+
+Use `setDMA8237Request(channel, false)` to pause a staged peripheral's DREQ
+and `setDMA8237Request(channel, true)` to resume it. A completed buffer
+automatically drops DREQ. If a block consumes its buffer before terminal
+count, the board reports `DMA_PERIPHERAL_UNDERRUN` before an unstaged unit
+can reach SRAM. Reset releases the bus and leaves acknowledged writes intact.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16=6 --dma-mode=block
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma --dma-mode=demand
+```
+
+The ROMs complete the same SRAM round-trip in all three modes. The
+wired fixture models logical bus phases. External EOP, auto-initialization,
+and full ISA electrical timing remain separate work.
