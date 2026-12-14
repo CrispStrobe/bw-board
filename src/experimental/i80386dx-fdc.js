@@ -16,6 +16,10 @@ export class Wired386DXFloppy extends PinTransferFDC {
         }
     }
 
+    get geometry() {
+        return this.drives[0].geom;
+    }
+
     get requesting() {
         return this.phase === 'exec' && Boolean(this.dor & DOR.DMAEN);
     }

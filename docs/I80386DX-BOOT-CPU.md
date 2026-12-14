@@ -640,12 +640,18 @@ reset entry](https://fd.lod.bz/rbil/interrup/bios/1300.html).
 
 ## BIOS diskette geometry
 
-Pass the mounted disk's `floppyGeometry` to
-`createI80386DXFloppyBootROM({int13: true, floppyGeometry})` to configure the
-BIOS. The INT 13h CLI supplies the same geometry to the ROM and the floppy
-controller. The ROM accepts a named uPD765 layout or an explicit one-based
-layout with 512-byte sectors and up to 256 cylinders, two heads and 63
-sectors per track.
+Use `createI80386DXMemoryBoard({enabled: true, floppy: true,
+floppyBIOS: true, floppyImage, pic: true, interrupts: true})` to boot
+drive A with the built-in BIOS.
+The low ROM alias must be enabled. Supply a named uPD765 layout or pass
+an explicit `floppyGeometry` for custom media. Standard layouts can also
+be inferred from image length. The board configures the ROM from the
+controller's resolved geometry, as the INT 13h CLI does.
+
+To build a ROM separately, pass the mounted disk's geometry to
+`createI80386DXFloppyBootROM({int13: true, floppyGeometry})`. The BIOS
+supports one-based layouts with 512-byte sectors and up to 256 cylinders,
+two heads, and 63 sectors per track.
 
 INT 13h AH=08h returns the last cylinder and sector in CX, the last head
 and drive count in DX, and the BIOS type code in BL for a recognized
@@ -654,3 +660,9 @@ the same ROM-resident parameter table. The BIOS uses the configured
 values without seeking, requesting DMA, or changing the mounted image.
 If no geometry is configured, or DL requests another drive, the call
 returns AH=07h and sets carry. [INT 13h drive parameters](https://fd.lod.bz/rbil/interrup/bios/1308.html).
+
+When geometry is configured, BIOS reads and writes check the cylinder,
+head, and full sector range before initiating a seek or DMA. A bad
+cylinder returns AH=40h. A bad head or sector range returns AH=04h.
+In particular, a write that extends beyond the end of the track leaves
+every sector unchanged.

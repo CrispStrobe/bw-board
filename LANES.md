@@ -1,3 +1,13 @@
+## Wired 386DX diskette geometry and transfer bounds — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-media`. Base: geometry
+candidate `d2c75176` and Board master `0d5c4eb6`. The built-in disk
+BIOS and INT 13h CLI share the floppy controller's resolved geometry.
+When the layout is known, the firmware rejects invalid CHS requests
+before seeking or transferring data, preventing a partial write on
+requests that run past the end of the track. Both circuit solvers test
+the media bounds and valid writes at the end of the disk.
+
 ## Wired 386DX BIOS diskette geometry — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-geometry`. Base: `9fd74ff8`.

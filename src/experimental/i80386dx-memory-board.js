@@ -476,7 +476,7 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips) {
 
 export function createI80386DXMemoryBoard({
     enabled = false,
-    rom = createI80386DXBootROM(),
+    rom,
     romLowAlias = true,
     sramBytes = 0x10000,
     netBackend = 'reference',
@@ -488,6 +488,7 @@ export function createI80386DXMemoryBoard({
     nmi = false,
     atDMA = false,
     floppy = false,
+    floppyBIOS = false,
     floppyImage,
     floppyGeometry,
     floppyWritable = false,
@@ -506,11 +507,22 @@ export function createI80386DXMemoryBoard({
     if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
         throw new TypeError('floppy and floppyWritable must be boolean');
     }
+    if (typeof floppyBIOS !== 'boolean') throw new TypeError('floppyBIOS must be boolean');
     if (floppy && !isa8237) throw new RangeError('floppy requires wired DMA channel 2');
     if (!floppy && (floppyImage !== undefined || floppyGeometry !== undefined || floppyWritable)) throw new RangeError('floppy media requires a floppy controller');
     if (atDMA && !isa8237) throw new RangeError('AT DMA cascade requires the primary 8237');
     if (dma && !hold) throw new RangeError('DMA requires HOLD/HLDA');
     if (isa8237 && !dma) throw new RangeError('8237 requires the wired DMA master');
+    if (floppyBIOS && (!floppy || floppyImage === undefined || !pic || !interrupts || !romLowAlias)) {
+        throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
+    }
+    if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
+    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
+    if (rom === undefined) {
+        rom = floppyBIOS
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry})
+            : createI80386DXBootROM();
+    }
     const cpuOptions = {enabled, interrupts, nmi, hold};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
@@ -534,7 +546,6 @@ export function createI80386DXMemoryBoard({
         onOutput: (channel, level) => { if (channel === 0) pitOutput = level; }
     }) : null;
     const controller = pic ? new I8259() : null;
-    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),

@@ -330,7 +330,7 @@ function runFloppyStage2(netBackend, cpuPackage, int13, trackRead, seekRead) {
     const media = createI80386DXFloppyStage2Image({int13, trackRead, seekRead});
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true, interrupts: true, com1: true,
-        rom: createI80386DXFloppyBootROM({int13, floppyGeometry: media.floppyGeometry}), ...media
+        ...(int13 ? {floppyBIOS: true} : {rom: createI80386DXFloppyBootROM()}), ...media
     });
     board.stepPhase({reset: true});
     const result = board.runPhases(24000);
@@ -360,7 +360,7 @@ function runFloppyWrite(netBackend, cpuPackage, bios) {
     const media = bios ? createI80386DXFloppyBIOSWriteImage() : createI80386DXFloppyWriteImage();
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, floppyWritable: true, pic: true, interrupts: true,
-        rom: bios ? createI80386DXFloppyBootROM({int13: true, floppyGeometry: media.floppyGeometry}) : createI80386DXFloppyWriteROM(), ...media
+        ...(bios ? {floppyBIOS: true} : {rom: createI80386DXFloppyWriteROM()}), ...media
     });
     board.stepPhase({reset: true});
     const result = board.runPhases(bios ? 32000 : 24000);

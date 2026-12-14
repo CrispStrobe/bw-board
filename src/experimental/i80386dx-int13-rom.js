@@ -28,6 +28,7 @@ export function wiredDisketteParameters(spec) {
 // The bootstrap has initialized drive A, the DMA cascade, IRQ6 and SS=0.
 // Scratch belongs to the BIOS even when the caller uses a different DS.
 export function assembleWiredInt13(diskette = null) {
+    const lastSector = diskette ? diskette.cx & 0x3f : 63;
     // A controller reset queues one SENSE INTERRUPT reply per drive.
     const drainResetCompletions = Array(4).fill(`
         mov al,8
@@ -77,16 +78,26 @@ export function assembleWiredInt13(diskette = null) {
         jmp bad_sector
     check_sector:
         mov al,ah
+        ${diskette ? `
+        cmp al,${diskette.dx >>> 8}
+        jbe valid_head
+        jmp bad_sector
+    valid_head:` : ''}
         mov ss:[0539h],al
         mov ax,cx
         mov al,ah
+        ${diskette ? `
+        cmp al,${diskette.cx >>> 8}
+        jbe valid_cylinder
+        jmp bad_seek
+    valid_cylinder:` : ''}
         mov ss:[053eh],al
         mov al,cl
         cmp al,1
         jae check_start
         jmp bad_sector
     check_start:
-        cmp al,63
+        cmp al,${lastSector}
         jbe check_track
         jmp bad_sector
     check_track:
@@ -94,7 +105,7 @@ export function assembleWiredInt13(diskette = null) {
         mov al,ss:[0538h]
         add al,cl
         dec al
-        cmp al,63
+        cmp al,${lastSector}
         jbe check_buffer
         jmp bad_sector
     check_buffer:
