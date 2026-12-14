@@ -2451,41 +2451,22 @@ export class ExperimentalI80386 {
   _enter(width, allocation, nesting) {
     const stack32 = !!this.segmentCaches[SEG_SS].default32;
     const bytes = width >>> 3;
-    const push = value => {
-      if (this.protectedMode) {
-        this._push(value, width);
-        return;
-      }
-      const next = stack32
-        ? (this.esp - bytes) >>> 0
-        : (this.sp - bytes) & 0xffff;
-      for (let index = 0; index < bytes; index++)
-        this.write(
-          this._translate((this.segmentCaches[SEG_SS].base +
-            (stack32 ? next + index : (next + index) & 0xffff)) >>> 0),
-          (value >>> (index * 8)) & 0xff,
-        );
-      if (stack32) this.esp = next;
-      else this.sp = next;
-    };
-    const readFrame = offset => {
-      if (this.protectedMode)
-        return this._read(SEG_SS, offset, width);
-      let value = 0;
-      for (let index = 0; index < bytes; index++)
-        value += this.read(this._translate((this.segmentCaches[SEG_SS].base +
-          (stack32 ? offset + index : (offset + index) & 0xffff)) >>> 0)) *
-          2 ** (index * 8);
-      return value >>> 0;
-    };
+    // Every mode uses limit-checked stack accesses: a real-mode frame word or
+    // dword that straddles offset FFFF raises #SS(0) and the instruction
+    // restarts (386EX: SingleStepTests/80386 C8/66C8). SP itself still wraps
+    // through the 16-bit stack-pointer arithmetic in _push.
+    const push = value => this._push(value, width);
+    const readFrame = offset => this._read(SEG_SS, offset, width);
     const frameValue = width === 32 ? this.ebp : this.bp;
     push(frameValue);
     const framePointer = stack32 ? this.esp : this.sp;
     nesting &= 31;
     if (nesting) {
-      let ancestor = frameValue;
+      // The ancestor walk steps (E)BP by the stack address size, not the
+      // operand size (Intel ENTER pseudocode; 386EX 66C8 with a 16-bit SS).
+      let ancestor = stack32 ? this.ebp >>> 0 : this.bp;
       for (let index = 1; index < nesting; index++) {
-        ancestor = width === 32
+        ancestor = stack32
           ? (ancestor - bytes) >>> 0
           : (ancestor - bytes) & 0xffff;
         push(readFrame(ancestor));
@@ -2526,7 +2507,30 @@ export class ExperimentalI80386 {
     const first = stack32
       ? (originalStack - bytes * 8) >>> 0
       : (originalStack - bytes * 8) & 0xffff;
-    if (this.protectedMode) this._linear(SEG_SS, first, bytes * 8);
+    if (!this.protectedMode) {
+      // Real mode: the 386EX stores the image from the new stack top upward
+      // (EDI first, EAX last), limit-checking each slot. A slot straddling
+      // offset FFFF raises #SS(0) after the lower slots were written; SP/ESP
+      // restart unchanged (SingleStepTests/80386 6660).
+      const image = [
+        this._reg(7, width),
+        this._reg(6, width),
+        this._reg(5, width),
+        savedStack,
+        this._reg(3, width),
+        this._reg(2, width),
+        this._reg(1, width),
+        this._reg(0, width),
+      ];
+      image.forEach((value, index) => {
+        const slot = first + index * bytes;
+        this._write(SEG_SS, stack32 ? slot >>> 0 : slot & 0xffff, width, value);
+      });
+      if (stack32) this.esp = first;
+      else this.sp = first;
+      return;
+    }
+    this._linear(SEG_SS, first, bytes * 8);
     const values = [
       this._reg(0, width),
       this._reg(1, width),
@@ -2543,7 +2547,33 @@ export class ExperimentalI80386 {
     const bytes = width >>> 3;
     const stack32 = !!this.segmentCaches[SEG_SS].default32;
     const originalStack = stack32 ? this.esp : this.sp;
-    if (this.protectedMode) this._linear(SEG_SS, originalStack, bytes * 8);
+    if (!this.protectedMode) {
+      // Real mode: each slot, including the skipped (E)SP slot, is read and
+      // limit-checked in stack order. On a #SS(0) the registers already
+      // popped keep their new values while SP/ESP restart unchanged
+      // (386EX: SingleStepTests/80386 61/6661 with SP near FFFF).
+      const popped = [];
+      try {
+        for (const register of [7, 6, 5]) {
+          const value = this._pop(width);
+          this._setReg(register, width, value);
+          popped.push([register, width, value]);
+        }
+        const discarded = this._pop(width);
+        if (width === 32 && !stack32)
+          this.esp = ((discarded & 0xffff0000) | this.sp) >>> 0;
+        for (const register of [3, 2, 1, 0]) {
+          const value = this._pop(width);
+          this._setReg(register, width, value);
+          popped.push([register, width, value]);
+        }
+      } catch (error) {
+        if (error instanceof I80386Fault) error.retainedRegisters = popped;
+        throw error;
+      }
+      return;
+    }
+    this._linear(SEG_SS, originalStack, bytes * 8);
     for (const register of [7, 6, 5])
       this._setReg(register, width, this._pop(width));
     if (width === 32 && !stack32) {
@@ -2773,9 +2803,9 @@ export class ExperimentalI80386 {
       const sourceCache = this.segmentCaches[ea.seg];
       if (this.protectedMode && !this.virtual8086 && sourceCache.code && !sourceCache.readable)
         throw new I80386Fault(13, 0, "read from execute-only segment");
-      const address = this._linear(ea.seg, ea.off, bytes + 2);
+      const [address, selectorAddress] = this._memoryPair(ea, bytes, 2, address32);
       const target = this._readLinear(address, bytes);
-      const selector = this._readLinear((address + bytes) >>> 0, 2);
+      const selector = this._readLinear(selectorAddress, 2);
       if (this.protectedMode && !this.virtual8086) {
         if (ea.reg === 5 && decoded && (this.#owned0501ExcursionActive || this.#owned0501PostPfActive) &&
             this.#owned0501DiagnosticSession()?.profile === OWNED_0501_MODE_PROFILE)
@@ -3448,6 +3478,22 @@ export class ExperimentalI80386 {
     }
   }
 
+  /**
+   * Linear addresses of a two-part memory operand (far pointer, BOUND pair).
+   * Each part is limit-checked on its own; with 16-bit addressing the second
+   * part's offset wraps at 64 KiB, so a pointer at offset FFFE takes its
+   * selector from offset 0000 (386EX: SingleStepTests/80386 C4/C5, 0FB2/B4/B5,
+   * FF /3, FF /5 and 62 with [BX+DI] = FFFE). Both parts are admitted before
+   * either is read.
+   */
+  _memoryPair(ea, firstBytes, secondBytes, address32) {
+    const second = address32
+      ? ea.off + firstBytes
+      : (ea.off + firstBytes) & 0xffff;
+    const first = this._linear(ea.seg, ea.off, firstBytes);
+    return [first, this._linear(ea.seg, second, secondBytes)];
+  }
+
   _farPointerLoad(segment, width, address32, override) {
     const ea = this._decodeEA(address32, override);
     if (ea.isReg)
@@ -3456,9 +3502,9 @@ export class ExperimentalI80386 {
     if (this.protectedMode && !this.virtual8086 && cache.code && !cache.readable)
       throw new I80386Fault(13, 0, "read from execute-only segment");
     const bytes = width >>> 3;
-    const address = this._linear(ea.seg, ea.off, bytes + 2);
+    const [address, selectorAddress] = this._memoryPair(ea, bytes, 2, address32);
     const offset = this._readLinear(address, bytes);
-    const selector = this._readLinear((address + bytes) >>> 0, 2);
+    const selector = this._readLinear(selectorAddress, 2);
     this._loadSeg(segment, selector);
     this._setReg(ea.reg, width, offset);
     if (segment === SEG_SS) {
@@ -3626,6 +3672,16 @@ export class ExperimentalI80386 {
       tr: this.tr,
       debugRegisters: this._debugRegisters,
     };
+  }
+
+  /**
+   * State the hardware commits before a fault and the restart keeps:
+   * registers already loaded by a real-mode POPA and the AAM 0 flags.
+   */
+  _applyRetainedFaultState(error) {
+    for (const [register, width, value] of error.retainedRegisters ?? [])
+      this._setReg(register, width, value);
+    if (error.retainedFlags !== undefined) this.eflags = error.retainedFlags;
   }
 
   _restoreInstruction(state) {
@@ -4814,6 +4870,7 @@ export class ExperimentalI80386 {
         let restored = false;
         if (!error.taskCommitted) {
           this._restoreInstruction(state);
+          this._applyRetainedFaultState(error);
           restored = true;
         }
         // A fault inside a REP span keeps the flags of the last completed
@@ -4997,7 +5054,10 @@ export class ExperimentalI80386 {
       const repeatFlags = error.repeatFlags ??
         (state.repeatContext?.cs === state.cs &&
          state.repeatContext?.eip === restartEip ? state.repeatContext.flags : null);
-      if (!error.taskCommitted) this._restoreInstruction(state);
+      if (!error.taskCommitted) {
+        this._restoreInstruction(state);
+        this._applyRetainedFaultState(error);
+      }
       // A fault inside a REP span keeps the flags of the last completed
       // iteration (386EX: SingleStepTests/80386 REPE/REPNE CMPS/SCAS).
       if (repeatFlags !== null) this._repeatContext = null;
@@ -5151,11 +5211,11 @@ export class ExperimentalI80386 {
       )
         throw new I80386Fault(13, 0, "BOUND source is execute-only");
       const bytes = width >>> 3;
-      const address = this._linear(ea.seg, ea.off, bytes * 2);
+      const [address, upperAddress] = this._memoryPair(ea, bytes, bytes, address32);
       const signed = (value) =>
         width === 32 ? value | 0 : (value << 16) >> 16;
       const lower = signed(this._readLinear(address, bytes));
-      const upper = signed(this._readLinear((address + bytes) >>> 0, bytes));
+      const upper = signed(this._readLinear(upperAddress, bytes));
       const value = signed(this._reg(ea.reg, width));
       if (value < lower || value > upper)
         throw new I80386Fault(5, null, "BOUND range exceeded");
@@ -5445,7 +5505,16 @@ export class ExperimentalI80386 {
     } else if (op === 0xd4 || op === 0xd5) {
       const base = this._fetch8();
       if (op === 0xd4) {
-        if (base === 0) throw new I80386Fault(0, null, "AAM divisor is zero");
+        if (base === 0) {
+          // The 386EX updates SF/ZF/PF before #DE as for a result of AL >> 1
+          // and clears CF/AF/OF; the pushed FLAGS image and the handler see
+          // them (SingleStepTests/80386 D4 00, all 12 published vectors).
+          const shifted = this.al >>> 1;
+          const fault = new I80386Fault(0, null, "AAM divisor is zero");
+          fault.retainedFlags = ((this.eflags & ~(CF | PF | AF | ZF | SF | OF)) |
+            (shifted === 0 ? ZF : 0) | (parity8(shifted) ? PF : 0)) >>> 0;
+          throw fault;
+        }
         const value = this.al;
         this.ah = Math.floor(value / base);
         this.al = value % base;
