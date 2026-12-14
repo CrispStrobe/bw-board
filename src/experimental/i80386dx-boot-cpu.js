@@ -323,17 +323,21 @@ export class I80386DXBootCPU {
 
     #acceptByte(value) {
         this.#bytes.push(value);
-        let opcode = this.#bytes[0];
+        const stackOverride = this.#bytes[0] === 0x36;
+        const opcodeIndex = stackOverride ? 1 : 0;
+        if (this.#bytes.length <= opcodeIndex) return;
+        let opcode = this.#bytes[opcodeIndex];
         if (opcode === 0x66 || MODRM_OPCODES.has(opcode)) {
-            if (this.#bytes.length === 1) return;
-            opcode = (opcode << 8) | this.#bytes[1];
+            if (this.#bytes.length === opcodeIndex + 1) return;
+            opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
         const form = FORMS.get(opcode);
-        if (!form) {
+        if (!form || (stackOverride && !form.kind)) {
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
-                `opcode 0x${opcode.toString(16).padStart(2, '0')}`);
+                `opcode 0x${opcode.toString(16).padStart(2, '0')}${stackOverride ? ' with SS override' : ''}`);
         }
-        if (this.#bytes.length < form.length) return;
+        const instructionLength = opcodeIndex + form.length;
+        if (this.#bytes.length < instructionLength) return;
 
         if (form.movSegment && this.#bytes[1] !== 0xd8 && this.#bytes[1] !== 0xc0) {
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS or ES, AX is wired for opcode 0x8e');
@@ -357,10 +361,10 @@ export class I80386DXBootCPU {
         }
 
         if (form.kind) {
-            const lastByte = this.#bytes[form.length - 1];
+            const lastByte = this.#bytes[instructionLength - 1];
             const offset = form.stackOperand ? (this.#cpu.bp + (lastByte << 24 >> 24)) & 0xffff :
-                this.#bytes[form.length - 2] | (lastByte << 8);
-            const cache = this.#cpu.segmentCaches[form.stackOperand ? SEG_SS : SEG_DS];
+                this.#bytes[instructionLength - 2] | (lastByte << 8);
+            const cache = this.#cpu.segmentCaches[stackOverride || form.stackOperand ? SEG_SS : SEG_DS];
             if (offset + form.width - 1 > cache.limit) {
                 throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
             }

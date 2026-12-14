@@ -12,8 +12,10 @@ memory buffer to fall back to.
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
 `JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX` or `MOV ES, AX`,
-direct `MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
-immediate or DX port, `TEST AL, imm8`, `CMP AX, imm16`, short `JZ`, `JNZ` and `JMP`, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
+direct `MOV` between AL/AX/EAX and a 16-bit memory offset, byte IN and OUT with an
+immediate or DX port, `TEST AL, imm8`, `CMP AX, imm16`, short `JZ`, `JNZ` and `JMP`, and `HLT`.
+The operand-size prefix is admitted only on the listed EAX moves.
+An SS override selects the stack segment for an admitted memory operand.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
 
@@ -542,8 +544,9 @@ ST0 and the reported cylinder before programming DMA. The requested
 range must stay within the addressed track.
 [Floppy controller SEEK and SENSE commands](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
 
-The service assumes the bootstrap's DS and SS are zero. The physical
-range computed from ES:BX must fit entirely within `8000h–FFFFh`.
+The service uses the bootstrap's zero SS for its scratch area and leaves
+the caller's DS and data intact. The physical range computed from ES:BX
+must fit entirely within `8000h–FFFFh`.
 The last byte may be at FFFFh, including for different segment:offset
 pairs representing the same address. On success it returns the sector
 count in AL with AH and carry clear. Invalid commands, sector errors,

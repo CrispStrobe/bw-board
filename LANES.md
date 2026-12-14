@@ -1,4 +1,4 @@
-## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
+## Preserve the caller data segment during wired INT 13h reads — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
 plus current Board master `894fcc63`. Scope: wire SS overrides for
@@ -7,6 +7,15 @@ accesses to SS, and prove that callers with nonzero DS retain their
 data and receive the BIOS result. Verify both circuit solvers and the
 existing INT 13h, DMA, COM1 and memory suites. Keep the existing
 multi-sector candidate, shared 386 core, and Brickwright pins intact.
+
+The current Board master and original cylinder-seek candidate
+`5d36f1ff` are both in the ancestry. The original implementation
+overwrote the caller's marker and faulted when DS was unmapped.
+The new tests exercise both solvers, carry on refusal, and a
+cylinder seek with separate nonzero DS and ES. All 343 tests in
+the wired 386DX suite passed, including the seven new cases.
+The compiled PGA CLI exercised the seek image through three IRQ6
+deliveries, 1,536 DMA bytes, POST D2h and Stage 2 output on COM1.
 
 ## Wired 386DX BIOS cylinder seeks — DONE CANDIDATE, 2026-12-14
 
