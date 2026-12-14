@@ -5,7 +5,7 @@ import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
-import {decodeI80386DXInterruptAcknowledge} from './i80386dx-bus.js';
+import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -227,7 +227,8 @@ export function createI80386DXMemoryBoard({
     pic = false,
     interrupts = false,
     nmi = false,
-    hold = false,
+    dma = false,
+    hold = dma,
     editWires = wires => wires
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
@@ -235,7 +236,8 @@ export function createI80386DXMemoryBoard({
     if (typeof interrupts !== 'boolean') throw new TypeError('interrupts');
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
-    if (typeof hold !== 'boolean') throw new TypeError('hold');
+    if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
+    if (dma && !hold) throw new RangeError('DMA requires HOLD/HLDA');
     const cpuOptions = {enabled, interrupts, nmi, hold};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
@@ -289,9 +291,22 @@ export function createI80386DXMemoryBoard({
         parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
         wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
     }
+    const dmaBus = dma ? new I80386DXBus({enabled}) : null;
+    const dmaPins = dmaBus?.part().outputs.filter(pin => pin !== 'hlda') ?? [];
+    const idleDMA = Object.fromEntries(dmaPins.map(pin => [pin, 'Z']));
     if (hold) {
-        parts.push({id: 'hold_switch', pins: ['out'], outputs: ['out']}, {id: 'hlda_probe', pins: ['in']});
-        wires.push(wire('hold_switch', 'out', 'cpu', 'hold'), wire('cpu', 'hlda', 'hlda_probe', 'in'));
+        parts.push({id: 'hlda_probe', pins: ['in']});
+        wires.push(wire('cpu', 'hlda', 'hlda_probe', 'in'));
+        if (dma) {
+            parts.push({id: 'dma', pins: [...dmaPins, 'hold_out', 'hlda', 'reset', 'bs16_n', 'ready_n'],
+                outputs: [...dmaPins, 'hold_out']});
+            wires.push(wire('dma', 'hold_out', 'cpu', 'hold'), wire('cpu', 'hlda', 'dma'),
+                wire('inputs', 'reset', 'dma'), wire('inputs', 'bs16_n', 'dma'), wire('control', 'ready_n', 'dma'),
+                ...dmaPins.map(pin => wire('dma', pin, 'cpu')));
+        } else {
+            parts.push({id: 'hold_switch', pins: ['out'], outputs: ['out']});
+            wires.push(wire('hold_switch', 'out', 'cpu', 'hold'));
+        }
     }
     const uartIRQ = Boolean(uart && controller);
     const devicePins = {com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
@@ -374,6 +389,8 @@ export function createI80386DXMemoryBoard({
     const readCPUTerminal = pin => circuit.require('cpu', pin);
     const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
     const readControl = pin => circuit.require('control', pin);
+    const readDMA = pin => circuit.require('dma', pin);
+    let dmaJob = null, dmaResult = null, busHeld = false;
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
@@ -396,6 +413,37 @@ export function createI80386DXMemoryBoard({
         previousIRQ = irq;
     }
 
+    function beginDMA(held, reset) {
+        if (!dmaBus) return false;
+        if (reset) {
+            dmaBus.beginPhase(readDMA);
+            dmaBus.endPhase(readDMA);
+            return false;
+        }
+        if (!dmaJob || readDMA('hlda') === 0) return false;
+        if (!held) throw new CircuitFault('DMA_GRANT_MISMATCH', 'DMA sees a grant while the CPU still owns the bus');
+        if (dmaBus.canSubmit) {
+            const address = dmaJob.address + dmaJob.completed;
+            const width = Math.min(dmaJob.width - dmaJob.completed, 4 - (address & 3));
+            const value = (dmaJob.value >>> (8 * dmaJob.completed)) % 2 ** (8 * width);
+            dmaBus.submit({kind: dmaJob.kind, address, width, value});
+        }
+        const {hlda: _unused, ...signals} = dmaBus.beginPhase(readDMA);
+        circuit.drive('dma', signals);
+        circuit.settle();
+        return true;
+    }
+
+    function finishDMA(transfer) {
+        if (transfer.kind === 'memory-read') dmaJob.readValue += transfer.value * 256 ** dmaJob.completed;
+        dmaJob.completed += transfer.width;
+        if (dmaJob.completed === dmaJob.width) {
+            dmaResult = {...dmaJob, status: 'complete'};
+            dmaJob = null;
+        }
+        return {...transfer, master: 'dma'};
+    }
+
     function stepPhase({reset = false, holdReady = false, nmiLevel = false, holdLevel = false} = {}) {
         if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
         if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean' || typeof nmiLevel !== 'boolean' || typeof holdLevel !== 'boolean') {
@@ -407,7 +455,13 @@ export function createI80386DXMemoryBoard({
             circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
             if (nmi) circuit.drive('nmi_switch', {out: Number(nmiLevel && !reset)});
-            if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
+            if (dma) {
+                if (reset) {
+                    dmaResult = dmaJob ? {...dmaJob, status: 'cancelled'} : null;
+                    dmaJob = null;
+                }
+                circuit.drive('dma', {...idleDMA, hold_out: Number(holdLevel || Boolean(dmaJob))});
+            } else if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
             if (uart && reset) uart.reset();
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
@@ -451,20 +505,23 @@ export function createI80386DXMemoryBoard({
             circuit.settle();
 
             const held = hold && readCPU('hlda') === 1;
+            busHeld = held;
             if (hold) holdAcknowledge = circuit.read('hlda_probe', 'in');
-            const write = !held && readControl('w_r') === 1;
+            const dmaActive = beginDMA(held, reset);
+            const busActive = !held || dmaActive;
+            const write = busActive && readControl('w_r') === 1;
             signals = {
                 posting: !held && readControl('post_selected') === 1,
                 writingRam: write && readControl('ram_selected') === 1
             };
-            if (reset || held) busPhase = 0;
+            if (reset || !busActive) busPhase = 0;
             else if (busPhase || readControl('ads_n') === 0) busPhase++;
             const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
             if (interrupts) {
                 if (reset) {
                     intaBeat = null;
                     wiredVector = null;
-                } else if (busPhase === 1) {
+                } else if (!dmaActive && busPhase === 1) {
                     intaBeat = decodeI80386DXInterruptAcknowledge(pin => circuit.read('control', pin));
                 }
                 circuit.drive('control', {inta_n: Number(intaBeat === null)});
@@ -476,14 +533,19 @@ export function createI80386DXMemoryBoard({
             }
             circuit.drive('control', {ready_n: Number(!acknowledge)});
             settleBusMemories(circuit, chips);
-            if (readCPU('ready_n') !== Number(!acknowledge)) {
-                throw new CircuitFault('READY_MISMATCH', 'controller and CPU disagree on READY#');
+            const readMaster = dmaActive ? readDMA : readCPU;
+            if (readMaster('ready_n') !== Number(!acknowledge)) {
+                throw new CircuitFault('READY_MISMATCH', 'controller and bus master disagree on READY#');
+            }
+            if (acknowledge && dmaActive && (readControl('ram_selected') !== 1 ||
+                write !== (dmaJob.kind === 'memory-write'))) {
+                throw new CircuitFault('DMA_SRAM_SELECT', 'DMA requests require the selected SRAM and matching direction');
             }
 
             let nextPost = null;
             let deviceAccess = null, deviceByte = null;
             if (acknowledge && intaBeat === null) {
-                if (readCPU('bs16_n') !== 1) {
+                if (readMaster('bs16_n') !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
                 for (const device of byteDevices) {
@@ -521,9 +583,10 @@ export function createI80386DXMemoryBoard({
             if (acknowledge && intaBeat !== null && circuit.require('pic', 'inta_n') !== 0) {
                 throw new CircuitFault('INTA_NOT_WIRED', 'the PIC did not receive INTA#');
             }
-            const completed = cpu.endPhase(readCPUTerminal);
-            if (Boolean(completed) !== acknowledge) {
-                throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and CPU disagree on completion');
+            const cpuTransfer = cpu.endPhase(readCPUTerminal);
+            const completed = dmaActive ? dmaBus.endPhase(readDMA) : cpuTransfer;
+            if ((dmaActive && cpuTransfer) || Boolean(completed) !== acknowledge) {
+                throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and bus master disagree on completion');
             }
             if (acknowledge) {
                 if (completed.kind === 'interrupt-acknowledge' ? completed.beat !== intaBeat : intaBeat !== null) {
@@ -560,7 +623,7 @@ export function createI80386DXMemoryBoard({
                 postWrites++;
             }
             phases++;
-            return completed;
+            return dmaActive && completed ? finishDMA(completed) : completed;
         } catch (error) {
             fault = {code: error.code ?? 'ERROR', message: error.message};
             throw error;
@@ -572,6 +635,7 @@ export function createI80386DXMemoryBoard({
             phases, cpu: cpu.snapshot(), signals: {...signals},
             postByte, postWrites, fault: fault ? {...fault} : null,
             ...(hold ? {hlda: holdAcknowledge} : {}),
+            ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
@@ -588,6 +652,18 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
+        requestDMA({kind, address, width, value = 0}) {
+            if (!dma || dmaJob || fault) return false;
+            if (kind !== 'memory-read' && kind !== 'memory-write') throw new RangeError('DMA supports SRAM reads and writes');
+            if (!Number.isInteger(width) || width < 1 || width > 4 || !Number.isInteger(address) ||
+                address < 0 || address + width > 0x10000) throw new RangeError('DMA request must fit in SRAM');
+            if (kind === 'memory-write' && (!Number.isInteger(value) || value < 0 || value >= 256 ** width)) {
+                throw new RangeError('DMA value must fit in the requested width');
+            }
+            dmaResult = null;
+            dmaJob = {kind, address, width, value: kind === 'memory-write' ? value : 0, completed: 0, readValue: 0};
+            return true;
+        },
         describeTopology() {
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
         },
@@ -595,7 +671,8 @@ export function createI80386DXMemoryBoard({
             if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
             for (let i = 0; i < budget; i++) {
                 const state = cpu.snapshot();
-                if (state.status === 'halted' && !state.nmiPending && !(interrupts && (state.eflags & 0x200))) break;
+                if (state.status === 'halted' && !dmaJob && !(dma && busHeld) &&
+                    !state.nmiPending && !(interrupts && (state.eflags & 0x200))) break;
                 stepPhase();
             }
             return snapshot();

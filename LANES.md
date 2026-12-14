@@ -1,3 +1,17 @@
+## Wired 386DX DMA transfers through shared SRAM — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma`. Base: `b3908b1`.
+Scope: an optional bus master requests HOLD, waits for wired HLDA and reads
+or writes SRAM through the existing byte decoder and READY# handshake.
+The headless ROM verifies the CPU sees the DMA write. An ISA 8237 and the
+app supplier pin changes remain independent.
+
+All 232 focused tests passed. Both solvers exercised an unaligned write,
+a read while CPU HLT persists, wait and reset after an acknowledged byte,
+and disconnected grant, data and select wires. Rewiring A2/A3 changed the
+physical SRAM destination. The compiled PGA CLI returned POST 0xEF,
+read back 0x89ABCDEF and released HLDA.
+
 ## Wired 386DX HOLD and HLDA — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-hold`. Base: `39d53ac`.

@@ -267,5 +267,30 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --hol
 ```
 
 The lesson holds the bus through 16 phases before the first fetch,
-then releases it and runs the normal SRAM/POST ROM. A DMA controller
-and a DMA-driven SRAM transaction are separate work.
+then releases it and runs the normal SRAM/POST ROM.
+
+## Optional wired DMA SRAM lesson
+
+Pass `dma: true` to attach a second bus master to the same address,
+data, and control nets as the CPU. Call
+`requestDMA({kind: 'memory-write', address: 0x503, width: 4, value: 0x89abcdef})`
+or supply `kind: 'memory-read'` to read. A request can cover one to four
+bytes of the 64 KiB SRAM. The requester drives HOLD and waits for
+wired HLDA before driving its first transfer. A second request is
+refused while the first is pending.
+
+Transfers use the SRAM decoder, byte enables and READY# handshake.
+Unaligned requests split at a physical word boundary. Reset cancels
+unacknowledged bytes and preserves committed SRAM writes. Read
+`snapshot().dma` for `status`, the number of completed bytes and, for
+reads, the little-endian `readValue`. Only DMA phase receipts add
+`master: 'dma'`.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --dma
+```
+
+The ROM loads the DMA-written value and reports POST `0xEF`. The
+requester then reads the same value back while the CPU remains halted.
+This is a programmed bus-master fixture. An 8237 ISA DMA controller,
+its peripherals and channel programming have their own roadmap scope.

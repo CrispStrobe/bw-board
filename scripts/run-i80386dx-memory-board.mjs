@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -63,12 +63,14 @@ if (!process.argv.includes('--experimental')) {
     const com1IRQ = process.argv.includes('--com1-irq');
     const nmi = process.argv.includes('--nmi');
     const hold = process.argv.includes('--hold');
-    if ([com1, com1IRQ, pic, irq, nmi, hold].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi or --hold.');
+    const dma = process.argv.includes('--dma');
+    if ([com1, com1IRQ, pic, irq, nmi, hold, dma].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold or --dma.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
+    else if (dma) runDMA(netBackend, cpuPackage);
     else runPOST(netBackend, cpuPackage, hold);
 }
 
@@ -125,5 +127,24 @@ function runNMI(netBackend, cpuPackage) {
     assert.equal(result.cpu.lastVector, 2);
     assert.equal(result.cpu.sp, 0x8000);
     assert.equal(result.postWrites, 1);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runDMA(netBackend, cpuPackage) {
+    const rom = createI80386DXBootROM();
+    rom.set([0x66, 0xa1, 0x03, 0x05, 0xe6, 0x80, 0xf4], 0x100); // MOV EAX,[0503h]; OUT 80h,AL; HLT
+    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage, dma: true, rom});
+    board.stepPhase({reset: true});
+    assert.ok(board.requestDMA({kind: 'memory-write', address: 0x503, width: 4, value: 0x89abcdef}));
+    const written = board.runPhases(512);
+    assert.equal(written.dma.status, 'complete');
+    assert.equal(written.cpu.eax, 0x89abcdef);
+    assert.equal(written.postByte, 0xef);
+    assert.equal(written.hlda, 0);
+    assert.ok(board.requestDMA({kind: 'memory-read', address: 0x503, width: 4}));
+    const result = board.runPhases(256);
+    assert.equal(result.dma.readValue, 0x89abcdef);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.hlda, 0);
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }
