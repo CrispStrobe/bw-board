@@ -1,3 +1,17 @@
+## Wired 386DX timer — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pit`. Base: `b224976`.
+Scope: wire optional 8254 counter 0 into the standalone 386DX memory board.
+The solved CLK0, GATE0, OUT0 and byte bus lines govern the peripheral.
+Preserve the functional 8254 callback behavior, and use an explicit held
+mode 2 output pulse in the wired profile. GUI, PIC/INTA and supplier-pin
+changes are outside this candidate.
+
+Local qualification: 105 tests passed across the wired 386DX and existing
+8254 suites. Both solvers ran the ROMs, with separate controls for disconnected
+clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
+READY# waits, count latching and reset.
+
 ## Pico 2 GPIO and native application supplier reconciliation — CLAIMED, 2026-12-14
 
 Owner: Codex Brickwright native application integration, agent cpc_census.

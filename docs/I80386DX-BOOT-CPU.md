@@ -150,3 +150,24 @@ The CLI sends each input byte only after the previous byte has been
 echoed, so even input larger than the UART's FIFO is echoed in order.
 Without `--com1`, the command runs the original SRAM/POST lesson and
 prints its JSON receipt.
+
+## Optional wired 8254 counter
+
+Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
+register at `0x43`. This model admits binary modes 0, 2 and 3. The board
+routes byte selects, address, direction and data through the net solver.
+Register accesses commit on READY# acknowledgement. The other channels and
+8254 read-back commands are outside this board profile.
+
+The board supplies an ideal clock with a four-phase half period. Its
+CLK0 wire feeds the counter, which advances on falling edges even during
+CPU wait states or when stepping phases after HLT. GATE0 is wired high
+and OUT0 goes to an explicit probe. Inspect the solved probe and clock
+levels through `snapshot().pit` and use `editWires` to change those
+connections. Mode 2 holds OUT0 low until the next falling edge. This
+profile exposes the waveform for inspection and has no PIC or CPU
+interrupt delivery yet.
+
+```sh
+node --test test/i80386dx-pit.test.mjs
+```
