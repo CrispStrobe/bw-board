@@ -98,3 +98,86 @@ test('a fault inside REPE CMPSB keeps the flags of the last completed compare', 
   const pushedFlags = memory.get(0xfe) | (memory.get(0xff) << 8);
   assert.equal(pushedFlags & 0x40, 0x40); // ZF from the second (equal) compare
 });
+
+// #SS handler at 4000:0400 (vector 12) and #DE handler at 5000:0500 (vector 0).
+const withStackAndDivideHandlers = (setup = () => {}) => (c, put) => {
+  put(12 * 4, [0x00, 0x04, 0x00, 0x40]);
+  put(0, [0x00, 0x05, 0x00, 0x50]);
+  setup(c, put);
+};
+const word = (memory, address) => (memory.get(address) ?? 0) | ((memory.get(address + 1) ?? 0) << 8);
+const dword = (memory, address) => (word(memory, address) | (word(memory, address + 2) << 16)) >>> 0;
+
+test('nested ENTER raises #SS when a frame access straddles offset FFFF', () => {
+  // ENTER 0,2 with BP=1: the ancestor word at BP-2 = FFFF crosses the limit.
+  const { cpu } = run([0xc8, 0x00, 0x00, 0x02], withStackAndDivideHandlers((c) => { c.ebp = 1; }));
+  assert.deepEqual([cpu.cs, cpu.eip, cpu.ebp, cpu.sp], [0x4000, 0x400, 1, 0x100 - 6]);
+});
+
+test('ENTER walks ancestor frames with the stack address size', () => {
+  // 32-bit ENTER 0,2 on a 16-bit stack: the ancestor is at BP-4 = 0004, not
+  // EBP-4 = 10004.
+  const { cpu, memory } = run([0x66, 0xc8, 0x00, 0x00, 0x02], (c, put) => {
+    c.ebp = 0x10008;
+    put(0x0004, [0x78, 0x56, 0x34, 0x12]);
+  });
+  assert.equal(cpu.eip, 0x1005);
+  assert.equal(dword(memory, 0xfc), 0x10008); // old EBP
+  assert.equal(dword(memory, 0xf8), 0x12345678); // copied ancestor
+  assert.equal(dword(memory, 0xf4), 0xfc); // new frame pointer
+  assert.deepEqual([cpu.ebp, cpu.sp], [0xfc, 0xf4]);
+});
+
+test('real-mode PUSHAD stores upward from the new top and faults at FFFF', () => {
+  // SP=000E: the image starts at FFEE; EDI, ESI, EBP and ESP fit, EBX would
+  // straddle FFFE..10001. SP restarts at 000E for the #SS frame.
+  const { cpu, memory } = run([0x66, 0x60], withStackAndDivideHandlers((c) => {
+    c.sp = 0x0e;
+    c.eax = 0xaaaaaaaa; c.ebx = 0xbbbbbbbb; c.edi = 0xd1d1d1d1; c.esi = 0x51515151; c.ebp = 0xb0b0b0b0;
+  }));
+  assert.deepEqual([cpu.cs, cpu.eip, cpu.sp], [0x4000, 0x400, 0x08]);
+  assert.deepEqual([dword(memory, 0xffee), dword(memory, 0xfff2), dword(memory, 0xfff6), dword(memory, 0xfffa)],
+    [0xd1d1d1d1, 0x51515151, 0xb0b0b0b0, 0x0e]);
+  assert.equal(memory.get(0xfffe), undefined);
+});
+
+test('real-mode POPA keeps the registers loaded before an #SS at FFFF', () => {
+  // SP=FFF9: DI, SI and BP load, the skipped SP slot straddles FFFF..0000.
+  const { cpu } = run([0x61], withStackAndDivideHandlers((c, put) => {
+    c.sp = 0xfff9;
+    c.ebx = 0x12340000;
+    put(0xfff9, [0x11, 0x11, 0x22, 0x22, 0x33, 0x33]);
+  }));
+  assert.deepEqual([cpu.cs, cpu.eip, cpu.sp], [0x4000, 0x400, 0xfff3]);
+  assert.deepEqual([cpu.di, cpu.si, cpu.bp, cpu.ebx], [0x1111, 0x2222, 0x3333, 0x12340000]);
+});
+
+test('AAM 0 sets SZP from AL >> 1 and clears CF/AF/OF before #DE', () => {
+  // AL=06: AL>>1 = 03 (even parity, non-zero, positive).
+  const { cpu, memory } = run([0xd4, 0x00], withStackAndDivideHandlers((c) => {
+    c.eax = 0x3f06;
+    c.eflags = 0x8c3 | 0x400; // OF SF ZF CF + DF
+  }));
+  assert.deepEqual([cpu.cs, cpu.eip, cpu.ax], [0x5000, 0x500, 0x3f06]);
+  assert.equal(word(memory, 0xfe) & 0xfd5, 0x404); // pushed FLAGS: DF PF
+});
+
+test('16-bit far pointers and BOUND pairs wrap their second part at 64 KiB', () => {
+  // LES BP,[BX+DI] with BX+DI = FFFE: offset from FFFE, selector from 0000.
+  const les = run([0xc4, 0x29], (c, put) => {
+    c.ebx = 0xffff; c.edi = 0xffff;
+    put(0xfffe, [0x34, 0x12]);
+    put(0x0000, [0x78, 0x56]);
+  });
+  assert.deepEqual([les.cpu.eip, les.cpu.bp, les.cpu.es], [0x1002, 0x1234, 0x5678]);
+  // 32-bit addressing does not wrap: the same pointer at FFFE raises #GP.
+  const les32 = run([0x67, 0xc4, 0x2b], (c) => { c.ebx = 0xfffe; });
+  assert.deepEqual([les32.cpu.cs, les32.cpu.eip], [0x3000, 0x300]);
+  // BOUND AX,[BX+DI]: lower bound at FFFE, upper bound at 0000.
+  const bound = run([0x62, 0x01], (c, put) => {
+    c.ebx = 0xffff; c.edi = 0xffff; c.eax = 5;
+    put(0xfffe, [0x01, 0x00]);
+    put(0x0000, [0x09, 0x00]);
+  });
+  assert.equal(bound.cpu.eip, 0x1002);
+});

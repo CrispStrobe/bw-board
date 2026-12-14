@@ -23,7 +23,10 @@
 //  * the delivered exception vector must equal the published EXCP number;
 //  * the terminating HLT is the byte in RAM for sequential completion and is
 //    injected at the first code fetch after a jump or exception (README
-//    "Test Methodology"); the injected byte never changes the compared RAM;
+//    "Test Methodology"); the injected byte never changes the compared RAM.
+//    A jump back into the instruction's own bytes is not intercepted: the
+//    published vectors (C2 #1489, 660F8x rel32 -6) show the CPU executing the
+//    program bytes there and the HLT arriving after the following jump;
 //  * tests whose hash is in revocation_list.txt are skipped and counted;
 //  * a test whose only difference is in the reserved EFLAGS bits 18-31 is
 //    counted as `reserved`, not as a pass: the 386EX SMM dump reports those
@@ -93,6 +96,7 @@ export function execute386(test, fileMasks, undefinedFlags, {maxSteps = 1 << 18,
     const deliver = cpu._deliver;
     cpu._deliver = function (vector, ...rest) { if (delivered === null) delivered = {vector, software: !!rest[2]?.software}; return deliver.call(this, vector, ...rest); };
     const repeated = isRepeatedString(test.bytes);
+    const codeStart = (((initial.cs & 0xffff) << 4) + (initial.eip >>> 0)) >>> 0;
     let terminators = 0;
     try {
         cpu.step();
@@ -102,6 +106,11 @@ export function execute386(test, fileMasks, undefinedFlags, {maxSteps = 1 << 18,
             // Terminator: the HLT the hardware fetches next (from RAM when the
             // instruction fell through, injected after a jump or exception).
             const at = (cpu.segmentCaches[SEG_CS].base + cpu.eip) >>> 0, saved = memory.get(at);
+            // A jump back into the instruction's own encoding: the generator
+            // serves the program bytes there, not the injected HLT, so the
+            // CPU executes them and the HLT lands after the next jump
+            // (C2 #1489 returns to itself; 660F8x rel32 -6 jumps to EIP+1).
+            if (delivered === null && at >= codeStart && at < codeStart + test.bytes.length - 1) { cpu.step(); continue; }
             memory.set(at, 0xf4);
             try { cpu.step(); } finally { if (saved === undefined) memory.delete(at); else memory.set(at, saved); }
             // Not halted: fetching the terminator itself faulted (e.g. EIP ran
