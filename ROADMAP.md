@@ -1,5 +1,9 @@
 # bw-board — engine roadmap
 
+## NES and Amiga machine adapters — 14 December 2026
+
+Planned, unclaimed: [PLAN supplier tasks](PLAN.md#nes-and-amiga-native-compilation--14-december-2026), [canonical cross-project gates](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md). NES-02 NROM/TetaNES and AMIGA-01 OCS/vAmiga Core are separate full-system adapters, not generic CPU runners. Audit selected upstream dependencies, actual debugger APIs, ROM/media rights and native/WASM capability before adoption; use independent original fixtures. AMIGA-05 minimal boot ROM and development loader are separate from OS compatibility; RETRO-02 reuses the bounded engine/IDE debugger contract. NES-07 mapper/PAL extensions are independent later work. No changes to existing machine claims.
+
 ## Bill Shen standalone machines — independent compatibility — 2026-11-29
 
 **Planned, unclaimed.** See [PLAN](PLAN.md#bill-shen-retrocomputer-compatibility--independent-implementation--2026-11-29)
