@@ -40,7 +40,7 @@ Local qualification: 105 tests passed across the wired 386DX and existing
 clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
 READY# waits, count latching and reset.
 
-## Pico 2 GPIO and native application supplier reconciliation — CLAIMED, 2026-12-14
+## Pico 2 GPIO and native application supplier reconciliation — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex Brickwright native application integration, agent cpc_census.
 Worktree: `/home/agent/bw-board-native-pico2-17864`.
@@ -69,6 +69,19 @@ qualification before landing, retaining named unavailable inputs and failed
 results. Never replace actual execution with a source-shape assertion or
 weaken the current CI gates. Circuit UI integration is owned separately by
 the native-app carrier/Pico 2 continuation.
+
+The downstream producer is deliberately based on the native c584734 plus
+the unchanged Pico 2 child 88aa769, with the current master ledger retained
+for coordination. Its runtime adds only the original four GPIO files; the
+upstream landing retains COM1 separately through normal merge ancestry.
+Six new Pico 2 contracts and the adjacent suite pass 164/164 without skips.
+All 15 packaged CrispBASIC/Logo/Cowgol peripheral routes pass 78 actual WASM
+scenarios, including missing devices/signals, bad identity, data NACK and
+held bus lines. The old producer refuses the Pico 2 route. Replacing only
+the routing adapter with its previous bytes fails both no-edge feedback
+contracts and makes the actual BMP280 program report SENSOR ERROR.
+Evidence: docs/receipts/2026-12-14-pico2-native-integration/. Complete
+exact-head upstream CI/Harris qualification remains required before landing.
 
 ## Wired 386DX COM1 echo lesson — DONE CANDIDATE, 2026-12-14
 
