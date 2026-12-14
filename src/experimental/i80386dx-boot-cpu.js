@@ -1,5 +1,5 @@
 import {CircuitFault} from './digital-circuit.js';
-import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_SS} from './i80386.js';
+import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 
 // Admit only the instruction forms whose external accesses this adapter can
@@ -12,6 +12,7 @@ const FORMS = new Map([
     [0x00c8, {length: 2}], // ADD AL, CL
     [0x01d8, {length: 2}], // ADD AX, BX
     [0x30e4, {length: 2}], // XOR AH, AH
+    [0x31c0, {length: 2}], // XOR AX, AX
     [0x3c, {length: 2}], // CMP AL, imm8
     [0x48, {length: 1}], // DEC AX
     [0xd0e0, {length: 2}], // SHL AL, 1
@@ -32,10 +33,14 @@ const FORMS = new Map([
     [0xeb, {length: 2}], // JMP rel8
     [0xf9, {length: 1}], // STC
     [0xfa, {length: 1}], // CLI
+    [0xfc, {length: 1}], // CLD
+    [0xfd, {length: 1}], // STD
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16
     [0xb9, {length: 3}], // MOV CX, imm16
     [0xbb, {length: 3}], // MOV BX, imm16
+    [0xbd, {length: 3}], // MOV BP, imm16
+    [0xbe, {length: 3}], // MOV SI, imm16
     [0xbf, {length: 3}], // MOV DI, imm16
     [0x88e0, {length: 2}], // MOV AL, AH
     [0x88c4, {length: 2}], // MOV AH, AL
@@ -45,6 +50,9 @@ const FORMS = new Map([
     [0x89d8, {length: 2}], // MOV AX, BX
     [0x89f8, {length: 2}], // MOV AX, DI
     [0x89e5, {length: 2}], // MOV BP, SP
+    [0x89ee, {length: 2}], // MOV SI, BP
+    [0x89ef, {length: 2}], // MOV DI, BP
+    [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8b46, {length: 3, kind: 'memory-read', width: 2, stackOperand: true}],
     [0x8b16, {length: 4, kind: 'memory-read', width: 2}], // MOV DX, [disp16]
@@ -54,12 +62,16 @@ const FORMS = new Map([
     [0x8946, {length: 3, kind: 'memory-write', width: 2, stackOperand: true}],
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
-    [0x8e, {length: 2, movSegment: true}], // MOV DS or ES, AX
+    [0x8e, {length: 2, movSegment: true}], // MOV DS, ES or SS, AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
     [0xa2, {length: 3, kind: 'memory-write', width: 1}],
     [0xa3, {length: 3, kind: 'memory-write', width: 2}],
+    [0xa4, {length: 1, moveString: 1}], // MOVSB
+    [0xa5, {length: 1, moveString: 2}], // MOVSW
+    [0xf3a4, {length: 2, moveString: 1, repeat: true}], // REP MOVSB
+    [0xf3a5, {length: 2, moveString: 2, repeat: true}], // REP MOVSW
     [0x66a1, {length: 4, kind: 'memory-read', width: 4}],
     [0x66a3, {length: 4, kind: 'memory-write', width: 4}],
     [0xe4, {length: 2, inputPort: 'immediate'}], // IN AL, imm8
@@ -72,7 +84,7 @@ const FORMS = new Map([
     [0xf4, {length: 1}]  // HLT
 ]);
 
-const MODRM_OPCODES = new Set([0x00, 0x01, 0x03, 0x30, 0x3a, 0x88, 0x89, 0x8b, 0x8c, 0xd0, 0xd1, 0xfe]);
+const MODRM_OPCODES = new Set([0x00, 0x01, 0x03, 0x30, 0x31, 0x3a, 0x88, 0x89, 0x8b, 0x8c, 0x8d, 0xd0, 0xd1, 0xfe]);
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -93,6 +105,7 @@ export class I80386DXBootCPU {
     #pendingOutput = null;
     #pendingInput = null;
     #memory = null;
+    #moveDestination = null;
     #interrupts;
     #holdEnabled;
     #hasNMI;
@@ -128,8 +141,9 @@ export class I80386DXBootCPU {
                     frame.writes.push(value);
                     return;
                 }
-                const index = this.#operandByte('memory-write', address);
-                this.#memory.bytes[index] = value;
+                const memory = this.#moveDestination ?? this.#memory;
+                const index = this.#operandByte('memory-write', address, memory);
+                memory.bytes[index] = value;
             },
             inPort: (address, width) => {
                 const input = this.#pendingInput;
@@ -330,7 +344,7 @@ export class I80386DXBootCPU {
         const opcodeIndex = stackOverride ? 1 : 0;
         if (this.#bytes.length <= opcodeIndex) return;
         let opcode = this.#bytes[opcodeIndex];
-        if (opcode === 0x66 || MODRM_OPCODES.has(opcode)) {
+        if (opcode === 0x66 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
             if (this.#bytes.length === opcodeIndex + 1) return;
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
@@ -342,8 +356,8 @@ export class I80386DXBootCPU {
         const instructionLength = opcodeIndex + form.length;
         if (this.#bytes.length < instructionLength) return;
 
-        if (form.movSegment && this.#bytes[1] !== 0xd8 && this.#bytes[1] !== 0xc0) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS or ES, AX is wired for opcode 0x8e');
+        if (form.movSegment && ![0xc0, 0xd0, 0xd8].includes(this.#bytes[1])) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, ES or SS, AX is wired for opcode 0x8e');
         }
 
         if (form.softwareInt) {
@@ -363,21 +377,29 @@ export class I80386DXBootCPU {
             return;
         }
 
+        if (form.moveString && (!form.repeat || this.#cpu.cx !== 0)) {
+            this.#memory = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, form.moveString);
+            this.#moveDestination = this.#memoryOperand('memory-write', SEG_ES, this.#cpu.di, form.moveString);
+            return;
+        }
+
         if (form.kind) {
             const lastByte = this.#bytes[instructionLength - 1];
             const offset = form.stackOperand ? (this.#cpu.bp + (lastByte << 24 >> 24)) & 0xffff :
                 this.#bytes[instructionLength - 2] | (lastByte << 8);
-            const cache = this.#cpu.segmentCaches[stackOverride || form.stackOperand ? SEG_SS : SEG_DS];
-            if (offset + form.width - 1 > cache.limit) {
-                throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
-            }
-            this.#memory = {
-                kind: form.kind, width: form.width, address: (cache.base + offset) >>> 0,
-                completed: 0, accessed: 0, bytes: []
-            };
+            const segment = stackOverride || form.stackOperand ? SEG_SS : SEG_DS;
+            this.#memory = this.#memoryOperand(form.kind, segment, offset, form.width);
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
+    }
+
+    #memoryOperand(kind, segment, offset, width) {
+        const cache = this.#cpu.segmentCaches[segment];
+        if (offset + width - 1 > cache.limit) {
+            throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
+        }
+        return {kind, width, address: (cache.base + offset) >>> 0, completed: 0, accessed: 0, bytes: []};
     }
 
     #acceptMemory({kind, width, value}) {
@@ -394,8 +416,7 @@ export class I80386DXBootCPU {
         }
     }
 
-    #operandByte(kind, address) {
-        const memory = this.#memory;
+    #operandByte(kind, address, memory = this.#memory) {
         if (memory?.kind !== kind || memory.accessed >= memory.width ||
             address !== memory.address + memory.accessed) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core accessed an unplanned data byte');
@@ -412,6 +433,13 @@ export class I80386DXBootCPU {
         }
         if (this.#memory && this.#memory.accessed !== this.#memory.width) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired operand');
+        }
+        if (this.#moveDestination) {
+            if (this.#moveDestination.accessed !== this.#moveDestination.width) {
+                throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not produce the wired string destination');
+            }
+            this.#memory = this.#moveDestination;
+            this.#moveDestination = null;
         }
         if (this.#pendingInput) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
@@ -457,6 +485,7 @@ export class I80386DXBootCPU {
         this.#pendingOutput = null;
         this.#pendingInput = null;
         this.#memory = null;
+        this.#moveDestination = null;
         this.#frame = null;
         this.#interruptCount = 0;
         this.#softwareInterruptCount = 0;

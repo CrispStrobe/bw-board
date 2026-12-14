@@ -666,3 +666,32 @@ head, and full sector range before initiating a seek or DMA. A bad
 cylinder returns AH=40h. A bad head or sector range returns AH=04h.
 In particular, a write that extends beyond the end of the track leaves
 every sector unchanged.
+
+## Relocating a boot sector and probing a raw diskette
+
+The boot adapter executes MOVSB and MOVSW with or without REP as separate
+physical source reads and destination writes. The instruction engine
+performs one repetition at a time, so the existing interrupt boundary
+remains between repetitions. A zero repeat count issues no data cycle.
+The adapter checks both segment limits before issuing the source read.
+The normal byte-lane rules handle words that cross a bus boundary.
+
+Use a standard-size raw floppy image with this diagnostic CLI. It mounts
+media read-only, enables the disk BIOS for the mounted geometry, and
+provides 256 KiB of wired SRAM. The JSON reports the final CS:IP, POST,
+serial output, DMA count and any circuit fault.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/boot.img --phase-budget=24000
+```
+
+A boot ROM halt, exhausted phase budget, or circuit fault exits with a
+nonzero status. A guest halt only indicates that execution reached a
+halt instruction in guest code.
+
+The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
+its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
+SP to `7BA0`. The next instruction at `1FE0:7C69` needs an unsupported
+`C7 /0` memory store. This probe uses an unpacked image supplied at
+runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).

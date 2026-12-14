@@ -1,6 +1,8 @@
-import {chsToLba} from '../src/upd765.js';
+import {chsToLba, resolveGeometry} from '../src/upd765.js';
 import assert from 'node:assert/strict';
+import {readFileSync, statSync} from 'node:fs';
 import {stdin, stdout} from 'node:process';
+import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
     createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXFloppyWriteImage, createI80386DXFloppyWriteROM, createI80386DXFloppyBIOSWriteImage, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
@@ -79,6 +81,10 @@ if (!process.argv.includes('--experimental')) {
     const floppySeek = process.argv.includes('--floppy-int13-seek');
     const floppyWrite = process.argv.includes('--floppy-write');
     const floppyBIOSWrite = process.argv.includes('--floppy-bios-write');
+    const imageOptions = process.argv.filter(arg => arg === '--floppy-image' || arg.startsWith('--floppy-image='));
+    const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
+    const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
+    const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -87,11 +93,18 @@ if (!process.argv.includes('--experimental')) {
         !(isa8237 || atDMA || atDMA16))) {
         console.error('Use --dma-mode=demand, --dma-mode=single or --dma-mode=block with --8237, --at-dma or --at-dma16.');
         process.exitCode = 1;
+    } else if (imageOptions.length > 1 || (imageOptions.length && !imagePath)) {
+        console.error('Use --floppy-image=path to boot one raw diskette image.');
+        process.exitCode = 1;
+    } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
+            !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget > 1000000)) {
+        console.error('Use --phase-budget=1 through --phase-budget=1000000 with --floppy-image.');
+        process.exitCode = 1;
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek, floppyWrite, floppyBIOSWrite].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track, --floppy-int13-seek, --floppy-write or --floppy-bios-write.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek, floppyWrite, floppyBIOSWrite, imagePath].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track, --floppy-int13-seek, --floppy-write, --floppy-bios-write or --floppy-image=path.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
@@ -100,6 +113,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget);
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -108,6 +122,41 @@ if (!process.argv.includes('--experimental')) {
     else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel, mode);
     else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA, mode);
     else runPOST(netBackend, cpuPackage, hold);
+}
+
+function runFloppyImage(netBackend, cpuPackage, path, phaseBudget) {
+    let floppyImage, floppyGeometry;
+    try {
+        const info = statSync(path);
+        if (!info.isFile()) throw new Error('expected a regular file');
+        floppyGeometry = resolveGeometry(undefined, info.size);
+        floppyImage = Uint8Array.from(readFileSync(path));
+        if (floppyImage.length !== info.size) throw new Error('diskette size changed while reading');
+    } catch (error) {
+        console.error(`Could not read the raw diskette image: ${error.message}`);
+        process.exitCode = 1;
+        return;
+    }
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, sramBytes: 0x40000, atDMA: true, floppy: true,
+        pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
+    });
+    board.stepPhase({reset: true});
+    let result;
+    try {
+        result = board.runPhases(phaseBudget);
+    } catch (error) {
+        if (!(error instanceof CircuitFault)) throw error;
+        result = board.snapshot();
+    }
+    let outcome = 'phase-budget';
+    if (result.fault) outcome = 'fault';
+    else if (result.cpu.status === 'halted' && !(result.cpu.eflags & 0x200)) {
+        outcome = result.cpu.csBase === 0xf0000 ? 'boot-rom-halt' : 'guest-halt';
+    }
+    if (outcome !== 'guest-halt') process.exitCode = 1;
+    const serial = Buffer.from(board.drainSerial()).toString('latin1');
+    console.log(JSON.stringify({netBackend, cpuPackage, phaseBudget, outcome, floppyGeometry, serial, ...result}, null, 2));
 }
 
 function runPOST(netBackend, cpuPackage, hold) {

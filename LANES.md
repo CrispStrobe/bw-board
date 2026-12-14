@@ -1,3 +1,15 @@
+## Wired 386DX boot sector relocation — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-boot-relocation`. Base: `c736d74f`.
+The CPU adapter admits the early FreeDOS setup forms and schedules MOVS as
+physical source reads and destination writes, one repetition at a time.
+The raw-floppy diagnostic reports the final guest address, controller
+state and any circuit fault without changing the image file. The official
+FreeDOS 1.4 1.44 MiB boot sector relocates to `1FE0:7C00` and now reaches
+its `C7 /0` store at `1FE0:7C69`. All 512 relocated bytes match the source,
+and 29 focused tests passed across boot, relocation and the raw-media CLI.
+General DOS boot remains pending.
+
 ## Wired 386DX diskette geometry and transfer bounds — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-media`. Base: geometry

@@ -1,0 +1,54 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {GEOMETRIES, imageSize} from '../src/upd765.js';
+import {createI80386DXFloppyBootImage} from '../src/experimental/i80386dx-memory-board.js';
+
+const cli = fileURLToPath(new URL('../scripts/run-i80386dx-memory-board.mjs', import.meta.url));
+
+function runImage(context, change, ...flags) {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-raw-floppy-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(createI80386DXFloppyBootImage().floppyImage);
+    change(raw);
+    const path = join(directory, 'boot disk.img');
+    writeFileSync(path, raw);
+    const processResult = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', `--floppy-image=${path}`, ...flags], {encoding: 'utf8'});
+    assert.ifError(processResult.error);
+    assert.equal(processResult.stderr, '');
+    assert.deepEqual(readFileSync(path), raw);
+    return {status: processResult.status, report: JSON.parse(processResult.stdout)};
+}
+
+test('raw floppy CLI uses the image geometry and preserves the disk file', context => {
+    const {status, report} = runImage(context, () => {});
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.postByte, 0xb7);
+    assert.deepEqual(report.floppyGeometry, GEOMETRIES['360k']);
+    assert.equal(report.floppy.writeProtected, true);
+    assert.equal(report.isa8237.transferred, 512);
+});
+
+test('raw floppy CLI reports the stopped CS:IP and phase budget separately', context => {
+    const {status, report} = runImage(context, () => {}, '--phase-budget=5');
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.phaseBudget, 5);
+    assert.equal(report.fault, null);
+});
+
+test('raw floppy CLI reports an unsupported guest opcode at the boot entry point', context => {
+    const {status, report} = runImage(context, raw => { raw[0] = 0xcc; });
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'fault');
+    assert.equal(report.fault.code, 'UNSUPPORTED_BOOT_OPCODE');
+    assert.equal(report.cpu.cs, 0);
+    assert.equal(report.cpu.eip, 0x7c00);
+    assert.equal(report.isa8237.transferred, 512);
+});
