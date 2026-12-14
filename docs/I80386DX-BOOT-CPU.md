@@ -13,7 +13,7 @@ The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
 `JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, direct
 `MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
-immediate or DX port, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
+immediate or DX port, `TEST AL, imm8`, short `JZ` and `JMP`, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
 
@@ -132,3 +132,21 @@ pins changes the transmitted byte, and removing one faults the write.
 ```sh
 node --test test/i80386dx-com1.test.mjs
 ```
+
+### Run the COM1 echo lesson
+
+The original echo ROM programs COM1, waits for the line status register
+to report data, reads the receive register and writes the byte back to
+the transmit register. Use a terminal line or pipe in bytes. Standard
+output contains the UART bytes, and EOF ends the command. The CLI
+advances the board in bounded slices while processing input.
+
+```sh
+printf 'Wired COM1
+' | node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --com1
+```
+
+The CLI sends each input byte only after the previous byte has been
+echoed, so even input larger than the UART's FIFO is echoed in order.
+Without `--com1`, the command runs the original SRAM/POST lesson and
+prints its JSON receipt.

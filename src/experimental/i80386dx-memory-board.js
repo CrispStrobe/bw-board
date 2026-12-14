@@ -33,6 +33,26 @@ export function createI80386DXBootROM() {
     return rom;
 }
 
+export function createI80386DXCOM1EchoROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
+        0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
+        0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
+        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee, // LCR: 8 data bits, one stop bit, no parity
+        0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO
+        0xba, 0xfd, 0x03,                   // poll: MOV DX, COM1 + 5
+        0xec,                               // check: IN AL, DX
+        0xa8, 0x01,                         // TEST AL, 1
+        0x74, 0xfb,                         // JZ check
+        0xba, 0xf8, 0x03,                   // MOV DX, COM1
+        0xec,                               // IN AL, DX
+        0xee,                               // OUT DX, AL
+        0xeb, 0xf1                          // JMP poll
+    ], 0x100);
+    return rom;
+}
+
 function com1Access(circuit) {
     const read = pin => circuit.read('com1', pin);
     if (read('m_io') !== 0) return null;

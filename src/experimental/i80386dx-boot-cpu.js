@@ -5,7 +5,10 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
+    [0x74, {length: 2}], // JZ rel8
+    [0xa8, {length: 2}], // TEST AL, imm8
     [0xea, {length: 5}], // JMP FAR ptr16:16
+    [0xeb, {length: 2}], // JMP rel8
     [0xfa, {length: 1}], // CLI
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16

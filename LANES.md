@@ -1,4 +1,4 @@
-## Wired 386DX COM1 echo lesson — CLAIMED, 2026-12-14
+## Wired 386DX COM1 echo lesson — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-com1` (PR #878).
 Base: `cb8a6db29e248146af718444c59219a9db36a289`, plus `f1e2c86fa02d5beccdca961e4346064f8133b7bf`.
@@ -7,6 +7,13 @@ add an original COM1 echo ROM, and run it with stdin/stdout through
 `scripts/run-i80386dx-memory-board.mjs --com1`. Cover the ROM and CLI
 through the wired solver and preserve the original POST command. No
 supplier pins, native builds, GUI or hosted workflow changes.
+
+Verification: 56 focused wired 386DX tests pass. Before the CLI change,
+the binary streaming test received the stock POST JSON. The new ROM
+polls with no input, echoes separate bursts before EOF, and preserves
+binary input longer than the FIFO. The documented CLI command also
+passed against the compiled solver and PGA-132 model. Consolidate the
+byte-I/O and COM1 candidates in PR #878.
 
 ## Wired 386DX COM1 UART — DONE CANDIDATE, 2026-12-14
 

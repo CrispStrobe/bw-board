@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    createI80386DXBootROM, createI80386DXMemoryBoard
+    createI80386DXBootROM, createI80386DXCOM1EchoROM, createI80386DXMemoryBoard
 } from '../src/experimental/i80386dx-memory-board.js';
 
 const COM1 = 0x3f8;
@@ -116,4 +116,16 @@ test('COM1 is opt-in and adjacent ports are unmapped', () => {
     board.stepPhase({reset: true});
     assert.throws(() => board.runPhases(160), /UNMAPPED_CYCLE/);
     assert.deepEqual(board.drainSerial(), []);
+});
+
+test('the echo ROM polls without transmitting until a fresh input byte arrives', () => {
+    const board = createBoard('reference', [], {rom: createI80386DXCOM1EchoROM()});
+    board.stepPhase({reset: true});
+    assert.equal(board.runPhases(240).cpu.status, 'running');
+    assert.deepEqual(board.drainSerial(), []);
+    for (const byte of [0x00, 0xd5]) {
+        board.serialIn(byte);
+        board.runPhases(240);
+        assert.deepEqual(board.drainSerial(), [byte]);
+    }
 });
