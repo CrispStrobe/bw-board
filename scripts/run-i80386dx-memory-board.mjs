@@ -73,6 +73,7 @@ if (!process.argv.includes('--experimental')) {
     const floppy = process.argv.includes('--floppy');
     const floppyBoot = process.argv.includes('--floppy-boot');
     const floppyStage2 = process.argv.includes('--floppy-stage2');
+    const floppyInt13 = process.argv.includes('--floppy-int13');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -84,14 +85,14 @@ if (!process.argv.includes('--experimental')) {
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot or --floppy-stage2.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2 or --floppy-int13.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
-    else if (floppyStage2) runFloppyStage2(netBackend, cpuPackage);
+    else if (floppyStage2 || floppyInt13) runFloppyStage2(netBackend, cpuPackage, floppyInt13);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
     else if (atDMAEOP) runATDMAEOP(netBackend, cpuPackage);
@@ -317,11 +318,11 @@ function runFloppyBoot(netBackend, cpuPackage) {
     console.log(JSON.stringify({netBackend, cpuPackage, bootAddress: 0x7c00, marker, ...result}, null, 2));
 }
 
-function runFloppyStage2(netBackend, cpuPackage) {
-    const media = createI80386DXFloppyStage2Image();
+function runFloppyStage2(netBackend, cpuPackage, int13) {
+    const media = createI80386DXFloppyStage2Image({int13});
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true, interrupts: true, com1: true,
-        rom: createI80386DXFloppyBootROM(), ...media
+        rom: createI80386DXFloppyBootROM({int13}), ...media
     });
     board.stepPhase({reset: true});
     const result = board.runPhases(18000);
@@ -337,6 +338,7 @@ function runFloppyStage2(netBackend, cpuPackage) {
     assert.equal(result.isa8237.terminalCounts, 2);
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.cpu.interruptCount, 2);
+    assert.equal(result.cpu.softwareInterruptCount ?? 0, Number(int13));
     assert.equal(result.cpu.lastVector, 0x0e);
     assert.equal(result.cpu.sp, 0x8000);
     assert.equal(result.postByte, 0xd2);

@@ -5,15 +5,38 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
+    [0x72, {length: 2}], // JB rel8
+    [0x73, {length: 2}], // JAE rel8
+    [0x76, {length: 2}], // JBE rel8
+    [0x77, {length: 2}], // JA rel8
+    [0x0c, {length: 2}], // OR AL, imm8
+    [0x24, {length: 2}], // AND AL, imm8
+    [0xcd, {length: 2, softwareInt: true}],
+    [0xe9, {length: 3}], // JMP rel16
     [0x74, {length: 2}], // JZ rel8
     [0x75, {length: 2}], // JNZ rel8
     [0x3d, {length: 3}], // CMP AX, imm16
     [0xa8, {length: 2}], // TEST AL, imm8
     [0xea, {length: 5}], // JMP FAR ptr16:16
     [0xeb, {length: 2}], // JMP rel8
+    [0xf9, {length: 1}], // STC
     [0xfa, {length: 1}], // CLI
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16
+    [0xb9, {length: 3}], // MOV CX, imm16
+    [0xbb, {length: 3}], // MOV BX, imm16
+    [0x88e0, {length: 2}], // MOV AL, AH
+    [0x89c8, {length: 2}], // MOV AX, CX
+    [0x89d0, {length: 2}], // MOV AX, DX
+    [0x89d8, {length: 2}], // MOV AX, BX
+    [0x89e5, {length: 2}], // MOV BP, SP
+    [0x8cc0, {length: 2}], // MOV AX, ES
+    [0x8b46, {length: 3, kind: 'memory-read', width: 2, stackOperand: true}],
+    [0x8b16, {length: 4, kind: 'memory-read', width: 2}], // MOV DX, [disp16]
+    [0x8916, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DX
+    [0x8b2e, {length: 4, kind: 'memory-read', width: 2}], // MOV BP, [disp16]
+    [0x892e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], BP
+    [0x8946, {length: 3, kind: 'memory-write', width: 2, stackOperand: true}],
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
     [0x8e, {length: 2, movDS: true}], // MOV DS, AX
@@ -60,6 +83,7 @@ export class I80386DXBootCPU {
     #nmiPending = false;
     #frame = null;
     #interruptCount = 0;
+    #softwareInterruptCount = 0;
     #lastVector = null;
 
     constructor({enabled = false, interrupts = false, nmi = false, hold = false} = {}) {
@@ -187,7 +211,7 @@ export class I80386DXBootCPU {
         return stack;
     }
 
-    #startInterruptEntry(vector, nmi = false) {
+    #startInterruptEntry(vector, nmi = false, software = false) {
         const table = this.#cpu.idtr;
         const address = (table.base + 4 * vector) >>> 0;
         if (4 * vector + 3 > table.limit || (address & 3)) {
@@ -198,7 +222,7 @@ export class I80386DXBootCPU {
         if (offset + 5 > stack.limit) {
             throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
         }
-        this.#frame = {stage: 'entry', vector, nmi, stackAddress: (stack.base + offset) >>> 0,
+        this.#frame = {stage: 'entry', vector, nmi, software, stackAddress: (stack.base + offset) >>> 0,
             transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
     }
 
@@ -236,7 +260,8 @@ export class I80386DXBootCPU {
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
-            if (!this.#cpu.interrupt(frame.vector, {nmi: frame.nmi}) || frame.accessed !== 4 || frame.writes.length !== 6) {
+            const delivered = frame.software ? this.#execute() : this.#cpu.interrupt(frame.vector, {nmi: frame.nmi});
+            if (!delivered || frame.accessed !== 4 || frame.writes.length !== 6) {
                 throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
             }
             frame.stage = 'push';
@@ -248,8 +273,11 @@ export class I80386DXBootCPU {
         } else if (frame.stage === 'return') {
             this.#execute();
         } else {
-            this.#lastVector = frame.vector;
-            this.#interruptCount++;
+            if (frame.software) this.#softwareInterruptCount++;
+            else {
+                this.#lastVector = frame.vector;
+                this.#interruptCount++;
+            }
             this.#frame = null;
             this.#status = 'running';
             this.#publish();
@@ -282,7 +310,7 @@ export class I80386DXBootCPU {
     #acceptByte(value) {
         this.#bytes.push(value);
         let opcode = this.#bytes[0];
-        if (opcode === 0x66) {
+        if (opcode === 0x66 || opcode === 0x88 || opcode === 0x89 || opcode === 0x8b || opcode === 0x8c) {
             if (this.#bytes.length === 1) return;
             opcode = (opcode << 8) | this.#bytes[1];
         }
@@ -297,6 +325,12 @@ export class I80386DXBootCPU {
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, AX is wired for opcode 0x8e');
         }
 
+        if (form.softwareInt) {
+            if (this.#bytes[1] !== 0x13) throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only INT 13h is wired');
+            this.#startInterruptEntry(this.#bytes[1], false, true);
+            return;
+        }
+
         if (form.returnFrame) {
             this.#startInterruptReturn();
             return;
@@ -309,10 +343,12 @@ export class I80386DXBootCPU {
         }
 
         if (form.kind) {
-            const offset = this.#bytes[form.length - 2] | (this.#bytes[form.length - 1] << 8);
-            const cache = this.#cpu.segmentCaches[SEG_DS];
+            const lastByte = this.#bytes[form.length - 1];
+            const offset = form.stackOperand ? (this.#cpu.bp + (lastByte << 24 >> 24)) & 0xffff :
+                this.#bytes[form.length - 2] | (lastByte << 8);
+            const cache = this.#cpu.segmentCaches[form.stackOperand ? SEG_SS : SEG_DS];
             if (offset + form.width - 1 > cache.limit) {
-                throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode DS limit');
+                throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
             }
             this.#memory = {
                 kind: form.kind, width: form.width, address: (cache.base + offset) >>> 0,
@@ -366,6 +402,7 @@ export class I80386DXBootCPU {
             this.#frame = null;
         }
         this.#bytes = [];
+        if (this.#frame?.stage === 'entry') return true;
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
         this.#publish();
@@ -385,6 +422,7 @@ export class I80386DXBootCPU {
         this.#visibleState = {
             cs: cpu.cs, eip: cpu.eip, csBase: cpu.segmentCaches[SEG_CS].base,
             eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles,
+            ...(this.#softwareInterruptCount ? {softwareInterruptCount: this.#softwareInterruptCount} : {}),
             ...(this.#interrupts || this.#hasNMI ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
         };
         if (cpu.halted) this.#status = 'halted';
@@ -400,6 +438,7 @@ export class I80386DXBootCPU {
         this.#memory = null;
         this.#frame = null;
         this.#interruptCount = 0;
+        this.#softwareInterruptCount = 0;
         this.#lastVector = null;
         this.#nmiLevel = 0;
         this.#nmiPending = false;

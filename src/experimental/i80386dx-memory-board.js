@@ -9,6 +9,7 @@ import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digi
 import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
+import {assembleInt13BootSector, assembleWiredInt13, WIRED_INT13_ENTRY} from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -208,19 +209,24 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
-export function createI80386DXFloppyBootROM({cascade = true} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
+        ...(int13 ? [
+            0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x4c, 0x00                           // Vector 13h points to the disk service
+        ] : []),
         ...floppyReadProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
     ], 0x100);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
+    if (int13) rom.set(assembleWiredInt13(), WIRED_INT13_ENTRY);
     return rom;
 }
 
-export function createI80386DXFloppyStage2Image() {
+export function createI80386DXFloppyStage2Image({int13 = false} = {}) {
     const floppyImage = new Uint8Array(1024);
-    floppyImage.set([
+    floppyImage.set(int13 ? assembleInt13BootSector() : [
         0xb0, 0xb7, 0xe6, 0x80, // First-sector POST
         ...floppyReadProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
             sector: 2, resultsAt: 0x520}),

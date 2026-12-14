@@ -520,3 +520,26 @@ counts, both IRQ6 deliveries, and the serial text. A missing second
 sector reports the controller's diskette error. A corrupt second
 signature reports `0xE1` before jumping. BIOS `INT 13h` services and
 general-purpose disk boot remain separate work.
+
+## BIOS-style INT 13h disk read
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13
+```
+
+This variant installs an owned disk service in IVT vector `0x13`. The
+first sector calls `INT 13h` with AH=02h and AL=1. The adapter runs the
+software interrupt through the wired IVT and stack without issuing a
+PIC acknowledge. The ROM programs the floppy DMA, waits for the real
+IRQ6, then edits the saved carry flag and returns through IRET. The
+call follows the CHS read register and carry conventions for its
+supported requests. See [Ralf Brown's INT 13h read entry](https://delorie.com/djgpp/doc/rbinter/id/13/6.html).
+
+The service supports drive A, cylinder 0, head 0, sectors 1 or 2, and
+ES=0 with a buffer starting from BX=8000h through FE00h. It assumes
+the bootstrap's DS and SS are zero. On success it returns AX=0001h
+with carry clear. Invalid commands, sector errors, and invalid DMA
+buffers set carry and return AH=01h, 04h, or 09h respectively. The
+owned second sector prints `Stage 2` and reports POST `0xD2`.
+Additional BIOS services, general CHS addressing, and DOS boot remain
+separate work.

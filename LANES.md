@@ -1,3 +1,18 @@
+## Wired 386DX BIOS INT 13h disk read — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13`. Base: `9914ae13`.
+Scope: the authored ROM exposes AH=02h for one floppy sector on drive A
+from the first head and cylinder into the fixture's upper 32 KiB.
+The CPU reads the software interrupt vector from wired SRAM and pushes
+the real-mode frame. The ROM programs DMA, accepts IRQ6, and returns
+status via AH and the carry bit in the saved FLAGS word.
+
+All 472 focused tests passed. Six new cases cover the IVT access,
+physical IRQ6 and software frame,
+caller-selected sector and buffer, a missing sector, unsupported
+service, and a DMA page crossing. General BIOS and Brickwright integration
+remain separate work.
+
 ## Wired 386DX diskette second-stage boot — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-floppy-stage2`. Base: `b9ca9814`.
