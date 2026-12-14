@@ -1,3 +1,17 @@
+## Wired 386DX diskette second-stage boot — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-stage2`. Base: `b9ca9814`.
+Scope: the authored first-sector code at 0000:7C00 programs a second
+DMA transfer to 0000:8000, waits for a new IRQ6, and checks the result,
+terminal count, and signature before far jumping. The second stage
+writes its media marker and sends a line through COM1.
+
+All 466 focused tests passed across the regression and new suites.
+Four new cases verify the two stages on both solvers and report errors
+for a missing second sector or an invalid signature.
+The ROM and the first stage use the same controller-programming and
+handoff sequences. No Brickwright pin changed.
+
 ## Wired 386DX diskette boot sector handoff — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-floppy-boot`. Base: `07591515`.

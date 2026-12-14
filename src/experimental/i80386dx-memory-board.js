@@ -123,17 +123,22 @@ export function createI80386DXFloppyDemoImage() {
     };
 }
 
-function floppyReadProgram({count, destination, cascade, pic, interrupts = false}) {
+function floppyReadProgram({
+    count, destination, cascade, pic, interrupts = false, initialize = true, sector = 1, resultsAt = 0x510
+}) {
     const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
-    const readCommand = [0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1b, 0xff];
-    const results = Array.from({length: 7}, (_, index) => [0xec, 0xa2, 0x10 + index, 0x05]).flat();
+    const readCommand = [0x46, 0x00, 0x00, 0x00, sector, 0x02, sector, 0x1b, 0xff];
+    const results = Array.from({length: 7}, (_, index) => {
+        const address = resultsAt + index;
+        return [0xec, 0xa2, address & 0xff, address >>> 8];
+    }).flat();
     return [
-        ...(interrupts ? [
+        ...(initialize && interrupts ? [
             0xbc, 0x00, 0x80,                                  // Stack at 0000:8000
             0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0,
             0x66, 0xa3, 0x38, 0x00                           // Vector 0Eh points to F000:0200
         ] : []),
-        ...(cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
+        ...(initialize && cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
         0xb0, 0x00, 0xe6, 0x81,                               // DMA channel 2 page 0
         0xe6, 0x0c,                                           // Reset the first/last flip-flop
         0xb0, destination & 0xff, 0xe6, 0x04,                 // Destination address
@@ -142,13 +147,16 @@ function floppyReadProgram({count, destination, cascade, pic, interrupts = false
         0xb0, (count - 1) >>> 8, 0xe6, 0x05,
         0xb0, 0x46, 0xe6, 0x0b,                               // Single peripheral-to-memory DMA
         0xb0, 0x02, 0xe6, 0x0a,                               // Unmask channel 2
-        0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,                   // DOR: motor A, DMA and reset release
-        0xba, 0xf5, 0x03, ...resetReplies,                     // Drain four reset results
-        ...(pic ? [
-            0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
-            0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
-        ] : []),
-        ...[0x03, 0xdf, 0x02, ...readCommand].flatMap(byte => [0xb0, byte, 0xee]),
+        ...(initialize ? [
+            0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,              // DOR: motor A, DMA and reset release
+            0xba, 0xf5, 0x03, ...resetReplies,                // Drain four reset results
+            ...(pic ? [
+                0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
+                0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
+            ] : []),
+            0xb0, 0x03, 0xee, 0xb0, 0xdf, 0xee, 0xb0, 0x02, 0xee // SPECIFY: DMA enabled
+        ] : [0xba, 0xf5, 0x03]),
+        ...readCommand.flatMap(byte => [0xb0, byte, 0xee]),
         ...(interrupts ? [
             0xfb, 0xf4, 0xfa                                  // Enable IRQ6, wait, then clear IF for handoff
         ] : [
@@ -158,9 +166,22 @@ function floppyReadProgram({count, destination, cascade, pic, interrupts = false
             0xb0, 0x0c, 0xe6, 0x20, 0xe4, 0x20, 0xa2, 0x18, 0x05,
             0xb0, 0x20, 0xe6, 0x20
         ] : []),
-        0xba, 0xf5, 0x03, ...results,                         // Save seven FDC result bytes at 0510h
-        0xa0, 0x10, 0x05, 0xa8, 0xc0, 0x74, 0x03,
+        0xba, 0xf5, 0x03, ...results,
+        0xa0, resultsAt & 0xff, resultsAt >>> 8, 0xa8, 0xc0, 0x74, 0x03,
         0xe6, 0x80, 0xf4                                     // Report failed ST0 at POST
+    ];
+}
+
+function floppyBootHandoff(destination) {
+    const signature = destination + 0x1fe;
+    return [
+        0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                      // Require DMA terminal count
+        0xb0, 0xe2, 0xe6, 0x80, 0xf4,                            // Report incomplete DMA
+        0xa1, signature & 0xff, signature >>> 8,
+        0x3d, 0x55, 0xaa, 0x75, 0x08,                            // Require the 55h AAh signature
+        0xba, 0x00, 0x00,                                        // Drive A in DL
+        0xea, destination & 0xff, destination >>> 8, 0x00, 0x00, // Far jump to the loaded sector
+        0xb0, 0xe1, 0xe6, 0x80, 0xf4                             // Report an invalid boot signature
     ];
 }
 
@@ -191,14 +212,31 @@ export function createI80386DXFloppyBootROM({cascade = true} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
         ...floppyReadProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
-        0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                    // Require DMA terminal count
-        0xb0, 0xe2, 0xe6, 0x80, 0xf4,                          // Report incomplete DMA
-        0xa1, 0xfe, 0x7d, 0x3d, 0x55, 0xaa, 0x75, 0x08,        // Require the 55h AAh signature
-        0xba, 0x00, 0x00, 0xea, 0x00, 0x7c, 0x00, 0x00,       // Drive A in DL and far jump to 0000:7C00
-        0xb0, 0xe1, 0xe6, 0x80, 0xf4                           // Report an invalid boot signature
+        ...floppyBootHandoff(0x7c00)
     ], 0x100);
-    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200);          // IRQ6 handler: PIC EOI and IRET
+    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     return rom;
+}
+
+export function createI80386DXFloppyStage2Image() {
+    const floppyImage = new Uint8Array(1024);
+    floppyImage.set([
+        0xb0, 0xb7, 0xe6, 0x80, // First-sector POST
+        ...floppyReadProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
+            sector: 2, resultsAt: 0x520}),
+        ...floppyBootHandoff(0x8000)
+    ]);
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    floppyImage.set([
+        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee,             // COM1 line control: 8 data bits
+        0xba, 0xf8, 0x03,
+        ...[...'Stage 2\r\n'].flatMap(char => [0xb0, char.charCodeAt(0), 0xee]),
+        0x66, 0xa1, 0x00, 0x81,                        // Marker from the second sector
+        0x66, 0xa3, 0x00, 0x05, 0xe6, 0x80, 0xf4
+    ], 0x200);
+    floppyImage.set([0xd2, 0x42, 0x57, 0x33], 0x300);
+    floppyImage.set([0x55, 0xaa], 0x3fe);
+    return {floppyImage, floppyGeometry: {cylinders: 1, heads: 1, sectors: 2, bytesPerSector: 512}};
 }
 
 export function createI80386DXCOM1EchoROM() {

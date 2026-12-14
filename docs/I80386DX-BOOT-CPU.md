@@ -501,3 +501,22 @@ The authored sector copies its own marker into low SRAM and writes
 floppy result with unfinished DMA reports `0xE2`. A diskette error
 reports its failed ST0 byte. The example uses an owned ROM and payload.
 General PC BIOS services and DOS boot remain separate work.
+
+## Two-stage diskette bootstrap
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-stage2
+```
+
+The same reset ROM boots sector 1 at `0000:7C00`. Code in that sector
+reprograms channel 2 to read CHS 0/0/2 into `0000:8000`, waits for a new
+wired IRQ6, and checks the new floppy result, DMA terminal count and
+loaded signature. This uses the controller's READ DATA command and DMA
+registers directly. See the [uPD765 programming reference](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
+
+The second sector prints `Stage 2` through COM1 and reports POST
+`0xD2`. The CLI checks both 512-byte SRAM copies, two DMA terminal
+counts, both IRQ6 deliveries, and the serial text. A missing second
+sector reports the controller's diskette error. A corrupt second
+signature reports `0xE1` before jumping. BIOS `INT 13h` services and
+general-purpose disk boot remain separate work.
