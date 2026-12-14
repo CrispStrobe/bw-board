@@ -142,6 +142,7 @@ export function chipArch (chipYaml) {
  * @param {number} [opts.firmwareAddress] load address of a raw image; ignored for ELF
  * @param {Record<string,{peripheral:string,pin:number}>} opts.pins header map
  * @param {number} [opts.clockHz]       engine cycle rate, for cycle→ns
+ * @param {boolean} [opts.pico2FastGpio] return responses from Pico 2 GPIO-timed SPI and keypad devices
  * @param {string[]} [opts.pico2I2cPins] RP2350 pads using SIO for wired I²C
  * @param {boolean} [opts.gpioFeedback] bound the delay between GPIO edges and circuit input updates
  * @param {string} [opts.systemYaml]    override the generated manifest
@@ -321,6 +322,7 @@ export function createLabwiredAdapter (opts) {
   const padAdmission = new Map();
   const injectedInputs = new Set();
   let electricalError = null;
+  let pico2Direction;
 
   const cycleToNs = (cycle) => (BigInt(Math.round(cycle)) * NS_PER_S) / clockHzBig;
   const timeNs = () => (cycleNow * NS_PER_S) / clockHzBig;
@@ -608,7 +610,16 @@ export function createLabwiredAdapter (opts) {
     if (typeof batch.nowCycle === 'number') cycleNow = BigInt(Math.round(batch.nowCycle));
     const edges = batch.edges ?? [];
     const reconfigured = refreshPulls();
-    const routingChanged = (edges.length || reconfigured || opts.gpioFeedback) && refreshRouting();
+    let pollRouting = opts.gpioFeedback;
+    if (opts.pico2FastGpio) {
+      // SIO output enable can change while a key already holds the line low.
+      // Poll its latch every slice and refresh routing only on a change or an edge.
+      const bytes = sim.read_memory(0xd0000030, 4);
+      const direction = bytes[0] | bytes[1] << 8 | bytes[2] << 16 | bytes[3] << 24;
+      pollRouting = direction !== pico2Direction;
+      pico2Direction = direction;
+    }
+    const routingChanged = (edges.length || reconfigured || pollRouting) && refreshRouting();
     for (const e of edges) {
       const name = names[e.ch];
       if (name === undefined || nrfI2cPins.has(name)) continue;             // never fall through to ch 0
@@ -861,6 +872,7 @@ export function createLabwiredAdapter (opts) {
       board = b;
       published.clear();
       cursor = 0;
+      pico2Direction = undefined;
       // Arming the watch RETURNS every ref's current level — pillar 1 (seat
       // all pins) and the ch table in one call, before any edge exists.
       const seated = plain(sim.watch_logic_signals(refs));
