@@ -55,7 +55,7 @@ export class I80386DXPGA {
         return {
             id,
             pins: Object.keys(I80386DX_PGA132),
-            outputs: [...this.#cpu.part().outputs, 'hlda', 'lock_n'].map(i80386DXPackagePin)
+            outputs: [...this.#cpu.part().outputs, 'hlda'].map(i80386DXPackagePin)
         };
     }
 
@@ -66,7 +66,7 @@ export class I80386DXPGA {
     beginPhase(read) {
         this.#checkPins(read);
         const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)));
-        return Object.fromEntries(Object.entries({...drive, hlda: 0, lock_n: 1})
+        return Object.fromEntries(Object.entries({...drive, hlda: 0})
             .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
     }
 

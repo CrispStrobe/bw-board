@@ -1,3 +1,17 @@
+## Wired 386DX interrupt-acknowledge bus cycles — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-inta`. Base: `cfc9bc7`.
+Scope: implement the paired INTA phases, four-state idle gap, LOCK# and
+second-beat vector sampling. Decode the cycle start from solved bus pins.
+CPU interrupt recognition, stack and IVT transfers, and application
+integration are outside this bus milestone.
+
+Local qualification: 160 wired 386DX, 8254 and 8259 tests passed. The two
+solvers produced identical interrupt vectors in the connected 8259 fixture.
+Controls include waits on each beat, reset in the locked gap, open A2 and
+vector wires, and a spurious IRQ7. The PGA CLI COM1 echo and poll lesson
+also passed after the bus change.
+
 ## Wired 386DX timer interrupt polling — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-pic`. Base: `761e75f`.
