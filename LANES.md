@@ -1,3 +1,14 @@
+## Wired 386DX BIOS diskette geometry — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-geometry`. Base: `9fd74ff8`.
+AH=08h returns CHS geometry, the drive count and type, and the same diskette
+parameter table referenced by INT 1Eh. The CLI supplies the configured
+floppy geometry to both ROM and controller. The query requires no disk
+transfer, and the reset service preserves the configured table. All 52
+focused tests passed, including six geometry tests. The compiled PGA seek
+and BIOS-write CLI checks passed. The GUI firmware pin and general DOS
+boot remain pending.
+
 ## Wired 386DX BIOS disk reset — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-reset`. Base: `8bd3a205`.

@@ -637,3 +637,20 @@ unmasks channel 2. A successful reset returns AH=00h with carry clear.
 An unsupported drive returns AH=01h with carry set. A failed
 recalibration returns AH=40h with carry set. See [Ralf Brown's INT 13h
 reset entry](https://fd.lod.bz/rbil/interrup/bios/1300.html).
+
+## BIOS diskette geometry
+
+Pass the mounted disk's `floppyGeometry` to
+`createI80386DXFloppyBootROM({int13: true, floppyGeometry})` to configure the
+BIOS. The INT 13h CLI supplies the same geometry to the ROM and the floppy
+controller. The ROM accepts a named uPD765 layout or an explicit one-based
+layout with 512-byte sectors and up to 256 cylinders, two heads and 63
+sectors per track.
+
+INT 13h AH=08h returns the last cylinder and sector in CX, the last head
+and drive count in DX, and the BIOS type code in BL for a recognized
+format. Custom layouts return BL=0. ES:DI and the INT 1Eh vector point to
+the same ROM-resident parameter table. The BIOS uses the configured
+values without seeking, requesting DMA, or changing the mounted image.
+If no geometry is configured, or DL requests another drive, the call
+returns AH=07h and sets carry. [INT 13h drive parameters](https://fd.lod.bz/rbil/interrup/bios/1308.html).

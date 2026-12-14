@@ -1,10 +1,33 @@
 import {assembleRaw} from '../i8086-asm.js';
+import {GEOMETRIES, resolveGeometry} from '../upd765.js';
 
 export const WIRED_INT13_ENTRY = 0x280;
+export const WIRED_DISKETTE_PARAMETERS = 0x700;
+
+const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
+
+export function wiredDisketteParameters(spec) {
+    if (spec === undefined) return null;
+    const geometry = resolveGeometry(spec);
+    const {cylinders, heads, sectors, bytesPerSector} = geometry;
+    if (cylinders > 256 || heads > 2 || sectors > 63 || bytesPerSector !== 512 || geometry.sectorBase === 0) {
+        throw new RangeError('wired BIOS requires 1–256 cylinders, 1–2 heads and 1–63 one-based 512-byte sectors');
+    }
+    const format = Object.keys(GEOMETRIES).find(name => {
+        const candidate = GEOMETRIES[name];
+        return candidate.cylinders === cylinders && candidate.heads === heads && candidate.sectors === sectors;
+    });
+    return {
+        type: BIOS_DISKETTE_TYPES[format] ?? 0,
+        cx: ((cylinders - 1) << 8) | sectors,
+        dx: ((heads - 1) << 8) | 1,
+        table: Uint8Array.of(0xdf, 2, 0x25, 2, sectors, 0x1b, 0xff, 0x6c, 0xf6, 0x0f, 8)
+    };
+}
 
 // The bootstrap has initialized drive A, the DMA cascade, IRQ6 and SS=0.
 // Scratch belongs to the BIOS even when the caller uses a different DS.
-export function assembleWiredInt13() {
+export function assembleWiredInt13(diskette = null) {
     // A controller reset queues one SENSE INTERRUPT reply per drive.
     const drainResetCompletions = Array(4).fill(`
         mov al,8
@@ -20,8 +43,14 @@ export function assembleWiredInt13() {
         jmp reset_disk
     check_status_function:
         cmp ax,01ffh
-        ja check_transfer
+        ja check_geometry_call
         jmp get_status
+    check_geometry_call:
+        cmp ax,0800h
+        jb check_transfer
+        cmp ax,08ffh
+        ja check_transfer
+        jmp get_geometry
     check_transfer:
         mov ss:[0538h],al
         cmp ax,0201h
@@ -199,6 +228,24 @@ export function assembleWiredInt13() {
         mov al,0
         mov ss:[0441h],al
         jmp clear_carry
+
+    get_geometry:
+        ${diskette ? `
+        mov ax,dx
+        cmp al,0
+        jne bad_geometry
+        mov bx,${diskette.type}
+        mov cx,${diskette.cx}
+        mov ax,${diskette.dx}
+        mov ss:[0534h],ax
+        mov ax,0f000h
+        mov es,ax
+        mov di,${WIRED_DISKETTE_PARAMETERS}
+        mov ax,0
+        jmp success` : 'jmp bad_geometry'}
+    bad_geometry:
+        mov ax,0700h
+        jmp fail
 
     get_status:
         mov ax,dx

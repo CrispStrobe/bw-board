@@ -9,7 +9,10 @@ import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digi
 import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
-import {assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredInt13, WIRED_INT13_ENTRY} from './i80386dx-int13-rom.js';
+import {
+    assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredInt13, wiredDisketteParameters,
+    WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
+} from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -210,19 +213,25 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry} = {}) {
     const rom = createI80386DXBootROM();
+    const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
     rom.set([
         ...(int13 ? [
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
-            0xb0, 0x00, 0xa2, 0x41, 0x04                    // Clear BIOS diskette status on boot
+            0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
+            ...(diskette ? [
+                0x66, 0xb8, WIRED_DISKETTE_PARAMETERS & 0xff, WIRED_DISKETTE_PARAMETERS >>> 8, 0x00, 0xf0,
+                0x66, 0xa3, 0x78, 0x00                     // Vector 1Eh points to the parameter table
+            ] : [])
         ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
     ], 0x100);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
-    if (int13) rom.set(assembleWiredInt13(), WIRED_INT13_ENTRY);
+    if (int13) rom.set(assembleWiredInt13(diskette), WIRED_INT13_ENTRY);
+    if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     return rom;
 }
 

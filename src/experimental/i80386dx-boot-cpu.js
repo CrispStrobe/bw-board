@@ -36,12 +36,14 @@ const FORMS = new Map([
     [0xb8, {length: 3}], // MOV AX, imm16
     [0xb9, {length: 3}], // MOV CX, imm16
     [0xbb, {length: 3}], // MOV BX, imm16
+    [0xbf, {length: 3}], // MOV DI, imm16
     [0x88e0, {length: 2}], // MOV AL, AH
     [0x88c4, {length: 2}], // MOV AH, AL
     [0x88f0, {length: 2}], // MOV AL, DH
     [0x89c8, {length: 2}], // MOV AX, CX
     [0x89d0, {length: 2}], // MOV AX, DX
     [0x89d8, {length: 2}], // MOV AX, BX
+    [0x89f8, {length: 2}], // MOV AX, DI
     [0x89e5, {length: 2}], // MOV BP, SP
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8b46, {length: 3, kind: 'memory-read', width: 2, stackOperand: true}],
