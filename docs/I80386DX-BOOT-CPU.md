@@ -30,7 +30,7 @@ An IN supplies the core with the byte sampled from the addressed data lane
 when READY# acknowledges the transfer. With DX, the adapter can address
 ports above 255, for example the conventional COM1 registers at
 `0x3F8–0x3FF`. The two net solvers exercise these transfers with a test
-fixture. The reusable memory board below still decodes only its POST port.
+fixture. The default memory board decodes the POST port.
 
 The public snapshot stays at the previous instruction until READY#
 acknowledges the final transfer. RESET cancels a pending transfer and restores
@@ -108,3 +108,27 @@ its CPU terminals are the package coordinates, omitting NC pads. The
 and can supply a circuit document's complete set of wires. Omitting a wire
 from the returned array leaves it disconnected. Both the manifest and the
 returned topology are copies.
+
+## Optional wired COM1
+
+Pass `com1: true` to add a UART bridge at ports `0x3F8–0x3FF`. It reuses
+the functional PC's NS16C550 model. The bridge decodes the wired address
+and byte-enable signals and takes its transfer direction and data from its
+own terminals. A read or write affects UART state only when the bus
+acknowledges the transfer. RESET clears the UART and any unread input.
+The default board uses the original memory and POST circuit.
+
+Use `serialIn(byte)` to inject a received byte after reset and
+`drainSerial()` to retrieve and clear the transmitted bytes. Transmit
+is byte-level, and IRQ4 and serial bit timing are outside this board
+fixture. The optional block is available through the board factory.
+The app has no COM1 lesson or Controller terminal for this board yet.
+
+The headless test runs owned ROM programs on the PGA-132 board in both
+net solvers. It programs the divisor and FIFO, checks line status, echoes
+two binary bytes, and then checks line status again. Rewiring two data
+pins changes the transmitted byte, and removing one faults the write.
+
+```sh
+node --test test/i80386dx-com1.test.mjs
+```

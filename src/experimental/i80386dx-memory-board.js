@@ -1,7 +1,8 @@
 import {getDevice} from '../devices.js';
 import {registerBusMemory} from '../devices/bus-memory.js';
+import {NS16C550} from '../ns16c550.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
-import {CircuitFault, DigitalCircuit, bitPins, readBits} from './digital-circuit.js';
+import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -12,6 +13,9 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
+const COM1_BASE = 0x3f8;
+const COM1_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
+const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
 
@@ -27,6 +31,17 @@ export function createI80386DXBootROM() {
         0xf4                                // HLT
     ], 0x100);
     return rom;
+}
+
+function com1Access(circuit) {
+    const read = pin => circuit.read('com1', pin);
+    if (read('m_io') !== 0) return null;
+    const address = readBits(ADDRESS, read);
+    if (address === null) return null;
+    const offset = address * 4 - COM1_BASE;
+    if (offset !== 0 && offset !== 4) return null;
+    const lane = [0b1110, 0b1101, 0b1011, 0b0111].indexOf(readBits(ENABLE, read));
+    return lane < 0 ? null : {register: offset + lane, lane};
 }
 
 function memoryDecoder(romLowAlias) {
@@ -62,17 +77,23 @@ export function createI80386DXMemoryBoard({
     romLowAlias = true,
     netBackend = 'reference',
     cpuPackage = 'signals',
+    com1 = false,
     editWires = wires => wires
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
     const pga = cpuPackage === 'pga132';
     const cpu = pga ? new I80386DXPGA({enabled}) : new I80386DXBootCPU({enabled});
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
+    if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
 
     const memories = new Map();
+    const serialOutput = [];
+    const uart = com1 ? new NS16C550({onTx: byte => serialOutput.push(byte)}) : null;
+    // Preview read-to-clear registers before retiring the CPU transfer.
+    const uartRead = com1 ? new NS16C550() : null;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
@@ -90,6 +111,11 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
+    if (uart) {
+        const pins = [...COM1_SELECT_PINS, 'w_r', ...DATA];
+        parts.push({id: 'com1', pins, outputs: DATA});
+        wires.push(...pins.map(pin => wire('cpu', pin, 'com1')));
+    }
     for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
         const isROM = prefix === 'rom';
         for (let lane = 0; lane < ENABLE.length; lane++) {
@@ -157,6 +183,10 @@ export function createI80386DXMemoryBoard({
         try {
             circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
+            if (uart) {
+                if (reset) uart.reset();
+                circuit.drive('com1', RELEASED_DATA);
+            }
             circuit.settle();
             circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
@@ -176,11 +206,27 @@ export function createI80386DXMemoryBoard({
             }
 
             let nextPost = null;
+            let serialAccess = null, serialByte = null;
             if (acknowledge) {
                 if (readCPU('bs16_n') !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
-                if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
+                if (uart) serialAccess = com1Access(circuit);
+                if (serialAccess) {
+                    const {register, lane} = serialAccess;
+                    if (circuit.require('com1', 'w_r') !== Number(write)) {
+                        throw new CircuitFault('COM1_DIRECTION_MISMATCH', 'COM1 and CPU disagree on W/R#');
+                    }
+                    if (write) {
+                        serialByte = readBits(DATA.slice(lane * 8, lane * 8 + 8),
+                            pin => circuit.require('com1', pin));
+                    } else {
+                        uartRead.setState(uart.getState());
+                        const value = uartRead.read(register);
+                        circuit.drive('com1', bitDrives(DATA, value * 256 ** lane));
+                        circuit.settle();
+                    }
+                } else if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
                 else if (signals.writingRam) {
                     circuit.drive('control', {ram_we_n: 0});
                     settleBusMemories(circuit, chips);
@@ -194,6 +240,10 @@ export function createI80386DXMemoryBoard({
                 throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and CPU disagree on completion');
             }
             if (acknowledge) busPhase = 0;
+            if (serialAccess) {
+                if (write) uart.write(serialAccess.register, serialByte);
+                else uart.setState(uartRead.getState());
+            }
             if (nextPost !== null) {
                 postByte = nextPost;
                 postWrites++;
@@ -216,6 +266,13 @@ export function createI80386DXMemoryBoard({
     return {
         stepPhase,
         snapshot,
+        serialIn(byte) {
+            if (!uart) return false;
+            if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new RangeError('serial byte must be 0–255');
+            uart.rxPush(byte);
+            return true;
+        },
+        drainSerial() { return serialOutput.splice(0); },
         describeTopology() {
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
         },

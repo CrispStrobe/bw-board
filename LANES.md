@@ -1,4 +1,4 @@
-## Wired 386DX COM1 UART — CLAIMED, 2026-12-14
+## Wired 386DX COM1 UART — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-com1`. Isolated checkout.
 Base: `4a30304c75e3eb558826754b31938adc2afa5420`, stacked on the byte I/O candidate in PR #877.
@@ -8,6 +8,13 @@ its focused integration test, and a separate COM1 section in
 receive and transmit, waits, reset and disconnected wires in both net solvers.
 Keep the stock memory/POST topology, functional PC, UART model and app pins
 independent. PIC wiring and bit-timed serial are separate work.
+
+Verification: 52 focused wired 386DX tests pass. Both solvers originally
+failed the COM1 ROM test because there was no UART topology. The final ROM
+checks divisor banking, FIFO receive, line status and transmit. Holding
+READY# delays both reads and writes, RESET cancels a held write, swapping
+two physical data nets changes the transmitted byte, and a floating data
+pin faults before transmission. The original PGA SRAM/POST tests pass.
 
 ## Byte I/O for the wired 386DX boot CPU — DONE CANDIDATE, 2026-12-14
 
