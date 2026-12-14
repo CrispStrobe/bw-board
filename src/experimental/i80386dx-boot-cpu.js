@@ -9,6 +9,7 @@ const FORMS = new Map([
     [0xfa, {length: 1}], // CLI
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16
+    [0xba, {length: 3}], // MOV DX, imm16
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
@@ -16,7 +17,10 @@ const FORMS = new Map([
     [0xa3, {length: 3, kind: 'memory-write', width: 2}],
     [0x66a1, {length: 4, kind: 'memory-read', width: 4}],
     [0x66a3, {length: 4, kind: 'memory-write', width: 4}],
+    [0xe4, {length: 2, inputPort: 'immediate'}], // IN AL, imm8
     [0xe6, {length: 2}], // OUT imm8, AL
+    [0xec, {length: 1, inputPort: 'dx'}], // IN AL, DX
+    [0xee, {length: 1}], // OUT DX, AL
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -29,6 +33,7 @@ export class I80386DXBootCPU {
     #instructionAddress = 0;
     #fetchIndex = 0;
     #pendingOutput = null;
+    #pendingInput = null;
     #memory = null;
 
     constructor({enabled = false} = {}) {
@@ -46,7 +51,12 @@ export class I80386DXBootCPU {
                 const index = this.#operandByte('memory-write', address);
                 this.#memory.bytes[index] = value;
             },
-            inPort: reject,
+            inPort: (address, width) => {
+                const input = this.#pendingInput;
+                if (width !== 8 || input?.address !== address || input.value === undefined) reject();
+                this.#pendingInput = null;
+                return input.value;
+            },
             outPort: (address, value, width) => {
                 if (width !== 8 || this.#pendingOutput) reject();
                 this.#pendingOutput = {kind: 'io-write', address, width: 1, value};
@@ -85,7 +95,10 @@ export class I80386DXBootCPU {
             const result = this.#bus.endPhase(read);
             if (read('reset') === 1) this.#reset();
             if (result?.kind === 'code-read') this.#acceptByte(result.value);
-            else if (result?.kind === 'io-write') {
+            else if (result?.kind === 'io-read') {
+                this.#pendingInput.value = result.value;
+                this.#execute();
+            } else if (result?.kind === 'io-write') {
                 this.#pendingOutput = null;
                 this.#publish();
             } else if (result) this.#acceptMemory(result);
@@ -107,6 +120,7 @@ export class I80386DXBootCPU {
 
     #nextTransfer() {
         if (this.#pendingOutput) return this.#pendingOutput;
+        if (this.#pendingInput) return {kind: 'io-read', address: this.#pendingInput.address, width: 1};
         const memory = this.#memory;
         if (!memory) return {kind: 'code-read', address: this.#codeAddress(this.#bytes.length), width: 1};
 
@@ -131,6 +145,12 @@ export class I80386DXBootCPU {
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}`);
         }
         if (this.#bytes.length < form.length) return;
+
+        if (form.inputPort) {
+            const address = form.inputPort === 'dx' ? this.#cpu.dx : this.#bytes[1];
+            this.#pendingInput = {address};
+            return;
+        }
 
         if (form.kind) {
             const offset = this.#bytes[form.length - 2] | (this.#bytes[form.length - 1] << 8);
@@ -180,6 +200,9 @@ export class I80386DXBootCPU {
         if (this.#memory && this.#memory.accessed !== this.#memory.width) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired operand');
         }
+        if (this.#pendingInput) {
+            throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
+        }
         this.#bytes = [];
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
@@ -210,6 +233,7 @@ export class I80386DXBootCPU {
         this.#status = 'reset';
         this.#bytes = [];
         this.#pendingOutput = null;
+        this.#pendingInput = null;
         this.#memory = null;
         this.#publish();
     }

@@ -1,4 +1,4 @@
-## Byte I/O for the wired 386DX boot CPU — CLAIMED, 2026-12-14
+## Byte I/O for the wired 386DX boot CPU — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-byte-io`. Isolated checkout.
 Base: `feea22da0dc3da467647defa62ba48b929f57d0b`.
@@ -8,6 +8,12 @@ DX addresses and MOV DX, imm16 so the wired CPU can address PC peripherals.
 Prove read sampling, output data lanes, READY# waits and cancellation
 through the digital solver. Keep the memory-board lesson and its port map
 fixed. UART hardware and interrupt delivery are separate work.
+
+Verification: 41 focused tests passed. Before the implementation, both
+solvers rejected the new IN programs at their first unsupported opcode.
+The final tests also check delayed sampling, physical output byte lanes,
+RESET cancellation and a floating data pin. The original PGA ROM, SRAM
+and POST tests still pass. Hosted branch qualification pending.
 
 ## Complete source qualification in explicitly requested full PR CI — DONE CANDIDATE, 2026-12-13
 
