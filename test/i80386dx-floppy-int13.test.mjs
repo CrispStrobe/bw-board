@@ -37,11 +37,11 @@ for (const backend of ['reference', 'compiled']) {
         const result = board.runPhases(32);
         assert.equal(vectorRead, true);
         assert.equal(flagsWrites, 2);
-        assert.deepEqual(acks, [1, 2, 1, 2]);
+        assert.deepEqual(acks, [1, 2, 1, 2, 1, 2]);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.sp, 0x8000);
         assert.equal(result.cpu.softwareInterruptCount, 1);
-        assert.equal(result.cpu.interruptCount, 2);
+        assert.equal(result.cpu.interruptCount, 3);
         assert.equal(result.cpu.lastVector, 0x0e);
         assert.equal(result.cpu.eax, 0x335742d2);
         assert.equal(result.postByte, 0xd2);
@@ -101,7 +101,7 @@ test('compiled: INT 13h returns a missing-sector error through the caller frame'
     assert.equal(result.cpu.eflags & 1, 1);
     assert.equal(result.cpu.sp, 0x8000);
     assert.equal(result.cpu.softwareInterruptCount, 1);
-    assert.equal(result.cpu.interruptCount, 2);
+    assert.equal(result.cpu.interruptCount, 3);
     assert.equal(result.postByte, 4);
     assert.equal(result.isa8237.transferred, 512);
     assert.deepEqual(read(board, 0x8000, 512), new Uint8Array(512));

@@ -1,3 +1,4 @@
+import {chsToLba} from '../src/upd765.js';
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
@@ -75,6 +76,7 @@ if (!process.argv.includes('--experimental')) {
     const floppyStage2 = process.argv.includes('--floppy-stage2');
     const floppyInt13 = process.argv.includes('--floppy-int13');
     const floppyTrack = process.argv.includes('--floppy-int13-track');
+    const floppySeek = process.argv.includes('--floppy-int13-seek');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -86,15 +88,15 @@ if (!process.argv.includes('--experimental')) {
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13 or --floppy-int13-track.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track or --floppy-int13-seek.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
-    else if (floppyStage2 || floppyInt13 || floppyTrack) {
-        runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack, floppyTrack);
+    else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
+        runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -321,8 +323,8 @@ function runFloppyBoot(netBackend, cpuPackage) {
     console.log(JSON.stringify({netBackend, cpuPackage, bootAddress: 0x7c00, marker, ...result}, null, 2));
 }
 
-function runFloppyStage2(netBackend, cpuPackage, int13, trackRead) {
-    const media = createI80386DXFloppyStage2Image({int13, trackRead});
+function runFloppyStage2(netBackend, cpuPackage, int13, trackRead, seekRead) {
+    const media = createI80386DXFloppyStage2Image({int13, trackRead, seekRead});
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true, interrupts: true, com1: true,
         rom: createI80386DXFloppyBootROM({int13}), ...media
@@ -335,12 +337,14 @@ function runFloppyStage2(netBackend, cpuPackage, int13, trackRead) {
     const marker = Array.from({length: 4}, (_, index) => byte(0x500 + index));
     const serial = Buffer.from(board.drainSerial()).toString('ascii');
     assert.deepEqual(memory(0x7c00, 512), media.floppyImage.subarray(0, 512));
-    assert.deepEqual(memory(0x8000, media.floppyImage.length - 512), media.floppyImage.subarray(512));
+    const payloadOffset = seekRead ? chsToLba(media.floppyGeometry, 1, 1, 2) * 512 : 512;
+    const payload = media.floppyImage.subarray(payloadOffset);
+    assert.deepEqual(memory(0x8000, payload.length), payload);
     assert.deepEqual(marker, [0xd2, 0x42, 0x57, 0x33]);
-    assert.equal(result.isa8237.transferred, media.floppyImage.length);
+    assert.equal(result.isa8237.transferred, 512 + payload.length);
     assert.equal(result.isa8237.terminalCounts, 2);
     assert.equal(result.cpu.status, 'halted');
-    assert.equal(result.cpu.interruptCount, 2);
+    assert.equal(result.cpu.interruptCount, int13 ? 3 : 2);
     assert.equal(result.cpu.softwareInterruptCount ?? 0, Number(int13));
     assert.equal(result.cpu.lastVector, 0x0e);
     assert.equal(result.cpu.sp, 0x8000);

@@ -26,46 +26,87 @@ export function assembleWiredInt13() {
         mov al,ah
         mov [0539h],al
         mov ax,cx
-        cmp ax,1
+        mov al,ah
+        mov [053eh],al
+        mov al,cl
+        cmp al,1
         jae check_start
         jmp bad_sector
     check_start:
-        cmp ax,63
+        cmp al,63
         jbe check_track
         jmp bad_sector
     check_track:
         mov [0530h],al
         mov al,[0538h]
         add al,cl
-        dec ax
+        dec al
         cmp al,63
         jbe check_buffer
         jmp bad_sector
     check_buffer:
         mov [053ah],al
         mov ax,es
-        cmp ax,0
-        jz check_offset
+        cmp ax,0fffh
+        jbe check_offset
         jmp bad_buffer
     check_offset:
-        mov ax,bx
+        shl ax,4
+        add ax,bx
+        jnc check_low
+        jmp bad_buffer
+    check_low:
         cmp ax,8000h
         jae check_end
         jmp bad_buffer
     check_end:
+        mov [0544h],ax
         mov al,[0538h]
         xor ah,ah
         shl ax,9
         dec ax
         mov [053ch],ax
-        add ax,bx
-        jnc read_sector
+        add ax,[0544h]
+        jnc seek_cylinder
         jmp bad_buffer
+
+    seek_cylinder:
+        mov dx,03f5h
+        mov al,0fh
+        out dx,al
+        mov al,[0539h]
+        shl al,2
+        out dx,al
+        mov al,[053eh]
+        out dx,al
+        sti
+        hlt
+        cli
+        mov al,8
+        out dx,al
+        in al,dx
+        mov [0542h],al
+        cmp al,80h
+        jne read_pcn
+        jmp bad_seek
+    read_pcn:
+        in al,dx
+        mov [0543h],al
+        cmp al,[053eh]
+        je check_seek_status
+        jmp bad_seek
+    check_seek_status:
+        mov al,[0542h]
+        and al,0fbh
+        cmp al,20h
+        je read_sector
+        jmp bad_seek
+
     read_sector:
         mov al,0
         out 81h,al
         out 0ch,al
-        mov ax,bx
+        mov ax,[0544h]
         out 04h,al
         mov al,ah
         out 04h,al
@@ -84,7 +125,7 @@ export function assembleWiredInt13() {
         mov al,[0539h]
         shl al,2
         out dx,al
-        mov al,0
+        mov al,[053eh]
         out dx,al
         mov al,[0539h]
         out dx,al
@@ -138,6 +179,9 @@ export function assembleWiredInt13() {
         jmp fail
     bad_buffer:
         mov ax,0900h
+        jmp fail
+    bad_seek:
+        mov ax,4000h
     fail:
         mov [0532h],ax
         mov bp,sp
@@ -152,14 +196,16 @@ export function assembleWiredInt13() {
     `, WIRED_INT13_ENTRY);
 }
 
-export function assembleInt13BootSector({count = 1} = {}) {
+export function assembleInt13BootSector({count = 1, cylinder = 0, head = 0, segment = 0, offset = 0x8000} = {}) {
     return assembleRaw(`
         mov al,0b7h
         out 80h,al
+        ${segment ? `mov ax,${segment}
+        mov es,ax` : ''}
         mov ax,${0x200 | count}
-        mov bx,8000h
-        mov cx,2
-        mov dx,0
+        mov bx,${offset}
+        mov cx,${(cylinder << 8) | 2}
+        mov dx,${head << 8}
         stc
         int 13h
         jnc check_signature

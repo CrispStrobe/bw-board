@@ -53,7 +53,7 @@ for (const backend of ['reference', 'compiled']) {
         const result = board.runPhases(24000);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.softwareInterruptCount, 1);
-        assert.equal(result.cpu.interruptCount, 2);
+        assert.equal(result.cpu.interruptCount, 3);
         assert.equal(result.cpu.sp, 0x8000);
         assert.equal(result.isa8237.transferred, 1536);
         assert.equal(result.isa8237.terminalCounts, 2);
@@ -96,7 +96,7 @@ test('compiled: reaching the end of the actual track never reads the next head',
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.cpu.eflags & 1, 1);
     assert.equal(result.postByte, 4);
-    assert.equal(result.cpu.interruptCount, 2);
+    assert.equal(result.cpu.interruptCount, 3);
     assert.equal(result.isa8237.transferred, 1024);
     assert.equal(result.isa8237.terminalCounts, 1);
     assert.deepEqual(read(board, 0x8000, 512), media.floppyImage.subarray(1024, 1536));

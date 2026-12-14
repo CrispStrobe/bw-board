@@ -5,6 +5,10 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
+    [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
+    [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
+    [0x88c8, {length: 2}], // MOV AL, CL
+    [0xfec8, {length: 2}], // DEC AL
     [0x00c8, {length: 2}], // ADD AL, CL
     [0x01d8, {length: 2}], // ADD AX, BX
     [0x30e4, {length: 2}], // XOR AH, AH
@@ -47,7 +51,7 @@ const FORMS = new Map([
     [0x8946, {length: 3, kind: 'memory-write', width: 2, stackOperand: true}],
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
-    [0x8e, {length: 2, movDS: true}], // MOV DS, AX
+    [0x8e, {length: 2, movSegment: true}], // MOV DS or ES, AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
@@ -65,7 +69,7 @@ const FORMS = new Map([
     [0xf4, {length: 1}]  // HLT
 ]);
 
-const MODRM_OPCODES = new Set([0x00, 0x01, 0x30, 0x88, 0x89, 0x8b, 0x8c, 0xd0, 0xd1]);
+const MODRM_OPCODES = new Set([0x00, 0x01, 0x03, 0x30, 0x3a, 0x88, 0x89, 0x8b, 0x8c, 0xd0, 0xd1, 0xfe]);
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -331,8 +335,8 @@ export class I80386DXBootCPU {
         }
         if (this.#bytes.length < form.length) return;
 
-        if (form.movDS && this.#bytes[1] !== 0xd8) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, AX is wired for opcode 0x8e');
+        if (form.movSegment && this.#bytes[1] !== 0xd8 && this.#bytes[1] !== 0xc0) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS or ES, AX is wired for opcode 0x8e');
         }
 
         if (form.softwareInt) {
