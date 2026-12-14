@@ -173,7 +173,9 @@ export class NS16C550 {
                 break;
             case 2:
                 this.fcr = val;
-                if (val & 0x02) { this.rxFifo = []; this._syncIrq(); }   // clear RX FIFO
+                if (val & 0x02) this.rxFifo = []; // clear RX FIFO
+                // A new receive threshold can change IRQ even with the same bytes.
+                this._syncIrq();
                 // bit 2 clears the TX FIFO — instantaneous TX means it is
                 // always already empty.
                 break;

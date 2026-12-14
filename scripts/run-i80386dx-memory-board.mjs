@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DXCOM1EchoROM, createI80386DXMemoryBoard, createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
+    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard,
+    createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
-async function runCOM1(netBackend, cpuPackage) {
+async function runCOM1(netBackend, cpuPackage, interrupts) {
+    const rom = interrupts ? createI80386DXCOM1InterruptROM() : createI80386DXCOM1EchoROM();
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, com1: true, rom: createI80386DXCOM1EchoROM()
+        enabled: true, netBackend, cpuPackage, com1: true, pic: interrupts, interrupts, rom
     });
     board.stepPhase({reset: true});
+    if (interrupts) {
+        const {cpu} = board.runPhases(512);
+        assert.equal(cpu.status, 'halted', 'COM1 IRQ ROM did not reach its receive wait');
+        assert.ok(cpu.eflags & 0x200, 'COM1 IRQ ROM did not enable interrupts');
+    }
     for await (const input of stdin) {
         for (let offset = 0; offset < input.length; offset += 16) {
             const slice = input.subarray(offset, offset + 16);
@@ -16,6 +23,8 @@ async function runCOM1(netBackend, cpuPackage) {
             for (const [index, byte] of slice.entries()) {
                 board.serialIn(byte);
                 let echoed = false;
+                let returned = !interrupts;
+                const previousInterrupts = interrupts ? board.snapshot().cpu.interruptCount : 0;
                 for (let phase = 0; phase < 512; phase++) {
                     const transfer = board.stepPhase();
                     if (transfer?.kind === 'io-write' && transfer.address === 0x3f8) {
@@ -24,10 +33,15 @@ async function runCOM1(netBackend, cpuPackage) {
                         assert.equal(bytes.length, 1);
                         output[index] = bytes[0];
                         echoed = true;
-                        break;
                     }
+                    if (echoed && interrupts) {
+                        const {cpu, pic} = board.snapshot();
+                        returned = cpu.status === 'halted' && cpu.interruptCount === previousInterrupts + 1 && pic.isr === 0;
+                    }
+                    if (echoed && returned) break;
                 }
                 assert.ok(echoed, 'COM1 ROM did not transmit within 512 bus phases');
+                assert.ok(returned, 'COM1 IRQ handler did not return within 512 bus phases');
                 assert.equal(output[index], byte, 'COM1 ROM did not echo the input byte');
             }
             await new Promise((resolve, reject) => {
@@ -46,10 +60,11 @@ if (!process.argv.includes('--experimental')) {
     const com1 = process.argv.includes('--com1');
     const pic = process.argv.includes('--pic');
     const irq = process.argv.includes('--irq');
-    if (Number(com1) + Number(pic) + Number(irq) > 1) {
-        console.error('Choose one of --com1, --pic or --irq.');
+    const com1IRQ = process.argv.includes('--com1-irq');
+    if ([com1, com1IRQ, pic, irq].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic or --irq.');
         process.exitCode = 1;
-    } else if (com1) await runCOM1(netBackend, cpuPackage);
+    } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else runPOST(netBackend, cpuPackage);
 }

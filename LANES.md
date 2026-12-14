@@ -1,3 +1,14 @@
+## Wired 386DX COM1 receive interrupts — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-com1-irq`. Base: `7107cd7`.
+Scope: route a solved UART interrupt on PIC IR4, add the COM1 IRQ echo
+ROM and headless lesson, and keep the UART IRQ line current on FIFO
+threshold changes. No app pins or native source-cut changes.
+
+All 194 focused tests passed. Both solvers covered FIFO bursts, OUT2,
+masked UART sources and loopback, READY# during RBR reads, and a cut
+IR4 wire. Both COM1 CLI routes streamed input before EOF.
+
 ## Real-mode unaligned stack transfers for the wired 386DX — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-unaligned-stack`. Base: `c50e6bf`.

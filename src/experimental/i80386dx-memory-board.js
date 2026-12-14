@@ -80,6 +80,36 @@ export function createI80386DXTimerPollROM() {
     return rom;
 }
 
+export function createI80386DXCOM1InterruptROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xbc, 0x00, 0x80,                   // MOV SP,8000h
+        0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0, // MOV EAX,F0000200h
+        0x66, 0xa3, 0x30, 0x00,             // Set vector 0Ch to F000:0200
+        0xb0, 0x13, 0xe6, 0x20,             // PIC ICW1: single, edge-triggered
+        0xb0, 0x08, 0xe6, 0x21,             // PIC ICW2: vector base 8
+        0xb0, 0x01, 0xe6, 0x21,             // PIC ICW4: explicit EOI
+        0xb0, 0xef, 0xe6, 0x21,             // Unmask IRQ4 only
+        0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
+        0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
+        0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
+        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee, // LCR: 8 data bits, one stop bit
+        0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO, trigger at one byte
+        0xba, 0xfc, 0x03, 0xb0, 0x08, 0xee, // MCR: OUT2 gates the board's IRQ line
+        0xba, 0xf9, 0x03, 0xb0, 0x01, 0xee, // IER: enable receive-data IRQ
+        0xfb, 0xf4, 0xeb, 0xfd              // STI; wait: HLT; JMP wait
+    ], 0x100);
+    rom.set([
+        0xba, 0xfd, 0x03, 0xec,       // drain: Read LSR
+        0xa8, 0x01, 0x74, 0x07,       // Finish when LSR says the FIFO is empty
+        0xba, 0xf8, 0x03, 0xec, 0xee, // Read RBR and echo the byte
+        0xeb, 0xf1,                   // JMP drain
+        0xb0, 0x20, 0xe6, 0x20,       // PIC nonspecific EOI
+        0xcf                          // IRET
+    ], 0x200);
+    return rom;
+}
+
 export function createI80386DXTimerInterruptROM() {
     const rom = createI80386DXBootROM();
     rom.set([
@@ -236,8 +266,9 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
-    const devicePins = {pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {pit: ['out0'], pic: ['int']};
+    const uartIRQ = Boolean(uart && controller);
+    const devicePins = {com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {com1: devicePins.com1, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -254,7 +285,9 @@ export function createI80386DXMemoryBoard({
             wire('control', 'inta_n', 'pic'), wire('pic', 'int', 'cpu', 'intr'));
         wires.push(wire('inputs', 'reset', 'pic'), wire('pic', 'int', 'pic_probe', 'in'));
         for (const pin of PIC_IRQ) {
-            wires.push(pin === 'ir0' && timer ? wire('pit', 'out0', 'pic', pin) : wire('inputs', 'gnd', 'pic', pin));
+            if (pin === 'ir0' && timer) wires.push(wire('pit', 'out0', 'pic', pin));
+            else if (pin === 'ir4' && uartIRQ) wires.push(wire('com1', 'irq', 'pic', pin));
+            else wires.push(wire('inputs', 'gnd', 'pic', pin));
         }
     }
     for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
@@ -319,6 +352,12 @@ export function createI80386DXMemoryBoard({
     let intaBeat = null, wiredVector = null;
     let signals = {posting: false, writingRam: false};
 
+    function driveUARTInterrupt() {
+        // The PC adapter gates IRQ with OUT2. Internal loopback leaves the
+        // physical OUT2 pin inactive even when the MCR shadow bit is set.
+        circuit.drive('com1', {irq: Number(uart.irqAsserted && (uart.mcr & 0x18) === 0x08)});
+    }
+
     function samplePIC() {
         const irq = readBits(PIC_IRQ, pin => circuit.require('pic', pin));
         const rising = irq & ~previousIRQ;
@@ -339,6 +378,7 @@ export function createI80386DXMemoryBoard({
             if (uart && reset) uart.reset();
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
+            if (uartIRQ) driveUARTInterrupt();
             circuit.settle();
             if (timer) {
                 const timerReset = circuit.require('pit', 'reset');
@@ -470,7 +510,12 @@ export function createI80386DXMemoryBoard({
                 timerLevel = circuit.read('pit_probe', 'in');
             }
             if (controller) {
-                if (timer && write && deviceAccess?.device.core === timer) samplePIC();
+                const accessed = deviceAccess?.device.core;
+                if (uartIRQ && accessed === uart) {
+                    driveUARTInterrupt();
+                    circuit.settle();
+                    samplePIC();
+                } else if (timer && write && accessed === timer) samplePIC();
                 circuit.drive('pic', {int: Number(controller.intActive)});
                 circuit.settle();
                 picLevel = circuit.read('pic_probe', 'in');

@@ -123,8 +123,8 @@ The default board uses the original memory and POST circuit.
 
 Use `serialIn(byte)` to inject a received byte after reset and
 `drainSerial()` to retrieve and clear the transmitted bytes. Transmit
-is byte-level, and IRQ4 and serial bit timing are outside this board
-fixture. The optional block is available through the board factory.
+is byte-level. Add the wired PIC to route UART interrupts through IRQ4
+as described below.
 The app has no COM1 lesson or Controller terminal for this board yet.
 
 The headless test runs owned ROM programs on the PGA-132 board in both
@@ -216,3 +216,20 @@ This path covers maskable interrupts with a 16-bit real-mode stack and an
 aligned IVT. Each saved word must fit within SS, and the entry frame
 must fit contiguously within SS. Protected-mode vectors and NMI remain
 separate milestones.
+
+## Optional wired COM1 interrupt lesson
+
+Pass `com1: true`, `pic: true` and `interrupts: true` to route COM1
+through the wired PIC to the CPU. The UART's IRQ output is connected to
+IR4. The board gates it with MCR OUT2, as on the
+[PC serial adapter](https://bitsavers.trailing-edge.com/components/national/_appNotes/AN-0491.pdf#page=4).
+The ROM installs vector 0x0C, enables receive interrupts, and sleeps
+until input arrives. Its handler drains the UART receive FIFO, echoes
+each byte, sends EOI and returns to HLT.
+
+```sh
+printf 'Wired COM1 IRQ\n' | node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --com1-irq
+```
+
+The command waits for IRET before submitting the next byte. The original
+`--com1` command remains the polling lesson.
