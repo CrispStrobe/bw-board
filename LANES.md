@@ -1,3 +1,16 @@
+## Wired 386DX AT 8237 channels 6 and 7 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-channels`. Base: `398d613`.
+Scope: wire individual requests, acknowledgements, terminal count and
+data terminals for word channels 6 and 7. Preserve channel 5 and the
+primary cascade. The secondary provides fixed-priority service, with
+one acknowledged word per grant and isolated AT page latches.
+
+All 334 focused tests passed, with 16 new cases across both solvers.
+The PGA CLI ROM reported POST 0xEF on each word channel with both
+solvers. The fixture still has 64 KiB of SRAM and single transfer mode.
+No Brickwright pin changed.
+
 ## Wired 386DX AT 8237 channel 5 — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-at-dma16`. Base: `964435b`.

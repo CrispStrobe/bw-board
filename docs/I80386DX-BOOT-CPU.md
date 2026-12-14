@@ -348,26 +348,38 @@ The ROM moves four bytes via channel 2, using channel 4 only for bus
 arbitration. A masked channel 4 blocks the primary request. Before a
 grant, software can still change the primary channel's address.
 
-## AT channel 5 word transfers
+## AT channels 5–7 word transfers
 
-With the same AT configuration, channel 5 has its own DREQ5, DACK5#
-and terminal-count connection. Firmware programs the word address
-through C4h, the word count through C6h and the page latch through 8Bh.
-The secondary services channel 4 first when both requests are pending
-at arbitration. Either DMA channel releases the bus after one transfer
-unit. See the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/1502494_PC_AT_Technical_Reference_Mar84.pdf#page=32).
+With the same AT configuration, channels 5–7 each have their own DREQ,
+DACK# and peripheral terminal-count connection. Firmware programs each
+word address, word count and page latch through its own ports.
 
-Use `stageDMA8237(Uint16Array.of(...), {channel: 5})` to write words to
-memory. To read words, pass the desired length and call `dma8237Output(5)`
+| Channel | Address port | Count port | Page port |
+| --- | --- | --- | --- |
+| 5 | C4h | C6h | 8Bh |
+| 6 | C8h | CAh | 89h |
+| 7 | CCh | CEh | 8Ah |
+
+The board uses fixed priority. When requests are pending together at
+arbitration, the secondary services the channel 4 cascade first, then
+channels 5, 6 and 7. Each transfer releases the bus after one unit.
+The low bit of each page latch is stored but has no effect on a word
+address. See the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=24).
+
+Use `stageDMA8237(Uint16Array.of(...), {channel: 6})` to write words to
+memory. To read words, pass the desired length and call `dma8237Output(6)`
 after the transfer. The controller advances the address and decrements the
-count once per word, after the wired READY# acknowledgement. The snapshot
-reports the solved DACK5# and TC levels in `dma16.handshake`.
+count once per word, after the wired READY# acknowledgement. Inspect solved
+DACK# and TC levels in `snapshot().dmaWords[channel].handshake`.
+`snapshot().dma16` remains an alias for the channel 5 snapshot.
 
 ```sh
-node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16=6
 ```
 
-The ROM moves two words to byte addresses 0502h and 0504h, reads them back
-as EAX `0x89ABCDEF`, and reports POST `0xEF`. The fixture covers single,
-incrementing transfers within its 64 KiB SRAM at page zero. Channels 6
-and 7 and full ISA electrical timing remain separate work.
+Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
+byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
+and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
+channel 5. The fixture covers single, incrementing transfers within its
+64 KiB SRAM. Block and demand modes, additional SRAM pages, and full
+ISA electrical timing remain separate work.

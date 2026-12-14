@@ -1,9 +1,9 @@
 import {I8237} from '../i8237.js';
 import {CircuitFault} from './digital-circuit.js';
 
-const pagePort = (core, port) => ({
-    read: () => core.readPage(port),
-    write: (_, value) => core.writePage(port, value),
+const pagePort = (core, mapPort) => ({
+    read: register => core.readPage(mapPort(register)),
+    write: (register, value) => core.writePage(mapPort(register), value),
     getState: () => core.getState(),
     setState: state => core.setState(state)
 });
@@ -14,17 +14,24 @@ export class Wired386DX8237 {
     #moved = 0;
     #terminalCounts = 0;
 
-    constructor({core = new I8237(), channel = 2, width = 1, page = 0x81} = {}) {
+    constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel} = {}) {
         this.core = core;
         this.channel = channel;
         this.width = width;
-        this.preview = new I8237();
-        this.page = pagePort(core, page);
-        this.pagePreview = pagePort(this.preview, page);
+        this.systemChannel = systemChannel;
+        if (width === 1) {
+            this.preview = new I8237();
+            this.page = pagePort(core, () => 0x81);
+            this.pagePreview = pagePort(this.preview, () => 0x81);
+        }
     }
 
     reset() {
         this.core.reset();
+        this.resetStream();
+    }
+
+    resetStream() {
         this.#peripheral = null;
         this.#moved = 0;
         this.#terminalCounts = 0;
@@ -111,7 +118,7 @@ export class Wired386DX8237 {
 
     inspect() {
         const state = this.core.getState();
-        return {[this.width === 1 ? 'channel2' : 'channel5']: {...state.channels[this.channel]}, status: state.status,
+        return {[`channel${this.systemChannel}`]: {...state.channels[this.channel]}, status: state.status,
             transferred: this.#moved, terminalCounts: this.#terminalCounts, requesting: this.requesting};
     }
 }
@@ -123,25 +130,55 @@ const spacedPort = core => ({
     setState: state => core.setState(state)
 });
 
-/** The secondary 8237 serves the primary cascade and the word peripheral. */
+// Board ports 89h, 8Ah and 8Bh map to the XT-style core slots for
+// internal channels 2, 3 and 1, respectively. Port 88h is not connected.
+const SECONDARY_PAGE_SLOTS = [undefined, 0x81, 0x82, 0x83];
+const secondaryPageSlot = register => SECONDARY_PAGE_SLOTS[register];
+
+/** The secondary 8237 serves channel 4 cascade and word channels 5–7. */
 export class Wired386DX8237Cascade {
     #core = new I8237();
+    #preview = new I8237();
     port = spacedPort(this.#core);
-    preview = spacedPort(new I8237());
-    // The core's channel 1 page slot is 0x83. The board maps AT port 0x8B to it.
-    word = new Wired386DX8237({core: this.#core, channel: 1, width: 2, page: 0x83});
+    preview = spacedPort(this.#preview);
+    page = pagePort(this.#core, secondaryPageSlot);
+    pagePreview = pagePort(this.#preview, secondaryPageSlot);
+    words = new Map([5, 6, 7].map(systemChannel => [systemChannel,
+        new Wired386DX8237({core: this.#core, channel: systemChannel - 4, width: 2, systemChannel})]));
 
-    reset() { this.word.reset(); }
+    reset() {
+        this.#core.reset();
+        for (const word of this.words.values()) word.resetStream();
+    }
+
+    get requesting() {
+        for (const word of this.words.values()) if (word.requesting) return true;
+        return false;
+    }
+
+    get pendingWord() {
+        const channel = this.#core.pendingChannel();
+        return channel ? this.words.get(channel.n + 4) : undefined;
+    }
+
+    validatePage(_, write, value) {
+        // A16 comes from the word address counter, so bit 0 of the page latch
+        // does not contribute to the AT physical address.
+        if (write && (value & 0xfe)) throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'only SRAM page zero is wired');
+    }
 
     validate(port, write, value) {
         const register = port >>> 1;
-        if ((port & 1) || (register < 8 && register !== 2 && register !== 3)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_PORT', 'secondary DMA exposes even control and channel 5 ports only');
+        if ((port & 1) || register < 2) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_PORT', 'secondary DMA exposes even control and word-channel ports only');
         }
         if (!write) return;
-        const supported = {8: [0, 4], 9: [0], 10: [0, 1, 4, 5], 11: [0xc0, 0x45, 0x49], 14: [], 15: [0x0c, 0x0d, 0x0e, 0x0f]};
-        if (Object.hasOwn(supported, register) && !supported[register].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and channel 5 single mode');
+        const supported = {
+            8: [0, 4], 9: [0], 11: [0xc0, 0x45, 0x46, 0x47, 0x49, 0x4a, 0x4b], 14: []
+        };
+        if ((register === 10 && value > 7) || (register === 15 && value > 15) ||
+            (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and word channels in single mode');
         }
     }
 
