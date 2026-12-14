@@ -144,6 +144,34 @@ Local qualification: 105 tests passed across the wired 386DX and existing
 clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
 READY# waits, count latching and reset.
 
+## Pico 2 GPIO timing follow-through — CLAIMED, 2026-12-14
+
+Owner: Codex Brickwright native application integration, agent cpc_census.
+Branch: `integrate/pico2-gpio-followthrough-20261214`.
+Narrow base: `a643280a8ba34fa4de97b4fec6cdaa80433281be`; current master
+`35b3c313ad8406a719d147b4b07a53b22dc2c029` already contains that base.
+The previous reconciliation landed through PR #880 after all five CI
+jobs and Harris qualification passed.
+
+Scope: merge the original unchanged descendants
+`5a484bf669734f84215cc0ddf43b173363aa7142` and
+`86cb7bee1eca44b2f67d2e6fc57d9b48735eff75` from
+`feat/pico2-wired-circuit` onto the narrow base, preserving their ancestry.
+Only `src/debug-target-factory.js` and `src/labwired-adapter.js` change
+at runtime: Pico 2 I2C output-latch readback and keypad/SPI GPIO feedback.
+Own the focused regression coverage, bounded raw evidence under
+`docs/receipts/2026-12-14-pico2-gpio-followthrough/`, and this entry.
+No CPU, solver, wired interrupt, COM1, workflow-policy or app changes.
+The separate `integrate/wired-386dx-irq-pico2` branch is acknowledged;
+its unrelated interrupt work remains with its existing owner.
+
+Qualification: retain the existing 78 actual Pico 2 peripheral scenarios;
+execute the 20 new GPIO/motor routes and 75 scenarios from Brickwright
+`835933d83a931ed125563bf729475b1c89c7cde0` with their original assertions,
+plus meaningful rollback controls and adjacent contracts. Preserve the
+narrow downstream identity separately from the master merge. Current
+mandatory full CI and Harris must pass before landing.
+
 ## Pico 2 GPIO and native application supplier reconciliation — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex Brickwright native application integration, agent cpc_census.
