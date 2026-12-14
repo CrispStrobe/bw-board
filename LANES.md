@@ -1,3 +1,16 @@
+## Wired 386DX primary 8237 channel 2 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237`. Base: `e5bf7c8`.
+Scope: attach the existing I8237 model to the CPU port bus, accept
+single-mode channel 2 requests from a wired byte peripheral, and commit
+DMA counts only on completed SRAM transactions. Keep the existing
+programmatic DMA route, native release pins, and app source cut intact.
+
+All 284 focused tests passed. Both solvers exercised single-byte grants,
+both directions, terminal count, READY# holds, grounded DREQ, SRAM page
+wrap, and refused modes. The compiled PGA CLI transferred four bytes,
+saw terminal count once, released HLDA, and reported POST 0xEF.
+
 ## Wired 386DX DMA transfers through shared SRAM — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-dma`. Base: `b3908b1`.

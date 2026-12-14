@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DX8237ROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -64,13 +64,15 @@ if (!process.argv.includes('--experimental')) {
     const nmi = process.argv.includes('--nmi');
     const hold = process.argv.includes('--hold');
     const dma = process.argv.includes('--dma');
-    if ([com1, com1IRQ, pic, irq, nmi, hold, dma].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold or --dma.');
+    const isa8237 = process.argv.includes('--8237');
+    if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma or --8237.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
+    else if (isa8237) run8237(netBackend, cpuPackage);
     else runPOST(netBackend, cpuPackage, hold);
 }
 
@@ -145,6 +147,22 @@ function runDMA(netBackend, cpuPackage) {
     const result = board.runPhases(256);
     assert.equal(result.dma.readValue, 0x89abcdef);
     assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.hlda, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function run8237(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, isa8237: true, rom: createI80386DX8237ROM()
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint8Array.of(0xef, 0xcd, 0xab, 0x89)));
+    const result = board.runPhases(850);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0x89abcdef);
+    assert.equal(result.postByte, 0xef);
+    assert.equal(result.isa8237.transferred, 4);
+    assert.equal(result.isa8237.terminalCounts, 1);
     assert.equal(result.hlda, 0);
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }

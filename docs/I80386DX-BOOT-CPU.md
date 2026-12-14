@@ -292,5 +292,31 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --dma
 
 The ROM loads the DMA-written value and reports POST `0xEF`. The
 requester then reads the same value back while the CPU remains halted.
-This is a programmed bus-master fixture. An 8237 ISA DMA controller,
-its peripherals and channel programming have their own roadmap scope.
+This mode is a programmed bus-master fixture. The 8237 lesson below
+adds CPU-programmed channel registers and a peripheral request line.
+
+## Optional wired 8237 channel 2 lesson
+
+Pass `isa8237: true` to connect the primary 8237 control registers and
+the channel 2 page register to the I/O bus. The board supports channel 2
+single, incrementing, byte transfers in SRAM page zero. The test
+peripheral requests service through a wired DREQ2 net. Each byte runs
+through HOLD/HLDA and the existing SRAM READY# path. After an
+acknowledged beat, the shared I8237 model updates the address, count, and
+terminal-count status. The bus is released between bytes.
+
+Use `stageDMA8237(Uint8Array.of(...))` to attach bytes for a memory write
+or `stageDMA8237(length)` to receive bytes from memory. Read the latter
+through `dma8237Output()`. Terminal count ends the staged stream.
+The fixture exposes DREQ2 and the controller's terminal-count status.
+Physical DACK/TC waveforms, additional channels, auto-initialization,
+and the cascaded AT controller remain outside this subset. See the
+[Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --8237
+```
+
+The ROM programs channel 2 for four bytes, waits for terminal count,
+and reads the value via the CPU bus. POST is `0xEF` and EAX is
+`0x89ABCDEF`.
