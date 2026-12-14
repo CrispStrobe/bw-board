@@ -11,9 +11,11 @@ memory buffer to fall back to.
 
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
-`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, direct
-`MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
-immediate or DX port, `TEST AL, imm8`, short `JZ` and `JMP`, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
+`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX` or `MOV ES, AX`,
+direct `MOV` between AL/AX/EAX and a 16-bit memory offset, byte IN and OUT with an
+immediate or DX port, `TEST AL, imm8`, `CMP AX, imm16`, short `JZ`, `JNZ` and `JMP`, and `HLT`.
+The operand-size prefix is admitted only on the listed EAX moves.
+An SS override selects the stack segment for an admitted memory operand.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
 
@@ -41,9 +43,9 @@ another reset.
 ## Reusable board and headless lesson
 
 [`createI80386DXMemoryBoard`](../src/experimental/i80386dx-memory-board.js)
-constructs the ideal digital topology with four 62256 SRAMs and four
-read-only 28c256 EEPROM models. It maps SRAM from `0x0000` to `0xFFFF`,
-ROM from `0xFFFF0000` to `0xFFFFFFFF`, and the default ROM alias from
+constructs an ideal digital topology with four 62256 SRAMs and four
+read-only 28c256 EEPROM models by default. It maps the default SRAM from
+`0x0000` to `0xFFFF`, ROM from `0xFFFF0000` to `0xFFFFFFFF`, and the default ROM alias from
 `0xF0000` to `0xFFFFF`. The decoder selects byte lanes for writes.
 The phase controller derives acknowledgement from ADS#, drives READY#,
 and pulses the SRAM write-enable line before the CPU retires the bus
@@ -88,8 +90,11 @@ document 231630-011, SHA-256
 
 Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
 level. The memory-board circuit refuses wires on NC positions and the
-package requires a driven CLK2. HLDA and LOCK# stay inactive. HOLD,
-interrupt, pipelining and coprocessor requests are refused on this subset.
+package requires a driven CLK2. The optional bus-hold lesson enables
+HOLD and HLDA. LOCK# is asserted during the interrupt-acknowledge pair.
+Address pipelining and coprocessor requests are refused on this subset.
+The CPU accepts maskable interrupts only with the optional wired PIC
+interrupt path.
 The caller still defines the simulated phase boundaries. A connected
 CLK2 establishes a defined input level here. Clock edges, reset latency,
 the Circuit Editor palette and graphics remain separate milestones.
@@ -120,8 +125,8 @@ The default board uses the original memory and POST circuit.
 
 Use `serialIn(byte)` to inject a received byte after reset and
 `drainSerial()` to retrieve and clear the transmitted bytes. Transmit
-is byte-level, and IRQ4 and serial bit timing are outside this board
-fixture. The optional block is available through the board factory.
+is byte-level. Add the wired PIC to route UART interrupts through IRQ4
+as described below.
 The app has no COM1 lesson or Controller terminal for this board yet.
 
 The headless test runs owned ROM programs on the PGA-132 board in both
@@ -150,3 +155,424 @@ The CLI sends each input byte only after the previous byte has been
 echoed, so even input larger than the UART's FIFO is echoed in order.
 Without `--com1`, the command runs the original SRAM/POST lesson and
 prints its JSON receipt.
+
+## Optional wired 8254 counter
+
+Pass `pit: true` to install counter 0 at I/O port `0x40` and its control
+register at `0x43`. This model admits binary modes 0, 2 and 3. The board
+routes byte selects, address, direction and data through the net solver.
+Register accesses commit on READY# acknowledgement. The other channels and
+8254 read-back commands are outside this board profile.
+
+The board supplies an ideal clock with a four-phase half period. Its
+CLK0 wire feeds the counter, which advances on falling edges even during
+CPU wait states or when stepping phases after HLT. GATE0 is wired high
+and OUT0 goes to an explicit probe. Inspect the solved probe and clock
+levels through `snapshot().pit` and use `editWires` to change those
+connections. Mode 2 holds OUT0 low until the next falling edge. This
+profile exposes the waveform for inspection. Add the wired PIC options
+below to route the waveform to an interrupt input.
+
+```sh
+node --test test/i80386dx-pit.test.mjs
+```
+
+## Optional wired 8259 poll lesson
+
+Pass `pic: true` to install a single 8259 command port at `0x20`
+and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
+IR0 by default. The other IRQ inputs are grounded. The PIC latches a
+rising edge, retains masked requests, exposes INT through a probe, and
+supports fixed priority with explicit EOI. The polling lesson keeps INTR idle and services the request by issuing
+OCW3 and reading the poll word.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --pic
+```
+
+The ROM writes the IRQ0 poll word `0x80` to the POST latch, sends EOI and
+halts. The JSON includes the solved timer and interrupt levels, PIC
+request and in-service bits, and the interrupt mask. Changing the IRQ
+wire to another input changes the IRQ number in the poll word.
+
+## Optional wired CPU interrupt lesson
+
+Pass `interrupts: true` together with `pic: true` and `pit: true` to wire
+PIC INT to 386DX INTR and route the decoded INTA# strobe back to the PIC.
+The CPU samples maskable INTR at an instruction boundary with IF set and
+observes the STI delay. An accepted interrupt wakes HLT. The two
+acknowledge cycles yield the vector, followed by a wired IVT read and
+writes for the three saved stack words. A word spanning two physical bus
+words is split across two acknowledgements. Real-mode IRET reads the
+saved frame over the same SRAM bus and wraps the 16-bit stack pointer
+between saved words.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --irq
+```
+
+The ROM installs vector 8 in SRAM, starts the PIT, and sleeps. Its
+handler writes a RAM marker, sends EOI and returns. The interrupted
+program reads the marker, reports POST `0x86` and halts with SP restored.
+This path covers maskable interrupts with a 16-bit real-mode stack and an
+aligned IVT. Each saved word must fit within SS, and the entry frame
+must fit contiguously within SS. Protected-mode vectors remain a
+separate milestone.
+
+## Optional wired COM1 interrupt lesson
+
+Pass `com1: true`, `pic: true` and `interrupts: true` to route COM1
+through the wired PIC to the CPU. The UART's IRQ output is connected to
+IR4. The board gates it with MCR OUT2, as on the
+[PC serial adapter](https://bitsavers.trailing-edge.com/components/national/_appNotes/AN-0491.pdf#page=4).
+The ROM installs vector 0x0C, enables receive interrupts, and sleeps
+until input arrives. Its handler drains the UART receive FIFO, echoes
+each byte, sends EOI and returns to HLT.
+
+```sh
+printf 'Wired COM1 IRQ\n' | node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --com1-irq
+```
+
+The command waits for IRET before submitting the next byte. The original
+`--com1` command remains the polling lesson.
+
+## Optional wired non-maskable interrupt lesson
+
+Pass `nmi: true` to connect a virtual switch to the CPU NMI terminal.
+Use `stepPhase({nmiLevel: true})` to drive the switch high and a
+subsequent phase with `nmiLevel: false` to release it. RESET drives the
+switch low and clears latched requests.
+
+The CPU accepts a low-to-high transition at an instruction boundary even
+with IF clear. It fetches vector 2 directly from the IVT. One additional
+edge can be retained during service and dispatched after IRET. These are
+logical phase transitions rather than minimum CLK2 pulse-width checks.
+See section 5.2.9.3 of the
+[Intel386 DX datasheet](https://files.tholin.dev/Public/Datasheets/CPUs/80386.pdf#page=66).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --nmi
+```
+
+The ROM sleeps after CLI, reports POST `0x02` from its handler, and
+returns to HLT with SP restored.
+
+## Optional wired bus-hold lesson
+
+Pass `hold: true` to connect a HOLD switch and an HLDA probe. Use
+`stepPhase({holdLevel: true})` to request the bus and a phase with
+`holdLevel: false` to release it. `snapshot().hlda` reports the
+solved probe level.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --hold
+```
+
+The lesson holds the bus through 16 phases before the first fetch,
+then releases it and runs the normal SRAM/POST ROM.
+
+## Optional wired DMA SRAM lesson
+
+Pass `dma: true` to attach a second bus master to the same address,
+data, and control nets as the CPU. Call
+`requestDMA({kind: 'memory-write', address: 0x503, width: 4, value: 0x89abcdef})`
+or supply `kind: 'memory-read'` to read. A request can cover one to four
+bytes within the installed SRAM. The requester drives HOLD and waits for
+wired HLDA before driving its first transfer. A second request is
+refused while the first is pending.
+
+Transfers use the SRAM decoder, byte enables and READY# handshake.
+Unaligned requests split at a physical word boundary. Reset cancels
+unacknowledged bytes and preserves committed SRAM writes. Read
+`snapshot().dma` for `status`, the number of completed bytes and, for
+reads, the little-endian `readValue`. Only DMA phase receipts add
+`master: 'dma'`.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --dma
+```
+
+The ROM loads the DMA-written value and reports POST `0xEF`. The
+requester then reads the same value back while the CPU remains halted.
+This mode is a programmed bus-master fixture. The 8237 lesson below
+adds CPU-programmed channel registers and a peripheral request line.
+
+## Optional wired 8237 channel 2 lesson
+
+Pass `isa8237: true` to connect the primary 8237 control registers and
+the channel 2 page register to the I/O bus. The board supports channel 2
+incrementing byte transfers. The default SRAM occupies page zero. The test
+peripheral requests service through a wired DREQ2 net. Each byte runs
+through HOLD/HLDA and the existing SRAM READY# path. The peripheral
+receives DACK2# and drives the selected data lane for a write, or samples
+its own data terminals for a read. After an acknowledged beat, the
+shared I8237 model updates the address and count. In single mode the
+bus is released between bytes.
+
+Use `stageDMA8237(Uint8Array.of(...))` to attach bytes for a memory write
+or `stageDMA8237(length)` to receive bytes from memory. Read the latter
+through `dma8237Output()`. Active-high TC reaches the peripheral on the
+last acknowledged byte and ends the staged stream. A cut TC wire leaves
+the controller's terminal count visible while the peripheral can still
+assert DREQ. The solved peripheral levels are available in
+`snapshot().isa8237.handshake`.
+
+The fixture models logical bus phases and an ideal byte-lane adapter.
+Additional data channels, auto-initialization and full ISA timing
+remain separate. The optional AT cascade is covered below. See the
+[Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
+and the [PIIX4 ISA signal reference](https://macdat.net/files/pdf/mitac/service_manuals/5031.pdf#page=23).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --8237
+```
+
+The ROM programs channel 2 for four bytes, waits for terminal count,
+and reads the value via the CPU bus. POST is `0xEF` and EAX is
+`0x89ABCDEF`.
+
+## Optional AT DMA cascade
+
+Pass `atDMA: true` to route primary DMA requests through the secondary
+8237 on AT channel 4. Firmware sets cascade mode through port `0xD6`
+and unmasks the channel through `0xD4`. Primary HRQ feeds the secondary
+DREQ input. The secondary requests HOLD and returns the CPU's grant to
+the primary through DACK4#. The primary controller then transfers the
+channel 2 byte through the existing SRAM path. See the
+[Intel cascade description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
+and the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=125).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma
+```
+
+The ROM moves four bytes via channel 2, using channel 4 only for bus
+arbitration. A masked channel 4 blocks the primary request. Before a
+grant, software can still change the primary channel's address.
+
+## AT channels 5–7 word transfers
+
+With the same AT configuration, channels 5–7 each have their own DREQ,
+DACK# and peripheral terminal-count connection. Firmware programs each
+word address, word count and page latch through its own ports.
+
+| Channel | Address port | Count port | Page port |
+| --- | --- | --- | --- |
+| 5 | C4h | C6h | 8Bh |
+| 6 | C8h | CAh | 89h |
+| 7 | CCh | CEh | 8Ah |
+
+The board uses fixed priority. When requests are pending together at
+arbitration, the secondary services the channel 4 cascade first, then
+channels 5, 6 and 7. In single mode the bus is released after each word.
+The low bit of each page latch is stored but has no effect on a word
+address. See the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=24).
+
+Use `stageDMA8237(Uint16Array.of(...), {channel: 6})` to write words to
+memory. To read words, pass the desired length and call `dma8237Output(6)`
+after the transfer. The controller advances the address and decrements the
+count once per word, after the wired READY# acknowledgement. Inspect solved
+DACK# and TC levels in `snapshot().dmaWords[channel].handshake`.
+`snapshot().dma16` remains an alias for the channel 5 snapshot.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16=6
+```
+
+Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
+byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
+and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
+channel 5. The fixture covers incrementing transfers within installed SRAM.
+
+## Expanded SRAM and DMA page wrapping
+
+Set `sramBytes: 0x20000` to use the full 128 KiB across the four 62256
+chips. CPU bus address A16 now connects to each SRAM's A14 input.
+Set `sramBytes: 0x40000` to add four more 62256 chips for 256 KiB. A17
+selects the second group of byte lanes through the address decoder.
+The default 64 KiB topology keeps the original connections.
+
+The primary DMA counter wraps within a 64 KiB page. The secondary
+counts words, can cross the 64 KiB midpoint, and wraps within a 128 KiB
+page without changing the page latch. DMA page programming beyond the
+installed SRAM raises a fault. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-wrap
+```
+
+The ROM programs channel 6 at the end of the upper 128 KiB page. The
+first word reaches `0x3FFFE` and the second wraps to `0x20000`. The
+CPU reads both through the wired bus and reports POST bytes `0xEF`,
+then `0xAB`.
+
+## Demand and block transfers
+
+Primary channel 2 and secondary word channels 5–7 accept single, demand,
+and block modes. In demand mode the controller holds the grant while the
+wired DREQ stays asserted. A falling DREQ allows the in-flight unit to
+complete, then releases the CPU bus while saving the address and count.
+Reasserting DREQ resumes that transfer. In block mode DREQ starts the
+transfer and the grant stays with that channel through terminal count
+even if DREQ drops. A higher-priority request waits for the current grant
+to end. See the [Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5).
+
+Use `setDMA8237Request(channel, false)` to pause a staged peripheral's DREQ
+and `setDMA8237Request(channel, true)` to resume it. A completed buffer
+automatically drops DREQ. If a block consumes its buffer before terminal
+count, the board reports `DMA_PERIPHERAL_UNDERRUN` before an unstaged unit
+can reach SRAM. Reset releases the bus and leaves acknowledged writes intact.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16=6 --dma-mode=block
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma --dma-mode=demand
+```
+
+The ROMs complete the same SRAM round-trip in all three modes.
+
+## External end of process and auto-initialization
+
+The primary and secondary controllers each have a wired, active-low
+external EOP input. Use `setDMA8237EOP('primary', true)` or
+`setDMA8237EOP('secondary', true)` to assert the corresponding fixture
+input. Pass `false` to release it. An input pulse sampled during a transfer
+stays pending through a READY# wait. The acknowledged unit completes,
+the controller sets the channel's completion status and releases the
+grant, and the fixture discards the untransferred part of that buffer.
+
+Set bit 4 of the channel's mode register to enable auto-initialization.
+On natural terminal count or external EOP, the controller reloads the
+base address and count and leaves its channel unmasked. A fresh staged
+buffer can request service again without CPU register writes. The
+diagnostics count natural terminal counts and external ends separately.
+See the [Intel 8237A EOP pin description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=3)
+and [auto-initialize description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=6).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-eop
+```
+
+The ROM configures channel 6 for auto-initializing block DMA. The CLI
+pulses EOP during a READY# wait and checks that only the first word was
+transferred. It then stages a new buffer and checks both SRAM words.
+The fixture exposes separate logical external EOP input and peripheral
+TC outputs. The shared bidirectional electrical pin and full ISA
+timing remain separate work.
+
+## Floppy sector read through channel 2
+
+Pass `floppy: true` to connect a read-only diskette controller to the
+primary 8237 on channel 2. Mount a raw image as `floppyImage`, a
+`Uint8Array`, with optional `floppyGeometry` in the same format as
+the uPD765 core. The board copies the image. Without media the controller
+reports a failed READ DATA result to firmware. Use `atDMA: true` to
+send the floppy request through the secondary channel 4 cascade.
+
+The ROM writes the digital output register at 3F2h, uses the status
+register at 3F4h, and sends commands and reads results at 3F5h.
+The controller asserts DREQ2, drives the selected data lane under
+DACK2#, and advances the sector only after the SRAM cycle reaches READY#.
+The FDC receives terminal count through its own wire. With `pic: true`
+its IRQ6 output is wired to the PIC. See the [IBM AT diskette adapter interface](https://minuszerodegrees.net/oa/OA%20-%20IBM%20PC%20AT%20Fixed%20Disk%20and%20Diskette%20Drive%20Adapter.pdf#page=40).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy
+```
+
+The ROM reads 512 generated bytes into SRAM at `0x0600`, saves the
+seven controller result bytes at `0x0510`, and stores the PIC IRQ6
+poll result `0x86` at `0x0518`. The CLI verifies the whole sector and
+POST `0x5A`. Controller setup and DMA READ DATA are supported. Disk
+writes, PIO sector transfers and drive timing remain separate work.
+
+## Boot an authored diskette sector
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-boot
+```
+
+The reset ROM programs DMA to load the first diskette sector from CHS
+0/0/1 into SRAM at `0000:7C00`, the conventional PC bootstrap address.
+It waits for IRQ6, accepts vector `0x0E` through the two wired INTA#
+cycles, sends PIC EOI and returns through IRET. It then reads the floppy
+result, verifies DMA terminal count, and requires the fixture's `55 AA`
+signature before jumping to the sector. See the [System BIOS bootstrap reference](https://bitsavers.org/pdf/ibm/pc/ps2/bios/System_BIOS_for_IBM_PC_XT_AT_Computers_and_Compatibles_198908.pdf#page=141).
+
+The authored sector copies its own marker into low SRAM and writes
+`0xB7` to POST. An invalid signature reports `0xE1`. A successful
+floppy result with unfinished DMA reports `0xE2`. A diskette error
+reports its failed ST0 byte. The example uses an owned ROM and payload.
+General PC BIOS services and DOS boot remain separate work.
+
+## Two-stage diskette bootstrap
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-stage2
+```
+
+The same reset ROM boots sector 1 at `0000:7C00`. Code in that sector
+reprograms channel 2 to read CHS 0/0/2 into `0000:8000`, waits for a new
+wired IRQ6, and checks the new floppy result, DMA terminal count and
+loaded signature. This uses the controller's READ DATA command and DMA
+registers directly. See the [uPD765 programming reference](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
+
+The second sector prints `Stage 2` through COM1 and reports POST
+`0xD2`. The CLI checks both 512-byte SRAM copies, two DMA terminal
+counts, both IRQ6 deliveries, and the serial text. A missing second
+sector reports the controller's diskette error. A corrupt second
+signature reports `0xE1` before jumping. BIOS `INT 13h` services and
+general-purpose disk boot remain separate work.
+
+## BIOS-style INT 13h disk read
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13
+```
+
+This variant installs an owned disk service in IVT vector `0x13`. The
+first sector calls `INT 13h` with AH=02h and AL=1. The adapter runs the
+software interrupt through the wired IVT and stack without issuing a
+PIC acknowledge. The ROM programs the floppy DMA, waits for the real
+IRQ6, then edits the saved carry flag and returns through IRET. The
+call follows the CHS read register and carry conventions for its
+supported requests. See [Ralf Brown's INT 13h read entry](https://delorie.com/djgpp/doc/rbinter/id/13/6.html).
+
+The service reads 1–63 contiguous 512-byte sectors from either head
+of drive A. It takes the cylinder from CH and explicitly issues SEEK.
+The ROM waits for IRQ6, issues SENSE INTERRUPT STATUS, and verifies both
+ST0 and the reported cylinder before programming DMA. The requested
+range must stay within the addressed track.
+[Floppy controller SEEK and SENSE commands](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
+
+The service uses the bootstrap's zero SS for its scratch area and leaves
+the caller's DS and data intact. The physical range computed from ES:BX
+must fit entirely within `8000h–FFFFh`.
+The last byte may be at FFFFh, including for different segment:offset
+pairs representing the same address. On success it returns the sector
+count in AL with AH and carry clear. Invalid commands, sector errors,
+invalid DMA buffers, and failed seeks set carry and return AH=01h,
+04h, 09h, or 40h respectively.
+
+If a read runs beyond the actual end of the track, the controller
+reports an error and leaves any already acknowledged sectors in SRAM.
+The READ DATA command does not select the next head automatically.
+AL is zero on this fixture's error return.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-track
+```
+
+The ROM loads the first floppy sector. Its loader requests sectors 2
+and 3 together through INT 13h, and the second-stage code reads a marker
+from sector 3. The CLI verifies all three sectors across two DMA
+services. The second stage prints `Stage 2` and reports POST `0xD2`.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-seek
+```
+
+This image places the second-stage code and data on cylinder 1,
+head 1. Its loader requests sectors 2 and 3 into ES:BX=`0800:0000`.
+The CLI checks the three IRQ6 deliveries for the boot read, seek and
+second read, and verifies both SRAM buffers against the image.
+Additional BIOS services and DOS boot remain separate work.

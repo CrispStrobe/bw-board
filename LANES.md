@@ -9,7 +9,7 @@ protection. Cover readback, write protection and invalid requests
 on the wired board. Keep the two supplier branches and the app
 pins fixed.
 
-## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
+## Preserve the caller data segment during wired INT 13h reads — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
 plus current Board master `894fcc63`. Scope: wire SS overrides for
@@ -18,6 +18,336 @@ accesses to SS, and prove that callers with nonzero DS retain their
 data and receive the BIOS result. Verify both circuit solvers and the
 existing INT 13h, DMA, COM1 and memory suites. Keep the existing
 multi-sector candidate, shared 386 core, and Brickwright pins intact.
+
+The current Board master and original cylinder-seek candidate
+`5d36f1ff` are both in the ancestry. The original implementation
+overwrote the caller's marker and faulted when DS was unmapped.
+The new tests exercise both solvers, carry on refusal, and a
+cylinder seek with separate nonzero DS and ES. All 343 tests in
+the wired 386DX suite passed, including the seven new cases.
+The compiled PGA CLI exercised the seek image through three IRQ6
+deliveries, 1,536 DMA bytes, POST D2h and Stage 2 output on COM1.
+
+## Wired 386DX BIOS cylinder seeks — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-seek`. Base: `237fbff6`.
+Scope: INT 13h uses CH and DH, issues SEEK and verifies SENSE INTERRUPT
+STATUS on IRQ6 before programming DMA. The caller's ES:BX is translated
+to a physical address and checked against the installed 64 KiB fixture.
+The seek demo boots from cylinder 0 and loads its payload from cylinder 1,
+head 1, sectors 2 and 3.
+
+All 482 focused tests passed. Five new cases cover cylinder and head
+selection, a nonzero ES, an
+out-of-range seek, DMA page rejection and two calls that move the head
+back to cylinder 0. No Brickwright pin changed.
+
+## Wired 386DX multi-sector INT 13h reads — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-track`. Base: `7292a8a7`.
+Scope: INT 13h AH=02h programs one 8237 count for up to 63 contiguous
+sectors on a single track, with head 0 or 1. The ROM rejects a buffer
+whose last byte would exceed FFFFh. The controller reports an error
+at the physical end of the addressed track, even after a partial read.
+
+All 477 focused tests passed. Five new tests cover the boot payload,
+head 1, the exact page edge,
+a page crossing, and the track-end guard. The authored loader reads
+sectors 2 and 3 together and proves the last sector by reading its
+marker. No Brickwright pin changed.
+
+## Wired 386DX BIOS INT 13h disk read — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13`. Base: `9914ae13`.
+Scope: the authored ROM exposes AH=02h for one floppy sector on drive A
+from the first head and cylinder into the fixture's upper 32 KiB.
+The CPU reads the software interrupt vector from wired SRAM and pushes
+the real-mode frame. The ROM programs DMA, accepts IRQ6, and returns
+status via AH and the carry bit in the saved FLAGS word.
+
+All 472 focused tests passed. Six new cases cover the IVT access,
+physical IRQ6 and software frame,
+caller-selected sector and buffer, a missing sector, unsupported
+service, and a DMA page crossing. General BIOS and Brickwright integration
+remain separate work.
+
+## Wired 386DX diskette second-stage boot — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-stage2`. Base: `b9ca9814`.
+Scope: the authored first-sector code at 0000:7C00 programs a second
+DMA transfer to 0000:8000, waits for a new IRQ6, and checks the result,
+terminal count, and signature before far jumping. The second stage
+writes its media marker and sends a line through COM1.
+
+All 466 focused tests passed across the regression and new suites.
+Four new cases verify the two stages on both solvers and report errors
+for a missing second sector or an invalid signature.
+The ROM and the first stage use the same controller-programming and
+handoff sequences. No Brickwright pin changed.
+
+## Wired 386DX diskette boot sector handoff — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-boot`. Base: `07591515`.
+Scope: an owned reset ROM uses wired floppy DMA to load CHS 0/0/1
+into SRAM at 0000:7C00. It services IRQ6 through both INTA cycles,
+validates the floppy result, DMA terminal count, and boot signature,
+then far jumps to the loaded sector. General PC BIOS services stay
+outside this fixture.
+
+All 462 focused tests passed. Seven new cases exercise the real
+handoff, a marker supplied by the disk, missing media, an invalid
+signature, premature TC, and grounded IRQ6. Both PGA CLI solvers
+reported vector 0Eh, POST B7h, and the marker 335742B7h read by the
+running payload. No Brickwright pin changed.
+
+## Wired 386DX diskette sector DMA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-dma`. Base: `286d5f8d`.
+Scope: connect a read-only uPD765 diskette controller to the 386DX
+I/O bus, primary DMA channel 2 and optional PIC IRQ6. The controller
+drives the byte lanes under DACK2# and advances its sector only on
+acknowledged DMA beats. The Harris 286 and 386DX use the same
+pin-transfer core.
+
+All 487 focused tests passed, including 13 new fixture cases.
+Both PGA CLI solvers verified every byte of the 512-byte sector,
+the seven FDC results, PIC poll result 86h, and POST 5Ah.
+No Brickwright pin changed. BIOS/DOS boot and disk writes remain separate.
+
+## Wired 386DX DMA external EOP and auto-initialize — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-eop`. Base: `9e032de4`.
+Scope: separate wired EOP inputs for both AT DMA controllers. Sample a
+pulse on an active cycle, complete the unit at READY#, then terminate
+the service. Auto-initialize restores the base address and count on
+external EOP or natural TC, and leaves the channel unmasked.
+
+All 392 focused tests passed. The 20 new cases cover late READY#, EOP isolation and rewiring, reset,
+simultaneous TC and EOP, and a fresh buffer after reload. Both PGA CLI
+solvers stopped the first service after one word and wrote the complete
+second buffer without reprogramming the controller. No app pin changed.
+
+## Wired 386DX DMA demand and block transfers — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-modes`. Base: `cd287c9d`.
+Scope: demand and block transfers on the primary channel 2 and AT word
+channels 5–7. Retain the physical grant between beats. Demand resumes
+at the saved counter after DREQ returns. Block keeps the grant through
+terminal count. The current unit commits only after READY#.
+
+All 372 focused tests passed. Twenty-two new cases cover DREQ drops,
+READY# stalls, resume, grant priority, buffer exhaustion and reset
+across both solvers. Twelve PGA CLI combinations of route, mode, and
+solver returned EAX 89ABCDEFh and POST EFh. No Brickwright pin changed.
+
+## Wired 386DX expanded SRAM and AT DMA page wrap — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-128k`. Base: `3efc97b3`.
+Scope: optional 128 and 256 KiB circuit SRAM layouts, physical A16
+and bank selection, 64 KiB primary DMA pages, and 128 KiB AT word
+DMA pages. The default 64 KiB topology keeps its original wiring.
+
+All 350 focused tests passed. Sixteen cases cover physical address
+wiring, byte and word counter wrapping, readback, range refusal, and
+the boot MOV DS operand guard. Both PGA CLI solvers transferred to
+3FFFEh and 20000h and reported POST EFh then ABh. No Brickwright pin changed.
+
+## Wired 386DX AT 8237 channels 6 and 7 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-channels`. Base: `398d613`.
+Scope: wire individual requests, acknowledgements, terminal count and
+data terminals for word channels 6 and 7. Preserve channel 5 and the
+primary cascade. The secondary provides fixed-priority service, with
+one acknowledged word per grant and isolated AT page latches.
+
+All 334 focused tests passed, with 16 new cases across both solvers.
+The PGA CLI ROM reported POST 0xEF on each word channel with both
+solvers. The fixture still has 64 KiB of SRAM and single transfer mode.
+No Brickwright pin changed.
+
+## Wired 386DX AT 8237 channel 5 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma16`. Base: `964435b`.
+Scope: an independently wired 16-bit channel 5 moves data to and from
+SRAM page zero. DREQ5, DACK5# and terminal count connect its peripheral.
+The existing channel 4 cascade retains priority at grant boundaries.
+
+All 318 focused tests passed. Fourteen new cases cover word reads and
+writes, arbitration, cut DACK5#, grounded DREQ5, READY# holds, reset and
+the out-of-range guard across both solvers. Both PGA CLI DMA ROMs passed
+with both solvers. The word ROM transferred two words and returned
+EAX 0x89ABCDEF and POST 0xEF. No Brickwright pin changed.
+
+## Wired 386DX AT 8237 cascade — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma-cascade`. Base: `9f32ee3`.
+Scope: a secondary 8237 channel 4 forwards primary HRQ into HOLD and
+returns HLDA through wired DACK4#. Program the cascade through AT ports
+D6h and D4h. Channels 5–7 and app adoption remain independent.
+
+All 304 focused tests passed. Both solvers covered masked channel 4,
+grounded DREQ4, cut DACK4#, primary address changes before a grant, and
+reset after the first acknowledged byte. The compiled PGA CLI moved all
+four bytes through the cascade and reported POST 0xEF.
+
+## Wired 386DX 8237 peripheral DACK2# and TC — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237-handshake`. Base:
+`a35c965` with Board master through `fd54331`.
+Scope: wire DACK2#, TC and peripheral data lanes. The peripheral
+drives or samples the data nets under DACK2#, and sees external TC
+independently from the 8237 status register. Preserve the native app
+supplier branch and the merged Pico 2 GPIO corrections.
+
+All 292 focused tests passed. Both solvers exercised DACK2# across
+each transfer, TC on the final READY# acknowledgement, cut DACK2#
+and TC, data-lane rewiring, and the original channel 2 scenarios.
+
+## Wired 386DX primary 8237 channel 2 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237`. Base: `e5bf7c8`.
+Scope: attach the existing I8237 model to the CPU port bus, accept
+single-mode channel 2 requests from a wired byte peripheral, and commit
+DMA counts only on completed SRAM transactions. Keep the existing
+programmatic DMA route, native release pins, and app source cut intact.
+
+All 284 focused tests passed. Both solvers exercised single-byte grants,
+both directions, terminal count, READY# holds, grounded DREQ, SRAM page
+wrap, and refused modes. The compiled PGA CLI transferred four bytes,
+saw terminal count once, released HLDA, and reported POST 0xEF.
+
+## Wired 386DX DMA transfers through shared SRAM — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma`. Base: `b3908b1`.
+Scope: an optional bus master requests HOLD, waits for wired HLDA and reads
+or writes SRAM through the existing byte decoder and READY# handshake.
+The headless ROM verifies the CPU sees the DMA write. An ISA 8237 and the
+app supplier pin changes remain independent.
+
+All 232 focused tests passed. Both solvers exercised an unaligned write,
+a read while CPU HLT persists, wait and reset after an acknowledged byte,
+and disconnected grant, data and select wires. Rewiring A2/A3 changed the
+physical SRAM destination. The compiled PGA CLI returned POST 0xEF,
+read back 0x89ABCDEF and released HLDA.
+
+## Wired 386DX HOLD and HLDA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-hold`. Base: `39d53ac`.
+Scope: optional logical-phase HOLD arbitration, released CPU nets
+during HLDA, and a board switch and probe. Keep DMA-controller transfers
+and app adoption separate from this signal and bus-ownership milestone.
+
+All 220 focused tests passed. Both solvers exercised a second bus driver,
+READY# waits, BS16# split reads, LOCK# across INTA, reset, NMI during hold,
+and grounded and cut wires. The compiled PGA headless lesson released
+the bus and reached the original POST 0x5A.
+
+## Wired 386DX NMI switch — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-nmi`. Base: `dc6f02e`.
+Scope: route NMI from an explicit switch into the board, latch one pending
+rising edge, and use the real-mode vector 2 frame over the wired SRAM bus.
+The headless `--nmi` ROM waits after CLI and returns to HLT. Keep app
+release pins and the native integration source cut stable.
+
+Local qualification: 206 tests passed. Both solvers covered IF clear,
+NMI priority, pending-edge coalescing while in service, a held-high
+switch, reset, and disconnected and grounded input controls. The
+compiled PGA CLI delivered vector 2 and restored SP to 0x8000.
+
+## Wired 386DX COM1 receive interrupts — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-com1-irq`. Base: `7107cd7`.
+Scope: route a solved UART interrupt on PIC IR4, add the COM1 IRQ echo
+ROM and headless lesson, and keep the UART IRQ line current on FIFO
+threshold changes. No app pins or native source-cut changes.
+
+All 194 focused tests passed. Both solvers covered FIFO bursts, OUT2,
+masked UART sources and loopback, READY# during RBR reads, and a cut
+IR4 wire. Both COM1 CLI routes streamed input before EOF.
+
+## Real-mode unaligned stack transfers for the wired 386DX — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-unaligned-stack`. Base: `c50e6bf`.
+Scope: split real-mode interrupt stack words across physical bus boundaries
+and schedule IRET reads at wrapped 16-bit offsets. Keep native integration
+pins stable while its current source cut is being qualified.
+
+The previous adapter failed six new cases on odd SP and wrapped IRET across
+the two solvers. After the change, 180 focused tests passed. Negative coverage
+includes a return word outside SS and reset after one acknowledged byte of a
+split push. The staged Board and Circuit UI pair also passed 23 editor checks
+before this separate stack extension.
+
+## Combined wired 386DX and Pico 2 supplier candidate — 2026-12-14
+
+Owner: Codex. Branch: `integrate/wired-386dx-irq-pico2`.
+Inputs: current Board master `35b3c313`, the complete wired interrupt
+candidate `a0197c443`, and the app's Pico 2 GPIO producer `86cb7bee`.
+Preserve the Pico 2 producer's four source files byte for byte and
+retain the native integration ancestry. Adoption and hosted qualification
+remain coordinated with the Brickwright native integration lane.
+
+Local qualification: 210 focused 386DX, 8254/8259 and LabWired tests
+passed with zero skips. The compiled PGA timer lesson gave POST 0x86,
+vector 8 and SP 0x8000 at phase 433. The same build echoed COM1 input.
+No new independent hosted workflow run was queued.
+
+## Wired 386DX real-mode interrupt delivery — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-irq`. Base: `dadb699` with the
+current Board master ledger through `9dc0c0b`.
+Scope: wire PIC INT/INTA to the 386DX, accept INTR at instruction
+boundaries, perform IVT and aligned 16-bit SRAM stack cycles, and return
+with IRET. The original CLI lesson exercises HLT wake, IRQ0, EOI and a
+RAM marker sampled after return. App integration has its own lane.
+
+Local qualification: 172 tests passed. The CLI ran under both net
+solvers and both CPU terminal profiles. Every combination reported POST
+0x86, vector 8 and restored SP 0x8000. Negative controls cover cut INTA#,
+grounded INTR, reset between beats, and READY# holding the stack write.
+
+## Wired 386DX interrupt-acknowledge bus cycles — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-inta`. Base: `cfc9bc7`.
+Scope: implement the paired INTA phases, four-state idle gap, LOCK# and
+second-beat vector sampling. Decode the cycle start from solved bus pins.
+CPU interrupt recognition, stack and IVT transfers, and application
+integration are outside this bus milestone.
+
+Local qualification: 160 wired 386DX, 8254 and 8259 tests passed. The two
+solvers produced identical interrupt vectors in the connected 8259 fixture.
+Controls include waits on each beat, reset in the locked gap, open A2 and
+vector wires, and a spurious IRQ7. The PGA CLI COM1 echo and poll lesson
+also passed after the bus change.
+
+## Wired 386DX timer interrupt polling — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pic`. Base: `761e75f`.
+Scope: add a single edge-triggered 8259 poll path over the existing wired
+byte bus and a runnable headless ROM. Wire PIT OUT0 to PIC IR0 and expose
+the solved INT probe. Use fixed priorities and explicit EOI. Keep CPU
+INTR/INTA and app integration outside this polling milestone.
+
+Local qualification: 148 tests passed across both wired 386DX solvers and
+the functional 8254/8259 suites. Running the CLI on the compiled PGA model
+returned POST 0x80 and a cleared ISR. Negative controls cover rewired,
+grounded and floating inputs, masking, unsupported initialisation and
+reset during a READY# wait.
+
+## Wired 386DX timer — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pit`. Base: `b224976`.
+Scope: wire optional 8254 counter 0 into the standalone 386DX memory board.
+The solved CLK0, GATE0, OUT0 and byte bus lines govern the peripheral.
+Preserve the functional 8254 callback behavior, and use an explicit held
+mode 2 output pulse in the wired profile. GUI, PIC/INTA and supplier-pin
+changes are outside this candidate.
+
+Local qualification: 105 tests passed across the wired 386DX and existing
+8254 suites. Both solvers ran the ROMs, with separate controls for disconnected
+clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
+READY# waits, count latching and reset.
 
 ## Pico 2 GPIO timing follow-through — CLAIMED, 2026-12-14
 

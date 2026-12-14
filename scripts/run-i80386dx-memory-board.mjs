@@ -1,12 +1,23 @@
+import {chsToLba} from '../src/upd765.js';
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
-import {createI80386DXCOM1EchoROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {
+    createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
+    createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
+} from '../src/experimental/i80386dx-memory-board.js';
 
-async function runCOM1(netBackend, cpuPackage) {
+async function runCOM1(netBackend, cpuPackage, interrupts) {
+    const rom = interrupts ? createI80386DXCOM1InterruptROM() : createI80386DXCOM1EchoROM();
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, com1: true, rom: createI80386DXCOM1EchoROM()
+        enabled: true, netBackend, cpuPackage, com1: true, pic: interrupts, interrupts, rom
     });
     board.stepPhase({reset: true});
+    if (interrupts) {
+        const {cpu} = board.runPhases(512);
+        assert.equal(cpu.status, 'halted', 'COM1 IRQ ROM did not reach its receive wait');
+        assert.ok(cpu.eflags & 0x200, 'COM1 IRQ ROM did not enable interrupts');
+    }
     for await (const input of stdin) {
         for (let offset = 0; offset < input.length; offset += 16) {
             const slice = input.subarray(offset, offset + 16);
@@ -14,6 +25,8 @@ async function runCOM1(netBackend, cpuPackage) {
             for (const [index, byte] of slice.entries()) {
                 board.serialIn(byte);
                 let echoed = false;
+                let returned = !interrupts;
+                const previousInterrupts = interrupts ? board.snapshot().cpu.interruptCount : 0;
                 for (let phase = 0; phase < 512; phase++) {
                     const transfer = board.stepPhase();
                     if (transfer?.kind === 'io-write' && transfer.address === 0x3f8) {
@@ -22,10 +35,15 @@ async function runCOM1(netBackend, cpuPackage) {
                         assert.equal(bytes.length, 1);
                         output[index] = bytes[0];
                         echoed = true;
-                        break;
                     }
+                    if (echoed && interrupts) {
+                        const {cpu, pic} = board.snapshot();
+                        returned = cpu.status === 'halted' && cpu.interruptCount === previousInterrupts + 1 && pic.isr === 0;
+                    }
+                    if (echoed && returned) break;
                 }
                 assert.ok(echoed, 'COM1 ROM did not transmit within 512 bus phases');
+                assert.ok(returned, 'COM1 IRQ handler did not return within 512 bus phases');
                 assert.equal(output[index], byte, 'COM1 ROM did not echo the input byte');
             }
             await new Promise((resolve, reject) => {
@@ -41,14 +59,66 @@ if (!process.argv.includes('--experimental')) {
 } else {
     const netBackend = process.argv.includes('--compiled') ? 'compiled' : 'reference';
     const cpuPackage = process.argv.includes('--pga') ? 'pga132' : 'signals';
-    if (process.argv.includes('--com1')) await runCOM1(netBackend, cpuPackage);
-    else runPOST(netBackend, cpuPackage);
+    const com1 = process.argv.includes('--com1');
+    const pic = process.argv.includes('--pic');
+    const irq = process.argv.includes('--irq');
+    const com1IRQ = process.argv.includes('--com1-irq');
+    const nmi = process.argv.includes('--nmi');
+    const hold = process.argv.includes('--hold');
+    const dma = process.argv.includes('--dma');
+    const isa8237 = process.argv.includes('--8237');
+    const atDMA = process.argv.includes('--at-dma');
+    const wordOptions = process.argv.filter(arg => arg === '--at-dma16' || arg.startsWith('--at-dma16='));
+    const atDMAWrap = process.argv.includes('--at-dma-wrap');
+    const atDMAEOP = process.argv.includes('--at-dma-eop');
+    const floppy = process.argv.includes('--floppy');
+    const floppyBoot = process.argv.includes('--floppy-boot');
+    const floppyStage2 = process.argv.includes('--floppy-stage2');
+    const floppyInt13 = process.argv.includes('--floppy-int13');
+    const floppyTrack = process.argv.includes('--floppy-int13-track');
+    const floppySeek = process.argv.includes('--floppy-int13-seek');
+    const atDMA16 = wordOptions.length > 0;
+    const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
+    const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
+    const mode = modeOptions.length ? modeOptions[0].slice('--dma-mode='.length) : 'single';
+    if (modeOptions.length && (modeOptions.length > 1 || !['demand', 'single', 'block'].includes(mode) ||
+        !(isa8237 || atDMA || atDMA16))) {
+        console.error('Use --dma-mode=demand, --dma-mode=single or --dma-mode=block with --8237, --at-dma or --at-dma16.');
+        process.exitCode = 1;
+    } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
+        console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
+        process.exitCode = 1;
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track or --floppy-int13-seek.');
+        process.exitCode = 1;
+    } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
+    else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
+    else if (nmi) runNMI(netBackend, cpuPackage);
+    else if (dma) runDMA(netBackend, cpuPackage);
+    else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
+        runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
+    }
+    else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
+    else if (floppy) runFloppy(netBackend, cpuPackage);
+    else if (atDMAEOP) runATDMAEOP(netBackend, cpuPackage);
+    else if (atDMAWrap) runATDMAWrap(netBackend, cpuPackage);
+    else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel, mode);
+    else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA, mode);
+    else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runPOST(netBackend, cpuPackage) {
-    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage});
+function runPOST(netBackend, cpuPackage, hold) {
+    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage, hold});
     board.stepPhase({reset: true});
+    if (hold) {
+        for (let phase = 0; phase < 16; phase++) {
+            assert.equal(board.stepPhase({holdLevel: true}), null);
+            assert.equal(board.snapshot().hlda, 1);
+            assert.equal(board.snapshot().cpu.retired, 0);
+        }
+    }
     const result = board.runPhases(512);
+    if (hold) assert.equal(result.hlda, 0);
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.cpu.eax, 0x1796c35a);
     assert.equal(result.postByte, 0x5a);
@@ -57,4 +127,228 @@ function runPOST(netBackend, cpuPackage) {
         board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
     assert.deepEqual(bytes, [0x5a, 0xc3, 0x96, 0x17]);
     console.log(JSON.stringify({netBackend, cpuPackage, bytes, ...result}, null, 2));
+}
+
+function runTimer(netBackend, cpuPackage, interrupts) {
+    const rom = interrupts ? createI80386DXTimerInterruptROM() : createI80386DXTimerPollROM();
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, pit: true, pic: true, interrupts, rom
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(512);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, interrupts ? 0x86 : 0x80);
+    if (interrupts) {
+        assert.equal(result.cpu.interruptCount, 1);
+        assert.equal(result.cpu.lastVector, 8);
+        assert.equal(result.cpu.sp, 0x8000);
+    }
+    assert.equal(result.postWrites, 1);
+    assert.equal(result.pic.isr, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runNMI(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, nmi: true, rom: createI80386DXNMIROM()
+    });
+    board.stepPhase({reset: true});
+    assert.equal(board.runPhases(240).cpu.status, 'halted');
+    board.stepPhase({nmiLevel: true});
+    const result = board.runPhases(240);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.lastVector, 2);
+    assert.equal(result.cpu.sp, 0x8000);
+    assert.equal(result.postWrites, 1);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runDMA(netBackend, cpuPackage) {
+    const rom = createI80386DXBootROM();
+    rom.set([0x66, 0xa1, 0x03, 0x05, 0xe6, 0x80, 0xf4], 0x100); // MOV EAX,[0503h]; OUT 80h,AL; HLT
+    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage, dma: true, rom});
+    board.stepPhase({reset: true});
+    assert.ok(board.requestDMA({kind: 'memory-write', address: 0x503, width: 4, value: 0x89abcdef}));
+    const written = board.runPhases(512);
+    assert.equal(written.dma.status, 'complete');
+    assert.equal(written.cpu.eax, 0x89abcdef);
+    assert.equal(written.postByte, 0xef);
+    assert.equal(written.hlda, 0);
+    assert.ok(board.requestDMA({kind: 'memory-read', address: 0x503, width: 4}));
+    const result = board.runPhases(256);
+    assert.equal(result.dma.readValue, 0x89abcdef);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.hlda, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function run8237(netBackend, cpuPackage, atDMA, mode) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, isa8237: true, atDMA, rom: createI80386DX8237ROM({cascade: atDMA, mode})
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint8Array.of(0xef, 0xcd, 0xab, 0x89)));
+    const result = board.runPhases(850);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0x89abcdef);
+    assert.equal(result.postByte, 0xef);
+    assert.equal(result.isa8237.transferred, 4);
+    assert.equal(result.isa8237.terminalCounts, 1);
+    assert.equal(result.hlda, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runATDMA16(netBackend, cpuPackage, channel, mode) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, rom: createI80386DX8237WordROM({channel, mode})
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel}));
+    const result = board.runPhases(850);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0x89abcdef);
+    assert.equal(result.postByte, 0xef);
+    assert.equal(result.dmaWords[channel].transferred, 2);
+    assert.equal(result.dmaWords[channel].terminalCounts, 1);
+    assert.equal(result.isa8237.transferred, 0);
+    assert.equal(result.hlda, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runATDMAWrap(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, sramBytes: 0x40000, rom: createI80386DX8237WordWrapROM()
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel: 6}));
+    const transfers = [], posts = [];
+    for (let phase = 0; phase < 850; phase++) {
+        const receipt = board.stepPhase();
+        if (receipt?.channel === 6) transfers.push(receipt.address);
+        const state = board.snapshot();
+        if (receipt?.kind === 'io-write' && receipt.address === 0x80) posts.push(state.postByte);
+        if (state.cpu.status === 'halted') break;
+    }
+    const result = board.snapshot();
+    assert.deepEqual(transfers, [0x3fffe, 0x20000]);
+    assert.deepEqual(posts, [0xef, 0xab]);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0x89ab);
+    assert.equal(result.dmaWords[6].terminalCounts, 1);
+    console.log(JSON.stringify({netBackend, cpuPackage, transfers, posts, ...result}, null, 2));
+}
+
+function runATDMAEOP(netBackend, cpuPackage) {
+    const channel = 6;
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true,
+        rom: createI80386DX8237WordROM({channel, mode: 'block', autoInit: true})
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel}));
+    for (let phase = 0; phase < 850; phase++) {
+        board.stepPhase();
+        if (board.snapshot().dmaWords[channel].handshake.dack6_n === 0) break;
+    }
+    assert.equal(board.snapshot().dmaWords[channel].handshake.dack6_n, 0);
+    board.setDMA8237EOP('secondary', true);
+    assert.equal(board.stepPhase({holdReady: true}), null);
+    board.setDMA8237EOP('secondary', false);
+    const stopped = board.runPhases(240);
+    const stoppedChannel = stopped.dmaWords[channel];
+    assert.equal(stopped.cpu.status, 'halted');
+    assert.equal(stopped.cpu.eax, 0xcdef);
+    assert.equal(stoppedChannel.transferred, 1);
+    assert.equal(stoppedChannel.externalEnds, 1);
+    assert.equal(stoppedChannel.channel6.curAddr, 0x281);
+    assert.equal(stoppedChannel.channel6.curCount, 1);
+    assert.equal(stoppedChannel.channel6.masked, false);
+
+    assert.ok(board.stageDMA8237(Uint16Array.of(0x1234, 0x5678), {channel}));
+    const result = board.runPhases(240);
+    assert.equal(result.dmaWords[channel].transferred, 3);
+    assert.equal(result.dmaWords[channel].terminalCounts, 1);
+    const bytes = [0x502, 0x503, 0x504, 0x505].map(address =>
+        board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
+    assert.deepEqual(bytes, [0x34, 0x12, 0x78, 0x56]);
+    console.log(JSON.stringify({netBackend, cpuPackage, afterExternalEOP: stoppedChannel, bytes, ...result}, null, 2));
+}
+
+function runFloppy(netBackend, cpuPackage) {
+    const media = createI80386DXFloppyDemoImage();
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true,
+        rom: createI80386DXFloppyROM({pic: true}), ...media
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(10000);
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+    const byte = address => banks[address & 3][address >>> 2];
+    const sector = Uint8Array.from({length: 512}, (_, index) => byte(0x600 + index));
+    const status = Array.from({length: 7}, (_, index) => byte(0x510 + index));
+    const picPoll = byte(0x518);
+    assert.deepEqual(sector, media.floppyImage);
+    assert.deepEqual(status, [0, 0, 0, 1, 0, 1, 2]);
+    assert.equal(picPoll, 0x86);
+    assert.equal(result.isa8237.transferred, 512);
+    assert.equal(result.isa8237.terminalCounts, 1);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0xc9a47f5a);
+    assert.equal(result.postByte, 0x5a);
+    console.log(JSON.stringify({netBackend, cpuPackage, status, picPoll, ...result}, null, 2));
+}
+
+function runFloppyBoot(netBackend, cpuPackage) {
+    const media = createI80386DXFloppyBootImage();
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true, interrupts: true,
+        rom: createI80386DXFloppyBootROM(), ...media
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(10000);
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+    const byte = address => banks[address & 3][address >>> 2];
+    const sector = Uint8Array.from({length: 512}, (_, index) => byte(0x7c00 + index));
+    const marker = Array.from({length: 4}, (_, index) => byte(0x500 + index));
+    assert.deepEqual(sector, media.floppyImage);
+    assert.deepEqual(marker, [0xb7, 0x42, 0x57, 0x33]);
+    assert.equal(result.isa8237.transferred, 512);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.cs, 0);
+    assert.equal(result.cpu.eax, 0x335742b7);
+    assert.equal(result.cpu.interruptCount, 1);
+    assert.equal(result.cpu.lastVector, 0x0e);
+    assert.equal(result.cpu.sp, 0x8000);
+    assert.equal(result.postByte, 0xb7);
+    console.log(JSON.stringify({netBackend, cpuPackage, bootAddress: 0x7c00, marker, ...result}, null, 2));
+}
+
+function runFloppyStage2(netBackend, cpuPackage, int13, trackRead, seekRead) {
+    const media = createI80386DXFloppyStage2Image({int13, trackRead, seekRead});
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true, interrupts: true, com1: true,
+        rom: createI80386DXFloppyBootROM({int13}), ...media
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(24000);
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+    const byte = address => banks[address & 3][address >>> 2];
+    const memory = (address, length) => Uint8Array.from({length}, (_, index) => byte(address + index));
+    const marker = Array.from({length: 4}, (_, index) => byte(0x500 + index));
+    const serial = Buffer.from(board.drainSerial()).toString('ascii');
+    assert.deepEqual(memory(0x7c00, 512), media.floppyImage.subarray(0, 512));
+    const payloadOffset = seekRead ? chsToLba(media.floppyGeometry, 1, 1, 2) * 512 : 512;
+    const payload = media.floppyImage.subarray(payloadOffset);
+    assert.deepEqual(memory(0x8000, payload.length), payload);
+    assert.deepEqual(marker, [0xd2, 0x42, 0x57, 0x33]);
+    assert.equal(result.isa8237.transferred, 512 + payload.length);
+    assert.equal(result.isa8237.terminalCounts, 2);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.interruptCount, int13 ? 3 : 2);
+    assert.equal(result.cpu.softwareInterruptCount ?? 0, Number(int13));
+    assert.equal(result.cpu.lastVector, 0x0e);
+    assert.equal(result.cpu.sp, 0x8000);
+    assert.equal(result.postByte, 0xd2);
+    assert.equal(serial, 'Stage 2\r\n');
+    console.log(JSON.stringify({netBackend, cpuPackage, bootAddresses: [0x7c00, 0x8000], marker, serial, ...result}, null, 2));
 }

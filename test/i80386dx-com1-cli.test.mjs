@@ -27,19 +27,21 @@ test('COM1 exits cleanly on empty input and the POST command still reports the s
     assert.equal(post.postByte, 0x5a);
 });
 
-test('COM1 echoes separate input bursts before stdin closes', {timeout: 15_000}, async t => {
-    const child = spawn(process.execPath, [cli, '--experimental', '--com1', '--compiled']);
-    t.after(() => child.kill());
-    const exited = once(child, 'close');
-    const errors = [];
-    child.stderr.on('data', chunk => errors.push(chunk));
-    for (const byte of [0x41, 0x00]) {
-        const response = once(child.stdout, 'data');
-        child.stdin.write(Buffer.from([byte]));
-        const [echo] = await response;
-        assert.deepEqual(echo, Buffer.from([byte]));
-    }
-    child.stdin.end();
-    assert.deepEqual(await exited, [0, null]);
-    assert.equal(Buffer.concat(errors).length, 0);
-});
+for (const mode of ['--com1', '--com1-irq']) {
+    test(`COM1 ${mode} echoes separate input bursts before stdin closes`, {timeout: 15_000}, async t => {
+        const child = spawn(process.execPath, [cli, '--experimental', mode, '--compiled']);
+        t.after(() => child.kill());
+        const exited = once(child, 'close');
+        const errors = [];
+        child.stderr.on('data', chunk => errors.push(chunk));
+        for (const byte of [0x41, 0x00]) {
+            const response = once(child.stdout, 'data');
+            child.stdin.write(Buffer.from([byte]));
+            const [echo] = await response;
+            assert.deepEqual(echo, Buffer.from([byte]));
+        }
+        child.stdin.end();
+        assert.deepEqual(await exited, [0, null]);
+        assert.equal(Buffer.concat(errors).length, 0);
+    });
+}
