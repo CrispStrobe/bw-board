@@ -142,6 +142,7 @@ export function chipArch (chipYaml) {
  * @param {number} [opts.firmwareAddress] load address of a raw image; ignored for ELF
  * @param {Record<string,{peripheral:string,pin:number}>} opts.pins header map
  * @param {number} [opts.clockHz]       engine cycle rate, for cycle→ns
+ * @param {string[]} [opts.pico2I2cPins] RP2350 pads using SIO for wired I²C
  * @param {boolean} [opts.gpioFeedback] bound the delay between GPIO edges and circuit input updates
  * @param {string} [opts.systemYaml]    override the generated manifest
  * @param {Array<{address: number, bytes: Uint8Array}>} [opts.extraSegments]
@@ -241,6 +242,7 @@ export function createLabwiredAdapter (opts) {
   }
   // Channel index IS the ref's position (documented by watch_logic_signals),
   // so this array is the ch→name table for every edge record.
+  const pico2I2cPins = new Set(opts.pico2I2cPins);
   const refs = names.map((n) => ({ kind: 'gpio', peripheral: pins[n].peripheral, pin: pins[n].pin }));
 
   const systemYaml = boot ? boot.systemYaml : boardProfile ? boardProfile.systemYaml : opts.systemYaml
@@ -562,6 +564,13 @@ export function createLabwiredAdapter (opts) {
     if (isInputMode(mode)) return restLevelOf(name);
     if (nrfI2cPins.has(name) || s040Circuit && openDrain.get(name) && routing.get(name) === 'output')
       return outputLatch.get(name);
+    // When SIO is driving, a captured high can still be the external
+    // level from before the direction changed. Check the actual output latch.
+    if (highIn && pico2I2cPins.has(name) && routing.get(name) === 'output') {
+      const pin = pins[name].pin;
+      const latch = sim.read_memory(0xd0000010, 4);
+      return !!(latch[pin >>> 3] & (1 << (pin & 7)));
+    }
     return highIn;
   }
 
