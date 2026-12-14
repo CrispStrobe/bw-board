@@ -1,3 +1,18 @@
+## Wired 386DX diskette boot sector handoff — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-boot`. Base: `07591515`.
+Scope: an owned reset ROM uses wired floppy DMA to load CHS 0/0/1
+into SRAM at 0000:7C00. It services IRQ6 through both INTA cycles,
+validates the floppy result, DMA terminal count, and boot signature,
+then far jumps to the loaded sector. General PC BIOS services stay
+outside this fixture.
+
+All 462 focused tests passed. Seven new cases exercise the real
+handoff, a marker supplied by the disk, missing media, an invalid
+signature, premature TC, and grounded IRQ6. Both PGA CLI solvers
+reported vector 0Eh, POST B7h, and the marker 335742B7h read by the
+running payload. No Brickwright pin changed.
+
 ## Wired 386DX diskette sector DMA — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-floppy-dma`. Base: `286d5f8d`.

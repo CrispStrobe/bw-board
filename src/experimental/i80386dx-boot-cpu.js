@@ -6,6 +6,8 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
     [0x74, {length: 2}], // JZ rel8
+    [0x75, {length: 2}], // JNZ rel8
+    [0x3d, {length: 3}], // CMP AX, imm16
     [0xa8, {length: 2}], // TEST AL, imm8
     [0xea, {length: 5}], // JMP FAR ptr16:16
     [0xeb, {length: 2}], // JMP rel8

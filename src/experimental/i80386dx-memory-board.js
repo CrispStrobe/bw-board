@@ -123,39 +123,81 @@ export function createI80386DXFloppyDemoImage() {
     };
 }
 
-export function createI80386DXFloppyROM({count = 512, cascade = true, pic = false} = {}) {
-    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy read must cover 4–512 bytes');
-    const rom = createI80386DXBootROM();
+function floppyReadProgram({count, destination, cascade, pic, interrupts = false}) {
     const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
     const readCommand = [0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1b, 0xff];
     const results = Array.from({length: 7}, (_, index) => [0xec, 0xa2, 0x10 + index, 0x05]).flat();
-    rom.set([
+    return [
+        ...(interrupts ? [
+            0xbc, 0x00, 0x80,                                  // Stack at 0000:8000
+            0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0,
+            0x66, 0xa3, 0x38, 0x00                           // Vector 0Eh points to F000:0200
+        ] : []),
         ...(cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
-        0xb0, 0x00, 0xe6, 0x81,              // DMA channel 2 page 0
-        0xe6, 0x0c,                          // Reset the first/last flip-flop
-        0xe6, 0x04, 0xb0, 0x06, 0xe6, 0x04,  // Destination 0600h
+        0xb0, 0x00, 0xe6, 0x81,                               // DMA channel 2 page 0
+        0xe6, 0x0c,                                           // Reset the first/last flip-flop
+        0xb0, destination & 0xff, 0xe6, 0x04,                 // Destination address
+        0xb0, destination >>> 8, 0xe6, 0x04,
         0xb0, (count - 1) & 0xff, 0xe6, 0x05,
         0xb0, (count - 1) >>> 8, 0xe6, 0x05,
-        0xb0, 0x46, 0xe6, 0x0b,              // Single peripheral-to-memory DMA
-        0xb0, 0x02, 0xe6, 0x0a,              // Unmask channel 2
-        0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,  // DOR: motor A, DMA and reset release
-        0xba, 0xf5, 0x03, ...resetReplies,    // Drain four reset results
+        0xb0, 0x46, 0xe6, 0x0b,                               // Single peripheral-to-memory DMA
+        0xb0, 0x02, 0xe6, 0x0a,                               // Unmask channel 2
+        0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,                   // DOR: motor A, DMA and reset release
+        0xba, 0xf5, 0x03, ...resetReplies,                     // Drain four reset results
         ...(pic ? [
             0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
             0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
         ] : []),
         ...[0x03, 0xdf, 0x02, ...readCommand].flatMap(byte => [0xb0, byte, 0xee]),
-        0xba, 0xf4, 0x03, 0xec, 0xa8, 0x40, 0x74, 0xfb, // Wait for FDC result direction
-        0xba, 0xf5, 0x03,
-        ...(pic ? [
+        ...(interrupts ? [
+            0xfb, 0xf4, 0xfa                                  // Enable IRQ6, wait, then clear IF for handoff
+        ] : [
+            0xba, 0xf4, 0x03, 0xec, 0xa8, 0x40, 0x74, 0xfb   // Wait for FDC result direction
+        ]),
+        ...(pic && !interrupts ? [
             0xb0, 0x0c, 0xe6, 0x20, 0xe4, 0x20, 0xa2, 0x18, 0x05,
             0xb0, 0x20, 0xe6, 0x20
         ] : []),
-        ...results,                          // Save seven FDC result bytes at 0510h
+        0xba, 0xf5, 0x03, ...results,                         // Save seven FDC result bytes at 0510h
         0xa0, 0x10, 0x05, 0xa8, 0xc0, 0x74, 0x03,
-        0xe6, 0x80, 0xf4,                    // Report failed ST0 at POST
+        0xe6, 0x80, 0xf4                                     // Report failed ST0 at POST
+    ];
+}
+
+export function createI80386DXFloppyROM({count = 512, cascade = true, pic = false} = {}) {
+    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy read must cover 4–512 bytes');
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...floppyReadProgram({count, destination: 0x600, cascade, pic}),
         0x66, 0xa1, 0x00, 0x06, 0xe6, 0x80, 0xf4
     ], 0x100);
+    return rom;
+}
+
+export function createI80386DXFloppyBootImage() {
+    const {floppyImage, floppyGeometry} = createI80386DXFloppyDemoImage();
+    floppyImage.fill(0);
+    floppyImage.set([
+        0x66, 0xa1, 0x00, 0x7d, // Read a marker from within the disk-loaded sector
+        0x66, 0xa3, 0x00, 0x05, // Copy it to SRAM below the boot sector
+        0xe6, 0x80, 0xf4        // Report the low byte and halt
+    ]);
+    floppyImage.set([0xb7, 0x42, 0x57, 0x33], 0x100);
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    return {floppyImage, floppyGeometry};
+}
+
+export function createI80386DXFloppyBootROM({cascade = true} = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...floppyReadProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
+        0xe4, 0x08, 0xa8, 0x04, 0x75, 0x05,                    // Require DMA terminal count
+        0xb0, 0xe2, 0xe6, 0x80, 0xf4,                          // Report incomplete DMA
+        0xa1, 0xfe, 0x7d, 0x3d, 0x55, 0xaa, 0x75, 0x08,        // Require the 55h AAh signature
+        0xba, 0x00, 0x00, 0xea, 0x00, 0x7c, 0x00, 0x00,       // Drive A in DL and far jump to 0000:7C00
+        0xb0, 0xe1, 0xe6, 0x80, 0xf4                           // Report an invalid boot signature
+    ], 0x100);
+    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200);          // IRQ6 handler: PIC EOI and IRET
     return rom;
 }
 
