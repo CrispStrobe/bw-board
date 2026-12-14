@@ -1,3 +1,17 @@
+## Wired 386DX diskette sector DMA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-floppy-dma`. Base: `286d5f8d`.
+Scope: connect a read-only uPD765 diskette controller to the 386DX
+I/O bus, primary DMA channel 2 and optional PIC IRQ6. The controller
+drives the byte lanes under DACK2# and advances its sector only on
+acknowledged DMA beats. The Harris 286 and 386DX use the same
+pin-transfer core.
+
+All 487 focused tests passed, including 13 new fixture cases.
+Both PGA CLI solvers verified every byte of the 512-byte sector,
+the seven FDC results, PIC poll result 86h, and POST 5Ah.
+No Brickwright pin changed. BIOS/DOS boot and disk writes remain separate.
+
 ## Wired 386DX DMA external EOP and auto-initialize — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-at-dma-eop`. Base: `9e032de4`.

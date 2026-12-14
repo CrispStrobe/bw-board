@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -69,6 +69,7 @@ if (!process.argv.includes('--experimental')) {
     const wordOptions = process.argv.filter(arg => arg === '--at-dma16' || arg.startsWith('--at-dma16='));
     const atDMAWrap = process.argv.includes('--at-dma-wrap');
     const atDMAEOP = process.argv.includes('--at-dma-eop');
+    const floppy = process.argv.includes('--floppy');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -80,13 +81,14 @@ if (!process.argv.includes('--experimental')) {
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap or --at-dma-eop.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop or --floppy.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
+    else if (floppy) runFloppy(netBackend, cpuPackage);
     else if (atDMAEOP) runATDMAEOP(netBackend, cpuPackage);
     else if (atDMAWrap) runATDMAWrap(netBackend, cpuPackage);
     else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel, mode);
@@ -259,4 +261,28 @@ function runATDMAEOP(netBackend, cpuPackage) {
         board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
     assert.deepEqual(bytes, [0x34, 0x12, 0x78, 0x56]);
     console.log(JSON.stringify({netBackend, cpuPackage, afterExternalEOP: stoppedChannel, bytes, ...result}, null, 2));
+}
+
+function runFloppy(netBackend, cpuPackage) {
+    const media = createI80386DXFloppyDemoImage();
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, floppy: true, pic: true,
+        rom: createI80386DXFloppyROM({pic: true}), ...media
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(10000);
+    const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+    const byte = address => banks[address & 3][address >>> 2];
+    const sector = Uint8Array.from({length: 512}, (_, index) => byte(0x600 + index));
+    const status = Array.from({length: 7}, (_, index) => byte(0x510 + index));
+    const picPoll = byte(0x518);
+    assert.deepEqual(sector, media.floppyImage);
+    assert.deepEqual(status, [0, 0, 0, 1, 0, 1, 2]);
+    assert.equal(picPoll, 0x86);
+    assert.equal(result.isa8237.transferred, 512);
+    assert.equal(result.isa8237.terminalCounts, 1);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0xc9a47f5a);
+    assert.equal(result.postByte, 0x5a);
+    console.log(JSON.stringify({netBackend, cpuPackage, status, picPoll, ...result}, null, 2));
 }

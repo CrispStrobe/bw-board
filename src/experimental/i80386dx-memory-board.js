@@ -3,10 +3,12 @@ import {registerBusMemory} from '../devices/bus-memory.js';
 import {I8254} from '../i8254.js';
 import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
+import {FDC_PORT_BASE} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
 import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
+import {Wired386DXFloppy} from './i80386dx-fdc.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -110,6 +112,49 @@ export function createI80386DX8237WordWrapROM({channel = 6} = {}) {
         0xa1, 0xfe, 0xff, 0xe6, 0x80,        // Read and report the word at 3FFFEh
         0xb8, 0x00, 0x20, 0x8e, 0xd8,        // DS = 2000h
         0xa1, 0x00, 0x00, 0xe6, 0x80, 0xf4   // Read and report the word at 20000h
+    ], 0x100);
+    return rom;
+}
+
+export function createI80386DXFloppyDemoImage() {
+    return {
+        floppyImage: Uint8Array.from({length: 512}, (_, index) => (0x5a + index * 37 + (index >>> 8)) & 0xff),
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512}
+    };
+}
+
+export function createI80386DXFloppyROM({count = 512, cascade = true, pic = false} = {}) {
+    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy read must cover 4–512 bytes');
+    const rom = createI80386DXBootROM();
+    const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
+    const readCommand = [0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1b, 0xff];
+    const results = Array.from({length: 7}, (_, index) => [0xec, 0xa2, 0x10 + index, 0x05]).flat();
+    rom.set([
+        ...(cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
+        0xb0, 0x00, 0xe6, 0x81,              // DMA channel 2 page 0
+        0xe6, 0x0c,                          // Reset the first/last flip-flop
+        0xe6, 0x04, 0xb0, 0x06, 0xe6, 0x04,  // Destination 0600h
+        0xb0, (count - 1) & 0xff, 0xe6, 0x05,
+        0xb0, (count - 1) >>> 8, 0xe6, 0x05,
+        0xb0, 0x46, 0xe6, 0x0b,              // Single peripheral-to-memory DMA
+        0xb0, 0x02, 0xe6, 0x0a,              // Unmask channel 2
+        0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,  // DOR: motor A, DMA and reset release
+        0xba, 0xf5, 0x03, ...resetReplies,    // Drain four reset results
+        ...(pic ? [
+            0xb0, 0x13, 0xe6, 0x20, 0xb0, 0x08, 0xe6, 0x21,
+            0xb0, 0x01, 0xe6, 0x21, 0xb0, 0xbf, 0xe6, 0x21
+        ] : []),
+        ...[0x03, 0xdf, 0x02, ...readCommand].flatMap(byte => [0xb0, byte, 0xee]),
+        0xba, 0xf4, 0x03, 0xec, 0xa8, 0x40, 0x74, 0xfb, // Wait for FDC result direction
+        0xba, 0xf5, 0x03,
+        ...(pic ? [
+            0xb0, 0x0c, 0xe6, 0x20, 0xe4, 0x20, 0xa2, 0x18, 0x05,
+            0xb0, 0x20, 0xe6, 0x20
+        ] : []),
+        ...results,                          // Save seven FDC result bytes at 0510h
+        0xa0, 0x10, 0x05, 0xa8, 0xc0, 0x74, 0x03,
+        0xe6, 0x80, 0xf4,                    // Report failed ST0 at POST
+        0x66, 0xa1, 0x00, 0x06, 0xe6, 0x80, 0xf4
     ], 0x100);
     return rom;
 }
@@ -304,7 +349,10 @@ export function createI80386DXMemoryBoard({
     interrupts = false,
     nmi = false,
     atDMA = false,
-    isa8237 = atDMA,
+    floppy = false,
+    floppyImage,
+    floppyGeometry,
+    isa8237 = atDMA || floppy,
     dma = isa8237,
     hold = dma,
     editWires = wires => wires
@@ -316,6 +364,9 @@ export function createI80386DXMemoryBoard({
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
     if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
+    if (typeof floppy !== 'boolean') throw new TypeError('floppy');
+    if (floppy && !isa8237) throw new RangeError('floppy requires wired DMA channel 2');
+    if (!floppy && (floppyImage !== undefined || floppyGeometry !== undefined)) throw new RangeError('floppy media requires a floppy controller');
     if (atDMA && !isa8237) throw new RangeError('AT DMA cascade requires the primary 8237');
     if (dma && !hold) throw new RangeError('DMA requires HOLD/HLDA');
     if (isa8237 && !dma) throw new RangeError('8237 requires the wired DMA master');
@@ -342,13 +393,17 @@ export function createI80386DXMemoryBoard({
         onOutput: (channel, level) => { if (channel === 0) pitOutput = level; }
     }) : null;
     const controller = pic ? new I8259() : null;
+    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),
         validate: validateTimerAccess});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
-    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes}) : null;
+    if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
+        peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),
+        matches: register => register === 2 || register === 4 || register === 5});
+    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, floppy: diskette}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
@@ -363,7 +418,7 @@ export function createI80386DXMemoryBoard({
             preview: cascade.pagePreview, validate: cascade.validatePage, matches: register => register !== 0});
     }
     const streams = new Map();
-    if (isaDMA) streams.set(2, {model: isaDMA, controller: 'isa_dma', part: 'dma_peripheral', request: 'dreq2',
+    if (isaDMA) streams.set(2, {model: isaDMA, controller: 'isa_dma', part: diskette ? 'fdc_dma' : 'dma_peripheral', request: 'dreq2',
         ack: 'dack2_n', tc: 'tc', handshake: {dack2_n: 1, tc: 0}});
     const wordInputs = [];
     const wordOutputs = [];
@@ -437,9 +492,10 @@ export function createI80386DXMemoryBoard({
         wires.push(wire(part, 'out_n', device, 'eop_n'));
     }
     const uartIRQ = Boolean(uart && controller);
+    const floppyIRQ = Boolean(diskette && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, pit: ['out0'], pic: ['int']};
+    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], fdc: floppyIRQ ? ['irq6'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, fdc: devicePins.fdc, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -457,6 +513,7 @@ export function createI80386DXMemoryBoard({
         wires.push(wire('inputs', 'reset', 'pic'), wire('pic', 'int', 'pic_probe', 'in'));
         for (const pin of PIC_IRQ) {
             if (pin === 'ir0' && timer) wires.push(wire('pit', 'out0', 'pic', pin));
+            else if (pin === 'ir6' && floppyIRQ) wires.push(wire('fdc', 'irq6', 'pic', pin));
             else if (pin === 'ir4' && uartIRQ) wires.push(wire('com1', 'irq', 'pic', pin));
             else wires.push(wire('inputs', 'gnd', 'pic', pin));
         }
@@ -596,7 +653,9 @@ export function createI80386DXMemoryBoard({
         if (handshake[ack] === 0 && dmaJob.kind === 'memory-write') {
             const lane = (dmaJob.address & 3) * 8;
             const pins = DATA.slice(lane, lane + dmaJob.width * 8);
-            circuit.drive(part, Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]])));
+            const drive = selected.model.floppy ? bitDrives(pins, selected.model.writeUnit) :
+                Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]]));
+            circuit.drive(part, drive);
             circuit.settle();
         }
     }
@@ -656,6 +715,8 @@ export function createI80386DXMemoryBoard({
                 circuit.drive('dma', {...idleDMA, hold_out: Number(holdLevel || Boolean(primaryRequestsBus))});
             } else if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
             if (uart && reset) uart.reset();
+            if (diskette && reset) diskette.reset();
+            if (floppyIRQ) circuit.drive('fdc', {irq6: Number(diskette.irq)});
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
             if (uartIRQ) driveUARTInterrupt();
@@ -803,7 +864,7 @@ export function createI80386DXMemoryBoard({
                     deviceAccess = {...access, device};
                 }
                 if (deviceAccess) {
-                    const {register, lane, device: {id, core, preview, validate}} = deviceAccess;
+                    const {register, lane, device: {id, core, peek, preview, validate}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
                         throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
@@ -811,8 +872,8 @@ export function createI80386DXMemoryBoard({
                         pin => circuit.require(id, pin));
                     validate?.(register, write, deviceByte);
                     if (!write) {
-                        preview.setState(core.getState());
-                        const value = preview.read(register);
+                        if (!peek) preview.setState(core.getState());
+                        const value = peek ? peek(register) : preview.read(register);
                         circuit.drive(id, bitDrives(DATA, value * 256 ** lane));
                         circuit.settle();
                     }
@@ -843,8 +904,9 @@ export function createI80386DXMemoryBoard({
                 busPhase = 0;
             }
             if (deviceAccess) {
-                const {register, device: {core, preview}} = deviceAccess;
+                const {register, device: {core, peek, preview}} = deviceAccess;
                 if (write) core.write(register, deviceByte);
+                else if (peek) core.read(register);
                 else core.setState(preview.getState());
             }
             if (timer) {
@@ -891,6 +953,7 @@ export function createI80386DXMemoryBoard({
             ...(isaDMA ? {isa8237: inspectStream(2)} : {}),
             ...(cascade ? {dma16: dmaWords[5], dmaWords} : {}),
             ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
+            ...(diskette ? {floppy: diskette.inspect()} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})
@@ -926,8 +989,7 @@ export function createI80386DXMemoryBoard({
             if (typeof asserted !== 'boolean') throw new TypeError('DMA request level must be boolean');
             const stream = streams.get(channel);
             if (!stream || fault) return false;
-            stream.model.setRequest(asserted);
-            return true;
+            return stream.model.setRequest(asserted);
         },
         setDMA8237EOP(controller, asserted) {
             if (typeof asserted !== 'boolean') throw new TypeError('DMA EOP level must be boolean');
