@@ -612,7 +612,7 @@ path. On-disk export from the Brickwright app remains separate work.
 
 The ROM records the result in the BIOS data area at `0040:0041`.
 AH=01h returns that status in AH and sets carry when the saved
-status indicates failure. A successful read or write clears the
+status indicates failure. A successful read, write or reset clears the
 saved error. The handler uses SS-relative scratch storage, so callers
 keep their DS value. See [Ralf Brown's INT 13h status entry](https://fd.lod.bz/rbil/interrup/bios/1301.html).
 
@@ -625,3 +625,15 @@ writes it back, and reads it into another SRAM buffer. The CLI opts
 into writable media and verifies all 512 bytes in both the exported
 working image and the separate readback buffer. The original input
 bytes are preserved. See [Ralf Brown's INT 13h write entry](https://fd.lod.bz/rbil/interrup/bios/1303.html).
+
+## BIOS disk reset
+
+Call INT 13h with AH=00h and DL=0 to reset drive A. The ROM masks DMA
+channel 2, pulses the floppy controller's reset line, waits for IRQ6,
+drains the four reset completions, and restores the controller's transfer
+settings. It then recalibrates the drive to track zero, retrying when the
+head needs more than 77 steps. The next read or write reprograms and
+unmasks channel 2. A successful reset returns AH=00h with carry clear.
+An unsupported drive returns AH=01h with carry set. A failed
+recalibration returns AH=40h with carry set. See [Ralf Brown's INT 13h
+reset entry](https://fd.lod.bz/rbil/interrup/bios/1300.html).

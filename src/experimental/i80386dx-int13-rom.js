@@ -5,11 +5,20 @@ export const WIRED_INT13_ENTRY = 0x280;
 // The bootstrap has initialized drive A, the DMA cascade, IRQ6 and SS=0.
 // Scratch belongs to the BIOS even when the caller uses a different DS.
 export function assembleWiredInt13() {
+    // A controller reset queues one SENSE INTERRUPT reply per drive.
+    const drainResetCompletions = Array(4).fill(`
+        mov al,8
+        out dx,al
+        in al,dx
+        in al,dx
+    `).join('');
     return assembleRaw(`
         mov ss:[0534h],dx
         mov ss:[0536h],bp
         cmp ax,0100h
-        jb invalid_function
+        jae check_status_function
+        jmp reset_disk
+    check_status_function:
         cmp ax,01ffh
         ja check_transfer
         jmp get_status
@@ -184,6 +193,7 @@ export function assembleWiredInt13() {
         test al,4
         jz bad_buffer
         mov al,ss:[0538h]
+    success:
         xor ah,ah
         mov ss:[0532h],ax
         mov al,0
@@ -235,6 +245,66 @@ export function assembleWiredInt13() {
         mov dx,ss:[0534h]
         mov bp,ss:[0536h]
         iret
+
+    reset_disk:
+        mov ax,dx
+        cmp al,0
+        je reset_drive_a
+        jmp bad_function
+    reset_drive_a:
+        mov al,6                   ; Mask DMA channel 2 during reset
+        out 0ah,al
+        mov dx,03f2h
+        mov al,18h                 ; Hold FDC in reset, leave motor A on
+        out dx,al
+        mov al,1ch                 ; Release reset with DMA and IRQ6 enabled
+        out dx,al
+        sti
+        hlt
+        cli
+        mov dx,03f5h
+        ${drainResetCompletions}
+        mov al,3                   ; SPECIFY, same timing and DMA mode as bootstrap
+        out dx,al
+        mov al,0dfh
+        out dx,al
+        mov al,2
+        out dx,al
+        mov al,4                   ; Up to four recalibrations of 77 steps
+        mov ss:[0538h],al
+    recalibrate:
+        mov al,7
+        out dx,al
+        mov al,0
+        out dx,al
+        sti
+        hlt
+        cli
+        mov al,8
+        out dx,al
+        in al,dx
+        cmp al,80h
+        je reset_failed
+        mov ss:[0542h],al
+        in al,dx
+        mov ss:[0543h],al
+        mov al,ss:[0542h]
+        cmp al,70h                 ; Abnormal seek end with equipment check
+        jne check_recalibrated
+        mov al,ss:[0538h]
+        dec al
+        mov ss:[0538h],al
+        jnz recalibrate
+        jmp reset_failed
+    check_recalibrated:
+        cmp al,20h
+        jne reset_failed
+        mov al,ss:[0543h]
+        cmp al,0
+        jne reset_failed
+        jmp success
+    reset_failed:
+        jmp bad_seek
     `, WIRED_INT13_ENTRY);
 }
 

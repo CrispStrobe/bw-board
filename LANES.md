@@ -1,3 +1,14 @@
+## Wired 386DX BIOS disk reset — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-reset`. Base: `8bd3a205`.
+AH=00h resets the wired floppy controller, restores its DMA configuration,
+and recalibrates drive A to track zero. The same saved status and carry
+conventions apply to reset, read and write. The reference and compiled
+circuit tests cover clearing a saved error, recovering an unread FDC
+result, recalibration from cylinder 255, rejecting an unsupported drive,
+and transferring sectors after reset. Geometry and app integration remain
+pending.
+
 ## Wired 386DX BIOS disk status and write CLI — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-status`. Base: `de55feca`.
