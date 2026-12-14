@@ -386,9 +386,14 @@ export function createLabwiredAdapter (opts) {
       throw new Error('ESP32-4848S040 H1 routing disagrees with GPIO direction registers');
     }
     if (!Array.isArray(rows)) return;
+    let changed = false;
     rows.forEach((row, i) => {
-      if (row && typeof row.mode === 'string') routing.set(names[i], row.mode);
+      if (row && typeof row.mode === 'string' && routing.get(names[i]) !== row.mode) {
+        routing.set(names[i], row.mode);
+        changed = true;
+      }
     });
+    return changed;
   }
 
   /**
@@ -594,7 +599,7 @@ export function createLabwiredAdapter (opts) {
     if (typeof batch.nowCycle === 'number') cycleNow = BigInt(Math.round(batch.nowCycle));
     const edges = batch.edges ?? [];
     const reconfigured = refreshPulls();
-    if (edges.length || reconfigured) refreshRouting();
+    const routingChanged = (edges.length || reconfigured || opts.gpioFeedback) && refreshRouting();
     for (const e of edges) {
       const name = names[e.ch];
       if (name === undefined || nrfI2cPins.has(name)) continue;             // never fall through to ch 0
@@ -602,7 +607,7 @@ export function createLabwiredAdapter (opts) {
     }
     // A reconfiguration moves no pad, so it produces no edge — republish
     // everything, or the board keeps a description the chip has abandoned.
-    if (reconfigured) publishAll(timeNs());
+    if (reconfigured || routingChanged) publishAll(timeNs());
     // An event may show the former input level after DIR has changed.
     // Couple these pins from the same register snapshot instead.
     for (const name of nrfI2cPins) publish(name, false, timeNs());

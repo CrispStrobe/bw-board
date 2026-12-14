@@ -46,6 +46,20 @@ const BLINK = netlist(
 );
 
 describe('labwired bridge: our netlist → their system manifest', () => {
+    it('passes the Pico 2 GPIO attachments and flash origin to the adapter', () => {
+        const board = netlist(
+            [['pico', 'pi_pico'], ['indicator', 'led']],
+            [['signal', 'pico.gp2', 'indicator.anode']],
+        );
+        const options = labwiredAdapterOptionsFor({ netlist: board, chipKind: 'pico2' });
+        assert.equal(options.firmwareAddress, 0x10000000);
+        assert.equal(options.mcuId, 'pico');
+        assert.equal(options.pins.gp2.pin, 2);
+        assert.ok(options.attachments.find(({ pin }) => pin === 'gp2').parts
+            .some(({ kind, terminal }) => kind === 'led' && terminal === 'anode'));
+        assert.equal(options.attachments.find(({ pin }) => pin === 'gp3').parts.length, 0);
+    });
+
     it('every header pin gets an injection binding, whatever it is wired to', () => {
         const built = buildLabwiredSystem({ netlist: BLINK });
         assert.equal(built.ok, true);

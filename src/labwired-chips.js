@@ -1091,12 +1091,26 @@ export const ESP32_4848S040 = {
   },
 };
 
+const PICO2 = {
+  chipYaml: LABWIRED_CATALOG.rp2350.chipYaml,
+  pins: Object.fromEntries([...Array.from({ length: 23 }, (_, pin) => pin), 25, 26, 27, 28]
+    .map(pin => ['gp' + pin, { peripheral: 'sio', pin }])),
+  clockHz: LABWIRED_CATALOG.rp2350.clockHz,
+  flashOrigin: 0x10000000,
+  name: 'bw-pico2',
+  boardKinds: ['pi_pico'],
+  physicalKindOnly: true,
+  supplyTerminals: ['3v3', '3v3_en', 'vbus', 'vsys', 'agnd', 'adc_vref',
+    ...Array.from({ length: 7 }, (_, index) => 'gnd_' + (index + 1))],
+};
+
 /** Board-part kind → heavy-tier chip. The one place a new chip gets added. */
 export const LABWIRED_CHIPS = {
   stm32f030: STM32F0,
   arduino_uno: ATMEGA328P,
   microbit_v2: MICROBIT_V2,
   microbit: MICROBIT_V2,
+  pico2: PICO2,
   pybadge: PYBADGE,
   esp32_devkit: ESP32_DEVKIT,
   esp32_4848s040: ESP32_4848S040,
