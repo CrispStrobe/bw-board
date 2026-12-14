@@ -171,3 +171,21 @@ interrupt delivery yet.
 ```sh
 node --test test/i80386dx-pit.test.mjs
 ```
+
+## Optional wired 8259 poll lesson
+
+Pass `pic: true` to install a single 8259 command port at `0x20`
+and a data port at `0x21`. With `pit: true`, the board wires OUT0 to
+IR0 by default. The other IRQ inputs are grounded. The PIC latches a
+rising edge, retains masked requests, exposes INT through a probe, and
+supports fixed priority with explicit EOI. The boot CPU keeps INTR idle
+and services the request by issuing OCW3 and reading the poll word.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --pic
+```
+
+The ROM writes the IRQ0 poll word `0x80` to the POST latch, sends EOI and
+halts. The JSON includes the solved timer and interrupt levels, PIC
+request and in-service bits, and the interrupt mask. Changing the IRQ
+wire to another input changes the IRQ number in the poll word.

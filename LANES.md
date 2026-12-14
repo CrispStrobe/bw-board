@@ -1,3 +1,17 @@
+## Wired 386DX timer interrupt polling — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pic`. Base: `761e75f`.
+Scope: add a single edge-triggered 8259 poll path over the existing wired
+byte bus and a runnable headless ROM. Wire PIT OUT0 to PIC IR0 and expose
+the solved INT probe. Use fixed priorities and explicit EOI. Keep CPU
+INTR/INTA and app integration outside this polling milestone.
+
+Local qualification: 148 tests passed across both wired 386DX solvers and
+the functional 8254/8259 suites. Running the CLI on the compiled PGA model
+returned POST 0x80 and a cleared ISR. Negative controls cover rewired,
+grounded and floating inputs, masking, unsupported initialisation and
+reset during a READY# wait.
+
 ## Wired 386DX timer — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-pit`. Base: `b224976`.

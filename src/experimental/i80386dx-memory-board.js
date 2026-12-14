@@ -1,6 +1,7 @@
 import {getDevice} from '../devices.js';
 import {registerBusMemory} from '../devices/bus-memory.js';
 import {I8254} from '../i8254.js';
+import {I8259} from '../i8259.js';
 import {NS16C550} from '../ns16c550.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
@@ -15,9 +16,11 @@ const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
 const COM1_BASE = 0x3f8;
+const PIC_BASE = 0x20;
+const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
-const BYTE_IO_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
+const BYTE_IO_PINS = [...ADDRESS, ...ENABLE, 'm_io', 'w_r', ...DATA];
 const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
@@ -56,6 +59,25 @@ export function createI80386DXCOM1EchoROM() {
     return rom;
 }
 
+export function createI80386DXTimerPollROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xb0, 0x13, 0xe6, 0x20, // PIC ICW1: single, edge-triggered, ICW4 follows
+        0xb0, 0x08, 0xe6, 0x21, // PIC ICW2: vector base
+        0xb0, 0x01, 0xe6, 0x21, // PIC ICW4: 8086 mode and explicit EOI
+        0xb0, 0x10, 0xe6, 0x43, // PIT counter 0: mode 0, low-byte access
+        0xb0, 0x10, 0xe6, 0x40, // Wait sixteen timer clocks
+        0xb0, 0x0c, 0xe6, 0x20, // poll: arm the PIC poll read
+        0xe4, 0x20,             // IN AL,20h
+        0xa8, 0x80,             // TEST AL,80h
+        0x74, 0xf6,             // JZ poll
+        0xe6, 0x80,             // Send the IRQ poll word to the POST latch
+        0xb0, 0x20, 0xe6, 0x20, // PIC nonspecific EOI
+        0xf4                    // HLT
+    ], 0x100);
+    return rom;
+}
+
 function byteIOAccess(circuit, part, base, size) {
     const read = pin => circuit.read(part, pin);
     if (read('m_io') !== 0) return null;
@@ -65,6 +87,38 @@ function byteIOAccess(circuit, part, base, size) {
     if (offset < 0 || offset >= size) return null;
     const lane = [0b1110, 0b1101, 0b1011, 0b0111].indexOf(readBits(ENABLE, read));
     return lane < 0 ? null : {register: offset + lane, lane};
+}
+
+function validateTimerAccess(register, write, value) {
+    if (register !== 0 && (register !== 3 || !write || (value & 0xc0))) {
+        throw new CircuitFault('UNSUPPORTED_PIT_PORT', 'wired PIT supports counter 0 and its control word');
+    }
+    if (register === 3 && (value & 0x30) && ((value & 1) || ![0, 2, 3].includes((value >> 1) & 7))) {
+        throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
+    }
+}
+
+function picInitialized(controller) {
+    return controller.initPhase === 0 && controller.icw4 === 1;
+}
+
+function validatePICAccess(controller, register, write, value) {
+    if (write && register === 0 && (value & 0x10)) {
+        if (value !== 0x13) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW1 must select single edge-triggered PIC with ICW4');
+        return;
+    }
+    if (write && register === 1 && controller.initPhase === 1) return;
+    if (write && register === 1 && controller.initPhase === 3) {
+        if (value !== 1) throw new CircuitFault('UNSUPPORTED_PIC_MODE', 'ICW4 must select 8086 mode and explicit EOI');
+        return;
+    }
+    if (!picInitialized(controller)) {
+        throw new CircuitFault('PIC_NOT_INITIALIZED', 'complete the ICW sequence before accessing operational registers');
+    }
+    if (write && register === 0 && ![0x0a, 0x0b, 0x0c, 0x20, 0x40].includes(value) &&
+        (value < 0x60 || value > 0x67)) {
+        throw new CircuitFault('UNSUPPORTED_PIC_COMMAND', 'wired PIC supports fixed priority, poll and explicit EOI');
+    }
 }
 
 function memoryDecoder(romLowAlias) {
@@ -102,6 +156,7 @@ export function createI80386DXMemoryBoard({
     cpuPackage = 'signals',
     com1 = false,
     pit = false,
+    pic = false,
     editWires = wires => wires
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
@@ -110,6 +165,7 @@ export function createI80386DXMemoryBoard({
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof pit !== 'boolean') throw new TypeError('pit');
+    if (typeof pic !== 'boolean') throw new TypeError('pic');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
@@ -124,7 +180,14 @@ export function createI80386DXMemoryBoard({
         holdMode2Low: true,
         onOutput: (channel, level) => { if (channel === 0) pitOutput = level; }
     }) : null;
-    const timerRead = pit ? new I8254() : null;
+    const controller = pic ? new I8259() : null;
+    const byteDevices = [];
+    if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
+    if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),
+        validate: validateTimerAccess});
+    if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
+        validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
+    let previousIRQ = 0, picLevel = 0;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
@@ -142,21 +205,24 @@ export function createI80386DXMemoryBoard({
         ...['reset', 'bs16_n'].map(pin => wire('inputs', pin, 'cpu')),
         ...DATA.slice(0, 8).map(pin => wire('cpu', pin, 'post'))
     ];
-    if (uart) {
-        const pins = [...BYTE_IO_PINS, 'w_r', ...DATA];
-        parts.push({id: 'com1', pins, outputs: DATA});
-        wires.push(...pins.map(pin => wire('cpu', pin, 'com1')));
+    const devicePins = {pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int']};
+    const deviceOutputs = {pit: ['out0'], pic: ['int']};
+    for (const {id} of byteDevices) {
+        parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
+            outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
+        wires.push(...BYTE_IO_PINS.map(pin => wire('cpu', pin, id)));
     }
     if (timer) {
-        const busPins = [...BYTE_IO_PINS, 'w_r', ...DATA];
-        parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']},
-            {id: 'pit', pins: [...busPins, 'clk0', 'gate0', 'reset', 'out0'], outputs: [...DATA, 'out0']},
-            {id: 'pit_probe', pins: ['in']});
-        wires.push(...busPins.map(pin => wire('cpu', pin, 'pit')),
-            wire('pit_clock', 'clk', 'pit', 'clk0'),
-            wire('inputs', 'reset', 'pit'),
-            wire('inputs', 'vcc', 'pit', 'gate0'),
-            wire('pit', 'out0', 'pit_probe', 'in'));
+        parts.push({id: 'pit_clock', pins: ['clk'], outputs: ['clk']}, {id: 'pit_probe', pins: ['in']});
+        wires.push(wire('pit_clock', 'clk', 'pit', 'clk0'), wire('inputs', 'reset', 'pit'),
+            wire('inputs', 'vcc', 'pit', 'gate0'), wire('pit', 'out0', 'pit_probe', 'in'));
+    }
+    if (controller) {
+        parts.push({id: 'pic_probe', pins: ['in']});
+        wires.push(wire('inputs', 'reset', 'pic'), wire('pic', 'int', 'pic_probe', 'in'));
+        for (const pin of PIC_IRQ) {
+            wires.push(pin === 'ir0' && timer ? wire('pit', 'out0', 'pic', pin) : wire('inputs', 'gnd', 'pic', pin));
+        }
     }
     for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
         const isROM = prefix === 'rom';
@@ -219,17 +285,26 @@ export function createI80386DXMemoryBoard({
     let postByte = null, postWrites = 0;
     let signals = {posting: false, writingRam: false};
 
+    function samplePIC() {
+        const irq = readBits(PIC_IRQ, pin => circuit.require('pic', pin));
+        const rising = irq & ~previousIRQ;
+        if (picInitialized(controller) && rising) {
+            for (const index of PIC_IRQ.keys()) {
+                if (rising & (1 << index)) controller.setIRQ(index, 1);
+            }
+        }
+        previousIRQ = irq;
+    }
+
     function stepPhase({reset = false, holdReady = false} = {}) {
         if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
         if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean') throw new TypeError('phase inputs must be boolean');
         try {
             circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
-            if (uart) {
-                if (reset) uart.reset();
-                circuit.drive('com1', RELEASED_DATA);
-            }
-            if (timer) circuit.drive('pit', {...RELEASED_DATA, out0: pitOutput});
+            if (uart && reset) uart.reset();
+            for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
+            if (timer) circuit.drive('pit', {out0: pitOutput});
             circuit.settle();
             if (timer) {
                 const timerReset = circuit.require('pit', 'reset');
@@ -251,6 +326,16 @@ export function createI80386DXMemoryBoard({
                 }
                 pitClock = clock;
             }
+            if (controller) {
+                if (timer) {
+                    circuit.drive('pit', {out0: pitOutput});
+                    circuit.settle();
+                }
+                if (circuit.require('pic', 'reset')) {
+                    controller.reset();
+                    previousIRQ = 0;
+                } else samplePIC();
+            }
             circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
 
@@ -269,49 +354,32 @@ export function createI80386DXMemoryBoard({
             }
 
             let nextPost = null;
-            let serialAccess = null, serialByte = null;
-            let timerAccess = null, timerByte = null;
+            let deviceAccess = null, deviceByte = null;
             if (acknowledge) {
                 if (readCPU('bs16_n') !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
-                if (uart) serialAccess = byteIOAccess(circuit, 'com1', COM1_BASE, 8);
-                if (timer) timerAccess = byteIOAccess(circuit, 'pit', PIT_BASE, 4);
-                if (timerAccess && (serialAccess || signals.posting || signals.writingRam)) {
-                    throw new CircuitFault('IO_SELECT_OVERLAP', 'PIT and another bus target both selected');
+                for (const device of byteDevices) {
+                    const {id, base, size} = device;
+                    const access = byteIOAccess(circuit, id, base, size);
+                    if (!access) continue;
+                    if (deviceAccess || signals.posting || signals.writingRam) {
+                        throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
+                    }
+                    deviceAccess = {...access, device};
                 }
-                if (serialAccess) {
-                    const {register, lane} = serialAccess;
-                    if (circuit.require('com1', 'w_r') !== Number(write)) {
-                        throw new CircuitFault('COM1_DIRECTION_MISMATCH', 'COM1 and CPU disagree on W/R#');
+                if (deviceAccess) {
+                    const {register, lane, device: {id, core, preview, validate}} = deviceAccess;
+                    if (circuit.require(id, 'w_r') !== Number(write)) {
+                        throw new CircuitFault(`${id.toUpperCase()}_DIRECTION_MISMATCH`, `${id} and CPU disagree on W/R#`);
                     }
-                    if (write) {
-                        serialByte = readBits(DATA.slice(lane * 8, lane * 8 + 8),
-                            pin => circuit.require('com1', pin));
-                    } else {
-                        uartRead.setState(uart.getState());
-                        const value = uartRead.read(register);
-                        circuit.drive('com1', bitDrives(DATA, value * 256 ** lane));
-                        circuit.settle();
-                    }
-                } else if (timerAccess) {
-                    const {register, lane} = timerAccess;
-                    if (circuit.require('pit', 'w_r') !== Number(write)) {
-                        throw new CircuitFault('PIT_DIRECTION_MISMATCH', 'PIT and CPU disagree on W/R#');
-                    }
-                    if (write) timerByte = readBits(DATA.slice(lane * 8, lane * 8 + 8),
-                        pin => circuit.require('pit', pin));
-                    if (register !== 0 && (register !== 3 || !write || (timerByte & 0xc0))) {
-                        throw new CircuitFault('UNSUPPORTED_PIT_PORT', 'wired PIT supports counter 0 and its control word');
-                    }
-                    if (register === 3 && (timerByte & 0x30) && ((timerByte & 1) ||
-                        ![0, 2, 3].includes((timerByte >> 1) & 7))) {
-                        throw new CircuitFault('UNSUPPORTED_PIT_MODE', 'wired PIT supports binary modes 0, 2 and 3');
-                    }
+                    if (write) deviceByte = readBits(DATA.slice(lane * 8, lane * 8 + 8),
+                        pin => circuit.require(id, pin));
+                    validate?.(register, write, deviceByte);
                     if (!write) {
-                        timerRead.setState(timer.getState());
-                        const value = timerRead.read(register);
-                        circuit.drive('pit', bitDrives(DATA, value * 256 ** lane));
+                        preview.setState(core.getState());
+                        const value = preview.read(register);
+                        circuit.drive(id, bitDrives(DATA, value * 256 ** lane));
                         circuit.settle();
                     }
                 } else if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
@@ -328,18 +396,21 @@ export function createI80386DXMemoryBoard({
                 throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and CPU disagree on completion');
             }
             if (acknowledge) busPhase = 0;
-            if (serialAccess) {
-                if (write) uart.write(serialAccess.register, serialByte);
-                else uart.setState(uartRead.getState());
-            }
-            if (timerAccess) {
-                if (write) timer.write(timerAccess.register, timerByte);
-                else timer.setState(timerRead.getState());
+            if (deviceAccess) {
+                const {register, device: {core, preview}} = deviceAccess;
+                if (write) core.write(register, deviceByte);
+                else core.setState(preview.getState());
             }
             if (timer) {
                 circuit.drive('pit', {out0: pitOutput});
                 circuit.settle();
                 timerLevel = circuit.read('pit_probe', 'in');
+            }
+            if (controller) {
+                if (timer && write && deviceAccess?.device.core === timer) samplePIC();
+                circuit.drive('pic', {int: Number(controller.intActive)});
+                circuit.settle();
+                picLevel = circuit.read('pic_probe', 'in');
             }
             if (nextPost !== null) {
                 postByte = nextPost;
@@ -357,7 +428,9 @@ export function createI80386DXMemoryBoard({
         return {
             phases, cpu: cpu.snapshot(), signals: {...signals},
             postByte, postWrites, fault: fault ? {...fault} : null,
-            ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {})
+            ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
+            ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
+                isr: controller.isr, mask: controller.imr}} : {})
         };
     }
 

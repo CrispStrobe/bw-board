@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
-import {createI80386DXCOM1EchoROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {
+    createI80386DXCOM1EchoROM, createI80386DXMemoryBoard, createI80386DXTimerPollROM
+} from '../src/experimental/i80386dx-memory-board.js';
 
 async function runCOM1(netBackend, cpuPackage) {
     const board = createI80386DXMemoryBoard({
@@ -41,7 +43,13 @@ if (!process.argv.includes('--experimental')) {
 } else {
     const netBackend = process.argv.includes('--compiled') ? 'compiled' : 'reference';
     const cpuPackage = process.argv.includes('--pga') ? 'pga132' : 'signals';
-    if (process.argv.includes('--com1')) await runCOM1(netBackend, cpuPackage);
+    const com1 = process.argv.includes('--com1');
+    const pic = process.argv.includes('--pic');
+    if (com1 && pic) {
+        console.error('Choose either --com1 or --pic.');
+        process.exitCode = 1;
+    } else if (com1) await runCOM1(netBackend, cpuPackage);
+    else if (pic) runTimerPoll(netBackend, cpuPackage);
     else runPOST(netBackend, cpuPackage);
 }
 
@@ -57,4 +65,17 @@ function runPOST(netBackend, cpuPackage) {
         board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
     assert.deepEqual(bytes, [0x5a, 0xc3, 0x96, 0x17]);
     console.log(JSON.stringify({netBackend, cpuPackage, bytes, ...result}, null, 2));
+}
+
+function runTimerPoll(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, pit: true, pic: true, rom: createI80386DXTimerPollROM()
+    });
+    board.stepPhase({reset: true});
+    const result = board.runPhases(512);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0x80);
+    assert.equal(result.postWrites, 1);
+    assert.equal(result.pic.isr, 0);
+    console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
 }
