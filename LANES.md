@@ -1,3 +1,13 @@
+## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
+plus current Board master `894fcc63`. Scope: wire SS overrides for
+the admitted direct memory forms, move the disk service's scratch
+accesses to SS, and prove that callers with nonzero DS retain their
+data and receive the BIOS result. Verify both circuit solvers and the
+existing INT 13h, DMA, COM1 and memory suites. Keep the existing
+multi-sector candidate, shared 386 core, and Brickwright pins intact.
+
 ## Pico 2 GPIO timing follow-through — CLAIMED, 2026-12-14
 
 Owner: Codex Brickwright native application integration, agent cpc_census.
