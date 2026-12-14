@@ -1,3 +1,16 @@
+## Wired 386DX DMA external EOP and auto-initialize — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-eop`. Base: `9e032de4`.
+Scope: separate wired EOP inputs for both AT DMA controllers. Sample a
+pulse on an active cycle, complete the unit at READY#, then terminate
+the service. Auto-initialize restores the base address and count on
+external EOP or natural TC, and leaves the channel unmasked.
+
+All 392 focused tests passed. The 20 new cases cover late READY#, EOP isolation and rewiring, reset,
+simultaneous TC and EOP, and a fresh buffer after reload. Both PGA CLI
+solvers stopped the first service after one word and wrote the complete
+second buffer without reprogramming the controller. No app pin changed.
+
 ## Wired 386DX DMA demand and block transfers — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-at-dma-modes`. Base: `cd287c9d`.

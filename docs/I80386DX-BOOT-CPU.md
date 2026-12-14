@@ -426,6 +426,33 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma --dma-mode=demand
 ```
 
-The ROMs complete the same SRAM round-trip in all three modes. The
-wired fixture models logical bus phases. External EOP, auto-initialization,
-and full ISA electrical timing remain separate work.
+The ROMs complete the same SRAM round-trip in all three modes.
+
+## External end of process and auto-initialization
+
+The primary and secondary controllers each have a wired, active-low
+external EOP input. Use `setDMA8237EOP('primary', true)` or
+`setDMA8237EOP('secondary', true)` to assert the corresponding fixture
+input. Pass `false` to release it. An input pulse sampled during a transfer
+stays pending through a READY# wait. The acknowledged unit completes,
+the controller sets the channel's completion status and releases the
+grant, and the fixture discards the untransferred part of that buffer.
+
+Set bit 4 of the channel's mode register to enable auto-initialization.
+On natural terminal count or external EOP, the controller reloads the
+base address and count and leaves its channel unmasked. A fresh staged
+buffer can request service again without CPU register writes. The
+diagnostics count natural terminal counts and external ends separately.
+See the [Intel 8237A EOP pin description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=3)
+and [auto-initialize description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=6).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-eop
+```
+
+The ROM configures channel 6 for auto-initializing block DMA. The CLI
+pulses EOP during a READY# wait and checks that only the first word was
+transferred. It then stages a new buffer and checks both SRAM words.
+The fixture exposes separate logical external EOP input and peripheral
+TC outputs. The shared bidirectional electrical pin and full ISA
+timing remain separate work.

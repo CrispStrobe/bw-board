@@ -13,7 +13,7 @@ const wiredMode = (value, firstChannel, lastChannel) => {
     const direction = value & 0x0c;
     return channel >= firstChannel && channel <= lastChannel &&
         (direction === 4 || direction === 8) &&
-        (value & 0x30) === 0 && value >>> 6 !== 3;
+        (value & 0x20) === 0 && value >>> 6 !== 3;
 };
 
 /** A wired DMA channel and its staged peripheral stream. */
@@ -22,6 +22,7 @@ export class Wired386DX8237 {
     #requestEnabled = true;
     #moved = 0;
     #terminalCounts = 0;
+    #externalEnds = 0;
 
     constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel, sramBytes = 0x10000} = {}) {
         this.core = core;
@@ -46,6 +47,7 @@ export class Wired386DX8237 {
         this.#requestEnabled = true;
         this.#moved = 0;
         this.#terminalCounts = 0;
+        this.#externalEnds = 0;
     }
 
     validate(register, write, value) {
@@ -104,7 +106,7 @@ export class Wired386DX8237 {
         const device = this.#peripheral;
         if (!this.#hasUnit) throw new CircuitFault('DMA_PERIPHERAL_UNDERRUN', 'the granted stream has no transfer unit');
         if (channel.transferType !== (device.intoMemory ? 1 : 2) ||
-            channel.mode === 3 || channel.autoinit || channel.decrement) {
+            channel.mode === 3 || channel.decrement) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
         const page = this.width === 1 ? channel.page : channel.page & 0xfe;
@@ -125,20 +127,21 @@ export class Wired386DX8237 {
         return this.core.channels[this.channel].curCount === 0;
     }
 
-    acknowledge({kind}, {readValue, terminalCount}) {
+    acknowledge({kind}, {readValue, terminalCount, endOfProcess}) {
         const device = this.#peripheral;
         const wasTerminal = this.terminalUnit;
         // The wired master has already transferred the unit. Advance only
         // the 8237 counters so the byte-oriented callback cannot narrow a word.
-        if (!this.core.completeExternalTransfer(this.channel)) {
+        if (!this.core.completeExternalTransfer(this.channel, {endOfProcess})) {
             throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a serviceable channel');
         }
         if (kind === 'memory-read') device.data[device.offset] = readValue;
         device.offset++;
-        if (terminalCount) device.terminated = true;
+        if (terminalCount || endOfProcess) device.terminated = true;
         if (wasTerminal) this.#terminalCounts++;
+        if (endOfProcess) this.#externalEnds++;
         this.#moved++;
-        return !wasTerminal && this.core.channels[this.channel].mode !== 1;
+        return !wasTerminal && !endOfProcess && this.core.channels[this.channel].mode !== 1;
     }
 
     output() {
@@ -150,7 +153,8 @@ export class Wired386DX8237 {
     inspect() {
         const state = this.core.getState();
         return {[`channel${this.systemChannel}`]: {...state.channels[this.channel]}, status: state.status,
-            transferred: this.#moved, terminalCounts: this.#terminalCounts, requesting: this.requesting};
+            transferred: this.#moved, terminalCounts: this.#terminalCounts, externalEnds: this.#externalEnds,
+            requesting: this.requesting};
     }
 }
 

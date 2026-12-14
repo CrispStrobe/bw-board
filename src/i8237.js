@@ -381,11 +381,15 @@ export class I8237 {
      * Commit one unit already acknowledged on an external bus. The bus
      * adapter owns arbitration and may be finishing a grant after DREQ drops.
      */
-    completeExternalTransfer(channel) {
+    completeExternalTransfer(channel, {endOfProcess = false} = {}) {
         const ch = this.channels[channel];
         if (!ch || ch.masked || (this.command & CMD_DISABLE) ||
             ch.mode === MODE_CASCADE || ch.transferType === XFER_ILLEGAL) return false;
         this._advanceChannel(ch);
+        if (endOfProcess) {
+            if (!ch.tcHit) this._terminalCount(ch);
+            ch.swRequest = false;
+        }
         ch.tcHit = false;
         this._updateHrq();
         return true;

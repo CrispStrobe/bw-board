@@ -51,7 +51,7 @@ function dmaModeBits(mode) {
     }
 }
 
-export function createI80386DX8237ROM({cascade = false, mode = 'single'} = {}) {
+export function createI80386DX8237ROM({cascade = false, mode = 'single', autoInit = false} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
         ...(cascade ? [
@@ -64,7 +64,7 @@ export function createI80386DX8237ROM({cascade = false, mode = 'single'} = {}) {
         0xb0, 0x05, 0xe6, 0x04,             // DMA address high
         0xb0, 0x03, 0xe6, 0x05,             // Four bytes, count low
         0xb0, 0x00, 0xe6, 0x05,             // Count high
-        0xb0, dmaModeBits(mode) | 0x06, 0xe6, 0x0b, // Channel 2 write to memory
+        0xb0, dmaModeBits(mode) | (autoInit ? 0x16 : 0x06), 0xe6, 0x0b, // Channel 2 write to memory
         0xb0, 0x02, 0xe6, 0x0a,             // Unmask channel 2
         0xe4, 0x08, 0xa8, 0x04, 0x74, 0xfa, // Poll terminal count on channel 2
         0x66, 0xa1, 0x03, 0x05,             // MOV EAX,[0503h]
@@ -73,7 +73,7 @@ export function createI80386DX8237ROM({cascade = false, mode = 'single'} = {}) {
     return rom;
 }
 
-function programWordDMA(channel, page, address, mode = 'single') {
+function programWordDMA(channel, page, address, mode = 'single', autoInit = false) {
     const pagePort = {5: 0x8b, 6: 0x89, 7: 0x8a}[channel];
     if (pagePort === undefined) throw new RangeError('expected AT DMA word channel 5, 6 or 7');
     const localChannel = channel - 4;
@@ -86,16 +86,16 @@ function programWordDMA(channel, page, address, mode = 'single') {
         0xb0, address >>> 8, 0xe6, addressPort,
         0xb0, 0x01, 0xe6, countPort,                     // Two words
         0xb0, 0x00, 0xe6, countPort,
-        0xb0, dmaModeBits(mode) | 4 | localChannel, 0xe6, 0xd6, // Write to memory
+        0xb0, dmaModeBits(mode) | (autoInit ? 0x14 : 4) | localChannel, 0xe6, 0xd6, // Write to memory
         0xb0, localChannel, 0xe6, 0xd4,                 // Unmask the word channel
         0xe4, 0xd0, 0xa8, 1 << localChannel, 0x74, 0xfa // Poll terminal count
     ];
 }
 
-export function createI80386DX8237WordROM({channel = 5, mode = 'single'} = {}) {
+export function createI80386DX8237WordROM({channel = 5, mode = 'single', autoInit = false} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
-        ...programWordDMA(channel, 0, 0x281, mode),
+        ...programWordDMA(channel, 0, 0x281, mode, autoInit),
         0x66, 0xa1, 0x02, 0x05, // MOV EAX,[0502h]
         0xe6, 0x80, 0xf4
     ], 0x100);
@@ -429,9 +429,16 @@ export function createI80386DXMemoryBoard({
         wires.push(wire(part, 'dreq', controller, request), wire(controller, ack, part),
             wire(controller, tc, part), ...DATA.map(pin => wire(part, pin, 'cpu')));
     }
+    const eopInputs = new Map();
+    if (isaDMA) eopInputs.set('primary', {part: 'dma_primary_eop', controller: 'isa_dma', asserted: false});
+    if (cascade) eopInputs.set('secondary', {part: 'dma_secondary_eop', controller: 'dma_secondary', asserted: false});
+    for (const {part, controller: device} of eopInputs.values()) {
+        parts.push({id: part, pins: ['out_n'], outputs: ['out_n']});
+        wires.push(wire(part, 'out_n', device, 'eop_n'));
+    }
     const uartIRQ = Boolean(uart && controller);
     const secondaryOutputs = ['hold_out', 'dack4_n', 'word_grant', ...wordOutputs];
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'eop_n', ...wordInputs, ...secondaryOutputs], isa_dma: ['dreq2', 'dack2_n', 'tc', 'eop_n'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
     const deviceOutputs = {dma_secondary: secondaryOutputs, isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
@@ -579,7 +586,10 @@ export function createI80386DXMemoryBoard({
         }
         if (!selected) return;
 
-        const {part, ack, handshake} = selected;
+        const {part, controller, ack, handshake} = selected;
+        // An external pulse is sampled on the active cycle. Keep it pending
+        // while READY# delays that cycle, then terminate after its bus receipt.
+        if (circuit.require(controller, 'eop_n') === 0) dmaJob.endOfProcess = true;
         if (acknowledge && circuit.require(part, ack) !== 0) {
             throw new CircuitFault('DMA_DACK_NOT_ASSERTED', `the peripheral did not receive ${ack}`);
         }
@@ -610,7 +620,7 @@ export function createI80386DXMemoryBoard({
                     readBits(DATA.slice(lane, lane + transfer.width * 8),
                         pin => circuit.require(stream.part, pin)) : undefined;
                 const burst = stream.model.acknowledge(transfer, {
-                    readValue, terminalCount: stream.handshake[stream.tc] === 1
+                    readValue, terminalCount: stream.handshake[stream.tc] === 1, endOfProcess: dmaJob.endOfProcess
                 });
                 if (burst) burstChannel = channel;
                 else yieldISABus();
@@ -651,6 +661,10 @@ export function createI80386DXMemoryBoard({
             if (uartIRQ) driveUARTInterrupt();
             for (const {model, part} of streams.values()) {
                 circuit.drive(part, {...RELEASED_DATA, dreq: Number(model.requesting)});
+            }
+            for (const input of eopInputs.values()) {
+                if (reset) input.asserted = false;
+                circuit.drive(input.part, {out_n: Number(!input.asserted)});
             }
             circuit.settle();
             if (burstChannel !== null) {
@@ -913,6 +927,13 @@ export function createI80386DXMemoryBoard({
             const stream = streams.get(channel);
             if (!stream || fault) return false;
             stream.model.setRequest(asserted);
+            return true;
+        },
+        setDMA8237EOP(controller, asserted) {
+            if (typeof asserted !== 'boolean') throw new TypeError('DMA EOP level must be boolean');
+            const input = eopInputs.get(controller);
+            if (!input || fault) return false;
+            input.asserted = asserted;
             return true;
         },
         dma8237Output(channel = 2) {

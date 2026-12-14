@@ -68,6 +68,7 @@ if (!process.argv.includes('--experimental')) {
     const atDMA = process.argv.includes('--at-dma');
     const wordOptions = process.argv.filter(arg => arg === '--at-dma16' || arg.startsWith('--at-dma16='));
     const atDMAWrap = process.argv.includes('--at-dma-wrap');
+    const atDMAEOP = process.argv.includes('--at-dma-eop');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -79,13 +80,14 @@ if (!process.argv.includes('--experimental')) {
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16 or --at-dma-wrap.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap or --at-dma-eop.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
+    else if (atDMAEOP) runATDMAEOP(netBackend, cpuPackage);
     else if (atDMAWrap) runATDMAWrap(netBackend, cpuPackage);
     else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel, mode);
     else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA, mode);
@@ -221,4 +223,40 @@ function runATDMAWrap(netBackend, cpuPackage) {
     assert.equal(result.cpu.eax, 0x89ab);
     assert.equal(result.dmaWords[6].terminalCounts, 1);
     console.log(JSON.stringify({netBackend, cpuPackage, transfers, posts, ...result}, null, 2));
+}
+
+function runATDMAEOP(netBackend, cpuPackage) {
+    const channel = 6;
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true,
+        rom: createI80386DX8237WordROM({channel, mode: 'block', autoInit: true})
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel}));
+    for (let phase = 0; phase < 850; phase++) {
+        board.stepPhase();
+        if (board.snapshot().dmaWords[channel].handshake.dack6_n === 0) break;
+    }
+    assert.equal(board.snapshot().dmaWords[channel].handshake.dack6_n, 0);
+    board.setDMA8237EOP('secondary', true);
+    assert.equal(board.stepPhase({holdReady: true}), null);
+    board.setDMA8237EOP('secondary', false);
+    const stopped = board.runPhases(240);
+    const stoppedChannel = stopped.dmaWords[channel];
+    assert.equal(stopped.cpu.status, 'halted');
+    assert.equal(stopped.cpu.eax, 0xcdef);
+    assert.equal(stoppedChannel.transferred, 1);
+    assert.equal(stoppedChannel.externalEnds, 1);
+    assert.equal(stoppedChannel.channel6.curAddr, 0x281);
+    assert.equal(stoppedChannel.channel6.curCount, 1);
+    assert.equal(stoppedChannel.channel6.masked, false);
+
+    assert.ok(board.stageDMA8237(Uint16Array.of(0x1234, 0x5678), {channel}));
+    const result = board.runPhases(240);
+    assert.equal(result.dmaWords[channel].transferred, 3);
+    assert.equal(result.dmaWords[channel].terminalCounts, 1);
+    const bytes = [0x502, 0x503, 0x504, 0x505].map(address =>
+        board.inspectMemory(`ram${address & 3}`).bytes[address >>> 2]);
+    assert.deepEqual(bytes, [0x34, 0x12, 0x78, 0x56]);
+    console.log(JSON.stringify({netBackend, cpuPackage, afterExternalEOP: stoppedChannel, bytes, ...result}, null, 2));
 }
