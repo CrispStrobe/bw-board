@@ -124,11 +124,12 @@ export function createI80386DXFloppyDemoImage() {
     };
 }
 
-function floppyReadProgram({
-    count, destination, cascade, pic, interrupts = false, initialize = true, sector = 1, resultsAt = 0x510
+function floppyTransferProgram({
+    count, destination, cascade, pic, interrupts = false, initialize = true, sector = 1, resultsAt = 0x510,
+    write = false, irqAddress = 0x200
 }) {
     const resetReplies = Array.from({length: 4}, () => [0xb0, 0x08, 0xee, 0xec, 0xec]).flat();
-    const readCommand = [0x46, 0x00, 0x00, 0x00, sector, 0x02, sector, 0x1b, 0xff];
+    const dataCommand = [write ? 0x45 : 0x46, 0x00, 0x00, 0x00, sector, 0x02, sector, 0x1b, 0xff];
     const results = Array.from({length: 7}, (_, index) => {
         const address = resultsAt + index;
         return [0xec, 0xa2, address & 0xff, address >>> 8];
@@ -136,8 +137,8 @@ function floppyReadProgram({
     return [
         ...(initialize && interrupts ? [
             0xbc, 0x00, 0x80,                                  // Stack at 0000:8000
-            0x66, 0xb8, 0x00, 0x02, 0x00, 0xf0,
-            0x66, 0xa3, 0x38, 0x00                           // Vector 0Eh points to F000:0200
+            0x66, 0xb8, irqAddress & 0xff, irqAddress >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x38, 0x00                           // Install IRQ6 vector
         ] : []),
         ...(initialize && cascade ? [0xb0, 0xc0, 0xe6, 0xd6, 0xb0, 0x00, 0xe6, 0xd4] : []),
         0xb0, 0x00, 0xe6, 0x81,                               // DMA channel 2 page 0
@@ -146,7 +147,7 @@ function floppyReadProgram({
         0xb0, destination >>> 8, 0xe6, 0x04,
         0xb0, (count - 1) & 0xff, 0xe6, 0x05,
         0xb0, (count - 1) >>> 8, 0xe6, 0x05,
-        0xb0, 0x46, 0xe6, 0x0b,                               // Single peripheral-to-memory DMA
+        0xb0, write ? 0x4a : 0x46, 0xe6, 0x0b,                // Single transfer in the requested direction
         0xb0, 0x02, 0xe6, 0x0a,                               // Unmask channel 2
         ...(initialize ? [
             0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee,              // DOR: motor A, DMA and reset release
@@ -157,7 +158,7 @@ function floppyReadProgram({
             ] : []),
             0xb0, 0x03, 0xee, 0xb0, 0xdf, 0xee, 0xb0, 0x02, 0xee // SPECIFY: DMA enabled
         ] : [0xba, 0xf5, 0x03]),
-        ...readCommand.flatMap(byte => [0xb0, byte, 0xee]),
+        ...dataCommand.flatMap(byte => [0xb0, byte, 0xee]),
         ...(interrupts ? [
             0xfb, 0xf4, 0xfa                                  // Enable IRQ6, wait, then clear IF for handoff
         ] : [
@@ -190,7 +191,7 @@ export function createI80386DXFloppyROM({count = 512, cascade = true, pic = fals
     if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy read must cover 4–512 bytes');
     const rom = createI80386DXBootROM();
     rom.set([
-        ...floppyReadProgram({count, destination: 0x600, cascade, pic}),
+        ...floppyTransferProgram({count, destination: 0x600, cascade, pic}),
         0x66, 0xa1, 0x00, 0x06, 0xe6, 0x80, 0xf4
     ], 0x100);
     return rom;
@@ -216,7 +217,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false} = {}
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00                           // Vector 13h points to the disk service
         ] : []),
-        ...floppyReadProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
+        ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
     ], 0x100);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
@@ -234,7 +235,7 @@ export function createI80386DXFloppyStage2Image({int13 = false, trackRead = fals
     const bootRequest = seekRead ? {count, cylinder, head, segment: 0x800, offset: 0} : {count};
     floppyImage.set(int13 || trackRead || seekRead ? assembleInt13BootSector(bootRequest) : [
         0xb0, 0xb7, 0xe6, 0x80, // First-sector POST
-        ...floppyReadProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
+        ...floppyTransferProgram({count: 512, destination: 0x8000, interrupts: true, initialize: false,
             sector: 2, resultsAt: 0x520}),
         ...floppyBootHandoff(0x8000)
     ]);
@@ -252,6 +253,31 @@ export function createI80386DXFloppyStage2Image({int13 = false, trackRead = fals
     floppyImage.set([0xd2, 0x42, 0x57, 0x33], payloadOffset + (count - 1) * 512 + 0x100);
     floppyImage.set([0x55, 0xaa], payloadOffset + 0x1fe);
     return {floppyImage, floppyGeometry};
+}
+
+export function createI80386DXFloppyWriteROM({count = 512, cascade = true} = {}) {
+    if (!Number.isInteger(count) || count < 4 || count > 512) throw new RangeError('floppy write must cover 4–512 bytes');
+    const rom = createI80386DXBootROM();
+    const settings = {cascade, pic: true, interrupts: true, irqAddress: 0x300};
+    rom.set([
+        ...floppyTransferProgram({...settings, count: 512, destination: 0x600}),
+        0x66, 0xb8, 0xd6, 0x6b, 0x34, 0x21, 0x66, 0xa3, 0x00, 0x06,
+        0x66, 0xb8, 0xfe, 0xdc, 0xba, 0x98, 0x66, 0xa3, 0xfc, 0x07,
+        ...floppyTransferProgram({...settings, count, destination: 0x600, initialize: false, write: true,
+            sector: 2, resultsAt: 0x520}),
+        ...floppyTransferProgram({...settings, count: 512, destination: 0x800, initialize: false,
+            sector: 2, resultsAt: 0x530}),
+        0x66, 0xa1, 0x00, 0x08, 0xe6, 0x80, 0xf4
+    ], 0x100);
+    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x300); // IRQ6 handler: PIC EOI and IRET
+    return rom;
+}
+
+export function createI80386DXFloppyWriteImage() {
+    const {floppyImage: source, floppyGeometry} = createI80386DXFloppyDemoImage();
+    const floppyImage = new Uint8Array(1024).fill(0xe5);
+    floppyImage.set(source);
+    return {floppyImage, floppyGeometry: {...floppyGeometry, sectors: 2}};
 }
 
 export function createI80386DXCOM1EchoROM() {
@@ -447,6 +473,7 @@ export function createI80386DXMemoryBoard({
     floppy = false,
     floppyImage,
     floppyGeometry,
+    floppyWritable = false,
     isa8237 = atDMA || floppy,
     dma = isa8237,
     hold = dma,
@@ -459,9 +486,11 @@ export function createI80386DXMemoryBoard({
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
     if (typeof hold !== 'boolean' || typeof dma !== 'boolean') throw new TypeError('hold and dma must be boolean');
     if (typeof isa8237 !== 'boolean' || typeof atDMA !== 'boolean') throw new TypeError('isa8237 and atDMA must be boolean');
-    if (typeof floppy !== 'boolean') throw new TypeError('floppy');
+    if (typeof floppy !== 'boolean' || typeof floppyWritable !== 'boolean') {
+        throw new TypeError('floppy and floppyWritable must be boolean');
+    }
     if (floppy && !isa8237) throw new RangeError('floppy requires wired DMA channel 2');
-    if (!floppy && (floppyImage !== undefined || floppyGeometry !== undefined)) throw new RangeError('floppy media requires a floppy controller');
+    if (!floppy && (floppyImage !== undefined || floppyGeometry !== undefined || floppyWritable)) throw new RangeError('floppy media requires a floppy controller');
     if (atDMA && !isa8237) throw new RangeError('AT DMA cascade requires the primary 8237');
     if (dma && !hold) throw new RangeError('DMA requires HOLD/HLDA');
     if (isa8237 && !dma) throw new RangeError('8237 requires the wired DMA master');
@@ -488,7 +517,7 @@ export function createI80386DXMemoryBoard({
         onOutput: (channel, level) => { if (channel === 0) pitOutput = level; }
     }) : null;
     const controller = pic ? new I8259() : null;
-    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry) : null;
+    const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),
@@ -1065,6 +1094,7 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
+        exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {
             if (!dma || isaDMA || dmaJob || fault) return false;
             if (kind !== 'memory-read' && kind !== 'memory-write') throw new RangeError('DMA supports SRAM reads and writes');

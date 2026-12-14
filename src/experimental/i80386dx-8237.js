@@ -110,7 +110,7 @@ export class Wired386DX8237 {
         if (!(this.floppy ? this.floppy.requesting : this.#hasUnit)) {
             throw new CircuitFault('DMA_PERIPHERAL_UNDERRUN', 'the granted stream has no transfer unit');
         }
-        const intoMemory = Boolean(this.floppy || device.intoMemory);
+        const intoMemory = this.floppy ? this.floppy.toMemory : device.intoMemory;
         if (channel.transferType !== (intoMemory ? 1 : 2) ||
             channel.mode === 3 || channel.decrement) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
@@ -146,7 +146,7 @@ export class Wired386DX8237 {
             throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a serviceable channel');
         }
         if (this.floppy) {
-            this.floppy.acceptPinByte(0, terminalCount);
+            this.floppy.acceptPinByte(readValue ?? 0, terminalCount);
         } else {
             if (kind === 'memory-read') device.data[device.offset] = readValue;
             device.offset++;
