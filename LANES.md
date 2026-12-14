@@ -1,3 +1,98 @@
+## Pico 2 GPIO and native application supplier reconciliation — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex Brickwright native application integration, agent cpc_census.
+Worktree: `/home/agent/bw-board-native-pico2-17864`.
+Implementation branch: `integrate/pico2-native-20261214`.
+Base: `083b98fc1085773b1c8ae6793ff0d3d4a35d35e8` on canonical master.
+Scope: merge the existing unchanged Pico 2 GPIO producer
+`88aa7696e7a6d160e709b6a8c3de02927f73274b` from
+`feat/pico2-wired-circuit` into current master, retaining the native/full-CI
+ancestor `c584734bbe72fc962e8a089b7de97614262afad9` and all later wired
+386DX/COM1 work. The original Pico 2 branch has no associated open PR and
+the four source paths have no intervening master changes since its base.
+
+Owned source envelope: only the existing delta in
+`src/debug-target-factory.js`, `src/labwired-adapter.js`,
+`src/labwired-bridge.js`, and `src/labwired-chips.js`; focused Pico 2 and
+GPIO-routing regression coverage, bounded integration evidence under
+`docs/receipts/2026-12-14-pico2-native-integration/`, and this ledger entry.
+Prefer an unchanged ancestry-preserving merge. No CPU, solver, COM1,
+workflow-policy, supplier-pin or downstream application source change.
+
+Qualification: inspect the physical Pico 2 header map and no-edge GPIO
+direction feedback; execute real Pico 2/peripheral scenarios and meaningful
+negative controls, adjacent labwired/bridge/target contracts, and retained
+wired COM1/POST controls. Run the existing mandatory exact-head upstream
+qualification before landing, retaining named unavailable inputs and failed
+results. Never replace actual execution with a source-shape assertion or
+weaken the current CI gates. Circuit UI integration is owned separately by
+the native-app carrier/Pico 2 continuation.
+
+The downstream producer is deliberately based on the native c584734 plus
+the unchanged Pico 2 child 88aa769, with the current master ledger retained
+for coordination. Its runtime adds only the original four GPIO files; the
+upstream landing retains COM1 separately through normal merge ancestry.
+Six new Pico 2 contracts and the adjacent suite pass 164/164 without skips.
+All 15 packaged CrispBASIC/Logo/Cowgol peripheral routes pass 78 actual WASM
+scenarios, including missing devices/signals, bad identity, data NACK and
+held bus lines. The old producer refuses the Pico 2 route. Replacing only
+the routing adapter with its previous bytes fails both no-edge feedback
+contracts and makes the actual BMP280 program report SENSOR ERROR.
+Evidence: docs/receipts/2026-12-14-pico2-native-integration/. Complete
+exact-head upstream CI/Harris qualification remains required before landing.
+
+## Wired 386DX COM1 echo lesson — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-com1` (PR #878).
+Base: `cb8a6db29e248146af718444c59219a9db36a289`, plus `f1e2c86fa02d5beccdca961e4346064f8133b7bf`.
+Scope: admit the AL status test and short branches in the boot CPU,
+add an original COM1 echo ROM, and run it with stdin/stdout through
+`scripts/run-i80386dx-memory-board.mjs --com1`. Cover the ROM and CLI
+through the wired solver and preserve the original POST command. No
+supplier pins, native builds, GUI or hosted workflow changes.
+
+Verification: 56 focused wired 386DX tests pass. Before the CLI change,
+the binary streaming test received the stock POST JSON. The new ROM
+polls with no input, echoes separate bursts before EOF, and preserves
+binary input longer than the FIFO. The documented CLI command also
+passed against the compiled solver and PGA-132 model. Consolidate the
+byte-I/O and COM1 candidates in PR #878.
+
+## Wired 386DX COM1 UART — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-com1`. Isolated checkout.
+Base: `4a30304c75e3eb558826754b31938adc2afa5420`, stacked on the byte I/O candidate in PR #877.
+Scope: optional COM1 topology in `src/experimental/i80386dx-memory-board.js`,
+its focused integration test, and a separate COM1 section in
+`docs/I80386DX-BOOT-CPU.md`. Reuse NS16C550. Qualify port decode, byte lanes,
+receive and transmit, waits, reset and disconnected wires in both net solvers.
+Keep the stock memory/POST topology, functional PC, UART model and app pins
+independent. PIC wiring and bit-timed serial are separate work.
+
+Verification: 52 focused wired 386DX tests pass. Both solvers originally
+failed the COM1 ROM test because there was no UART topology. The final ROM
+checks divisor banking, FIFO receive, line status and transmit. Holding
+READY# delays both reads and writes, RESET cancels a held write, swapping
+two physical data nets changes the transmitted byte, and a floating data
+pin faults before transmission. The original PGA SRAM/POST tests pass.
+
+## Byte I/O for the wired 386DX boot CPU — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-byte-io`. Isolated checkout.
+Base: `feea22da0dc3da467647defa62ba48b929f57d0b`.
+Scope: `src/experimental/i80386dx-boot-cpu.js`, a focused wired byte I/O
+test, and `docs/I80386DX-BOOT-CPU.md`. Admit byte IN/OUT at immediate and
+DX addresses and MOV DX, imm16 so the wired CPU can address PC peripherals.
+Prove read sampling, output data lanes, READY# waits and cancellation
+through the digital solver. Keep the memory-board lesson and its port map
+fixed. UART hardware and interrupt delivery are separate work.
+
+Verification: 41 focused tests passed. Before the implementation, both
+solvers rejected the new IN programs at their first unsupported opcode.
+The final tests also check delayed sampling, physical output byte lanes,
+RESET cancellation and a floating data pin. The original PGA ROM, SRAM
+and POST tests still pass. Hosted branch qualification pending.
+
 ## Complete source qualification in explicitly requested full PR CI — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex Brickwright native application supplier integration.
@@ -26,7 +121,7 @@ cases now pass together, 25/25 without skips; the guard failed before the fix.
 A fresh complete exact-head run remains required before landing and adoption;
 the failed verdict and consumer's evidence verifier are unchanged.
 
-## Expose the exact wired 386DX topology — ACTIVE, 2026-12-13
+## Expose the exact wired 386DX topology — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `2bf75312e9b9d4c6982728af3ad74cb5c2fa9519`.
 Scope: Continue wired 386DX candidate `8c43aa5f9` on its branch. Expose a
@@ -35,7 +130,11 @@ and allow a caller to validate wiring against the part manifest while
 constructing the board. Scope is the memory-board factory, its PGA tests,
 and boot documentation. No CPU, package-pin, or device model behavior change.
 
-## Intel386 DX PGA-132 package for the wired 386 — ACTIVE, 2026-12-13
+The factory provides the exact installed wires and a defensive terminal
+manifest. All 134 focused tests passed, including a cut ROM data pin and
+mutation of caller-owned topology copies.
+
+## Intel386 DX PGA-132 package for the wired 386 — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `16b42efc1cacf5826ace0faac098822f51acf885`.
 Scope: Continue wired 386DX candidate `ea83d84d3` on its branch. Add
@@ -45,7 +144,15 @@ physical PGA terminals. Verify Intel's assignments and prove the same
 ROM through actual package pin nets. No package-pin or editor adoption,
 general clock timing, external interrupts, DMA, or CPU implementation changes.
 
-## Reusable wired 386DX memory board — ACTIVE, 2026-12-13
+All 132 pin assignments match extracted Intel Table 1-1. The memory
+lesson runs through the actual package nets with the same phase receipts
+and POST byte as the signal-level board in both solvers. A disconnected
+ROM data net faults on the first fetch. Separate checks refuse missing
+rails, CLK2, wrong power, active HOLD and wires on NC pins.
+All 133 focused tests passed. Swapping D0 and D1 failed the independent
+pin assertion. Clock timing and the Circuit Editor component remain open.
+
+## Reusable wired 386DX memory board — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `1b56b2e17e1a12b6a2bbe9c8aeadf623ab16cad7`.
 Scope: Continue the wired 386DX candidate `fa53375f9` on its branch.
@@ -56,7 +163,17 @@ it in `docs/I80386DX-BOOT-CPU.md`. Reuse the SRAM/EEPROM device models and
 both ideal-net solvers. No changes to the CPU core, device models, package
 pins, firmware binaries or Circuit Editor.
 
-## 386DX reset ROM accesses wired SRAM — ACTIVE, 2026-12-13
+The reusable board runs the owned ROM over four wired EEPROM and four
+SRAM banks plus a POST latch. Both the reference and compiled ideal-net
+solvers execute the same 135 modeled phases, retire seven instructions,
+restore EAX to `0x1796c35a` and emit one `0x5a` POST byte. The peer
+solver comparison includes the ordered transfers and per-bank write counts.
+All 127 focused tests passed with no skips. A removed byte-enable guard
+failed the unaligned SRAM round-trip regression. The headless script
+verifies the lesson on either backend. The PGA component and Circuit
+Editor integration remain open.
+
+## 386DX reset ROM accesses wired SRAM — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `5adaedba164291007d8dd6c9f98ac1c2c0424a3f`.
 Scope: Continue the wired 386DX candidate `3a90cbbc2` on its branch.
@@ -66,7 +183,18 @@ cross-word dwords. Prove the existing SRAM models on four independently wired
 data lanes. No general decoder, changes to `i80386.js`, device model,
 production pin, firmware binary, or UI changes.
 
-## 386DX executes the wired reset ROM — ACTIVE, 2026-12-13
+The owned ROM round-trips an unaligned dword across four wired 62256
+banks, clears the accumulator before reading and emits the reloaded
+byte on the wired POST port. Byte and word paths, DS bounds, disconnected
+SRAM reads and writes, and RESET between two writes are covered. All
+124 focused tests passed with no skips. A mutation publishing a store
+after its first bus word failed the stalled-second-write test. The prior
+reset-ROM head passed [hosted CI](https://github.com/CrispStrobe/bw-board/actions/runs/49151374871).
+The byte-wide memory models and the 386 CPU core were reused unchanged.
+The SRAM controller/test circuit is a fixture. Board packaging
+and editor adoption remain open.
+
+## 386DX executes the wired reset ROM — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `00106fc18867509ccbb03241e0b7775dce660d57`.
 Scope: Continue the wired 386DX candidate `65bb97273` on its branch.
@@ -77,7 +205,18 @@ fetches, far jump and a single wired POST write despite READY# waits.
 Leave `i80386.js`, the separate SingleStepTests PR, AT and Harris behavior,
 package pins, and the UI outside the lane.
 
-## 386DX dynamic bus sizing — ACTIVE, 2026-12-13
+The candidate now executes five admitted reset-ROM instructions on the
+existing 386 CPU. All code fetches and the POST write pass through
+resolved nets. The proof checks the high reset fetch, low far-jump alias,
+two distinct ROM-selected POST bytes, missing wires, unsupported opcodes,
+READY# waits and reset cancellation. Publishing a pending OUT as retired
+reproduced the wait regression in a mutation. All 83 focused checks passed
+with zero skips. The preceding bus-sizing candidate
+[passed hosted CI](https://github.com/CrispStrobe/bw-board/actions/runs/49148764808).
+Wired memory operands, the full PGA component and Brickwright adoption
+remain open.
+
+## 386DX dynamic bus sizing — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `8c978b438a1854172458d298ce341d39f8a8e3d2`.
 Scope: Continue the first wired 386DX candidate `1e8e54638` on its existing
@@ -87,7 +226,17 @@ BS16# read remapping, write duplication and two-beat transfers. Preserve
 existing fixed-width results and unrelated CPU, AT, and Harris behavior.
 No UI, firmware, supplier pin or packaging changes.
 
-## 386DX non-pipelined bus phases — ACTIVE, 2026-12-13
+The candidate now samples BS16# at READY# acknowledgement. Upper-only
+writes duplicate their data, and split transfers retain the original
+address while changing enables for the second physical beat. The decoded
+16-bit ROM test failed on the fixed-width baseline and now covers every
+contiguous byte selection. A split-write regression detected corruption
+when old low-word bits were ORed into the duplicated data. The corrected
+implementation passes 64 focused tests with no skips, including existing
+Harris bus and digital circuit coverage. CPU integration and PGA packaging
+remain open.
+
+## 386DX non-pipelined bus phases — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex. Worktree: isolated sparse checkout. Base: `40cf6beb985b9b21677c7521092f3d3255333a49`.
 Scope: new `src/experimental/i80386dx-bus.js`,
@@ -96,6 +245,14 @@ Deliver the fixed 32-bit physical transfer subset of W386-02 using the existing
 digital net solver, including T1/T2, READY# waits, byte enables and a reset
 vector ROM read with a disconnected-net control. Existing CPU, AT, and
 Harris semantics, UI, pins, and upstream media are outside the claim.
+
+The initial fixed-width implementation qualified nine new tests and fifty
+adjacent digital-circuit and Harris bus tests. A mutation that accepts
+transfers without READY# failed the wait regression. The reference circuit
+read the reset-vector address from connected ROM and rejected independently
+disconnected data and READY# nets. The i80386 adapter, power-on timing,
+BS16# remapping and the full PGA component remain open.
+
 
 ## Standard-speed Spectrum TZX tape insertion — DONE CANDIDATE, 2026-12-06
 

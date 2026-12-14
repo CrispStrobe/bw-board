@@ -355,6 +355,7 @@ async function createLabwiredTarget(opts) {
   let refusals = [];
   let onBoardDisplays = [];
   let boardMatrix;
+  let pico2Feedback = false;
   let controllerId = opts.mcuId;
   if (!chipYaml || !pins) {
     const derived = labwiredAdapterOptionsFor({
@@ -363,6 +364,14 @@ async function createLabwiredTarget(opts) {
     });
     chipYaml = chipYaml ?? derived.chipYaml;
     pins = pins ?? derived.pins;
+    if (opts.chipKind === 'pico2') {
+      // Only watch wired header pins during closely timed GPIO feedback.
+      // Open-drain I2C can change direction without changing the solved level.
+      const attached = derived.attachments.filter(pin => pin.parts.length);
+      pico2Feedback = attached.some(pin => pin.parts.some(({kind, terminal}) =>
+        kind === 'level_shifter4' || ['scl', 'sda'].includes(terminal)));
+      if (pico2Feedback) pins = Object.fromEntries(attached.map(({pin}) => [pin, pins[pin]]));
+    }
     clockHz = clockHz ?? derived.clockHz;
     systemYaml = systemYaml ?? derived.systemYaml;
     firmwareAddress = firmwareAddress ?? derived.firmwareAddress;
@@ -380,7 +389,7 @@ async function createLabwiredTarget(opts) {
   // attachBoard is what arms the engine's logic capture AND seats every pin, so
   // a target built before it would read a board nothing has published to.
   const circuitParts = board.getParts?.() ?? board.parts ?? [];
-  const gpioFeedback = opts.chipKind === 'microbit_v2' && circuitParts.some(({kind}) =>
+  const gpioFeedback = pico2Feedback || opts.chipKind === 'microbit_v2' && circuitParts.some(({kind}) =>
     kind === 'keypad_4x4' || kind === '74hc165' || kind === 'mcp3008');
   const adapter = createLabwiredAdapter({ wasm, chipYaml, firmware, firmwareAddress, pins, clockHz, systemYaml, name,
     boardMatrix, gpioFeedback, extraSegments: opts.extraSegments,

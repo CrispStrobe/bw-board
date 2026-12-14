@@ -1,0 +1,43 @@
+{
+  "schema": "bw.pico2-native-integration-source.v1",
+  "recordedDate": "2026-12-14",
+  "nativeBase": "c584734bbe72fc962e8a089b7de97614262afad9",
+  "originalPico2": "88aa7696e7a6d160e709b6a8c3de02927f73274b",
+  "coordinationClaim": "https://github.com/CrispStrobe/bw-board/pull/879",
+  "claimedMaster": "b2249762babb8db46ebddd49d87e4bc1a604935a",
+  "localRuntimeMerge": "5f280e50c169faeaea6028b7a965d4a4bf895ccf",
+  "sourceTree": "f857e3561afbe613026b4596d06b2c08afd948a0",
+  "runtimeChanges": {
+    "src/debug-target-factory.js": {
+      "gitBlob": "b4a275da08db81f027a300b71704d2fc79b93d70",
+      "sha256": "ba3bc0a2aced2c324c233d9a3ca970c8b8b2e3b0604c193a38fd360c65d0de53",
+      "bytes": 40265
+    },
+    "src/labwired-adapter.js": {
+      "gitBlob": "3cd29e2d533c231b7a76e32364695d3b9a793a6f",
+      "sha256": "32ad6c68984d1a4c4bf05989dbaeebd4b93799dd4176e8307de8099ed9f4106c",
+      "bytes": 46822
+    },
+    "src/labwired-bridge.js": {
+      "gitBlob": "e7b324a7d84ea9acdfa4d1a40338b5282bb3bf02",
+      "sha256": "786aa633533d540a0fc6f1d70f917d58d708845412a36d71a8b69edf07f2c680",
+      "bytes": 25316
+    },
+    "src/labwired-chips.js": {
+      "gitBlob": "4f7236f4d76c51910ba3e394f64b039a9d4392cf",
+      "sha256": "e75cb38a07914d4b134fda7577c7461e321e35bc55d6ea7601f7eb1c1712c6a3",
+      "bytes": 36047
+    }
+  },
+  "results": {
+    "compiledFirmwareRoutes": 15,
+    "compiledFirmwareCases": 78,
+    "compiledFirmwareFailures": 0,
+    "adjacentContractsPassed": 164,
+    "adjacentContractsSkipped": 0,
+    "newContractsPassed": 6,
+    "routingRollbackExpectedFailures": 2,
+    "actualRoutingRollbackObserved": "SENSOR ERROR",
+    "prePico2BaselineObserved": "chip-unmapped"
+  }
+}
