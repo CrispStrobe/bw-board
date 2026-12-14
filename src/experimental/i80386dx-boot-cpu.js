@@ -1,18 +1,53 @@
 import {CircuitFault} from './digital-circuit.js';
-import {ExperimentalI80386, SEG_CS, SEG_DS} from './i80386.js';
+import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
+    [0x00c8, {length: 2}], // ADD AL, CL
+    [0x01d8, {length: 2}], // ADD AX, BX
+    [0x30e4, {length: 2}], // XOR AH, AH
+    [0x3c, {length: 2}], // CMP AL, imm8
+    [0x48, {length: 1}], // DEC AX
+    [0xd0e0, {length: 2}], // SHL AL, 1
+    [0xd1e0, {length: 2}], // SHL AX, 1
+    [0x72, {length: 2}], // JB rel8
+    [0x73, {length: 2}], // JAE rel8
+    [0x76, {length: 2}], // JBE rel8
+    [0x77, {length: 2}], // JA rel8
+    [0x0c, {length: 2}], // OR AL, imm8
+    [0x24, {length: 2}], // AND AL, imm8
+    [0xcd, {length: 2, softwareInt: true}],
+    [0xe9, {length: 3}], // JMP rel16
     [0x74, {length: 2}], // JZ rel8
+    [0x75, {length: 2}], // JNZ rel8
+    [0x3d, {length: 3}], // CMP AX, imm16
     [0xa8, {length: 2}], // TEST AL, imm8
     [0xea, {length: 5}], // JMP FAR ptr16:16
     [0xeb, {length: 2}], // JMP rel8
+    [0xf9, {length: 1}], // STC
     [0xfa, {length: 1}], // CLI
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb8, {length: 3}], // MOV AX, imm16
+    [0xb9, {length: 3}], // MOV CX, imm16
+    [0xbb, {length: 3}], // MOV BX, imm16
+    [0x88e0, {length: 2}], // MOV AL, AH
+    [0x88f0, {length: 2}], // MOV AL, DH
+    [0x89c8, {length: 2}], // MOV AX, CX
+    [0x89d0, {length: 2}], // MOV AX, DX
+    [0x89d8, {length: 2}], // MOV AX, BX
+    [0x89e5, {length: 2}], // MOV BP, SP
+    [0x8cc0, {length: 2}], // MOV AX, ES
+    [0x8b46, {length: 3, kind: 'memory-read', width: 2, stackOperand: true}],
+    [0x8b16, {length: 4, kind: 'memory-read', width: 2}], // MOV DX, [disp16]
+    [0x8916, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DX
+    [0x8b2e, {length: 4, kind: 'memory-read', width: 2}], // MOV BP, [disp16]
+    [0x892e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], BP
+    [0x8946, {length: 3, kind: 'memory-write', width: 2, stackOperand: true}],
+    [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
+    [0x8e, {length: 2, movDS: true}], // MOV DS, AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
@@ -24,8 +59,21 @@ const FORMS = new Map([
     [0xe6, {length: 2}], // OUT imm8, AL
     [0xec, {length: 1, inputPort: 'dx'}], // IN AL, DX
     [0xee, {length: 1}], // OUT DX, AL
+    [0x90, {length: 1}], // NOP
+    [0xfb, {length: 1}], // STI
+    [0xcf, {length: 1, returnFrame: true}], // IRET
     [0xf4, {length: 1}]  // HLT
 ]);
+
+const MODRM_OPCODES = new Set([0x00, 0x01, 0x30, 0x88, 0x89, 0x8b, 0x8c, 0xd0, 0xd1]);
+
+function stackWordTransfers(kind, address, value = 0) {
+    if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
+    return [
+        {kind, address, width: 1, value: value & 0xff},
+        {kind, address: address + 1, width: 1, value: value >>> 8}
+    ];
+}
 
 export class I80386DXBootCPU {
     #bus;
@@ -38,19 +86,41 @@ export class I80386DXBootCPU {
     #pendingOutput = null;
     #pendingInput = null;
     #memory = null;
+    #interrupts;
+    #holdEnabled;
+    #hasNMI;
+    #nmiLevel = 0;
+    #nmiPending = false;
+    #frame = null;
+    #interruptCount = 0;
+    #softwareInterruptCount = 0;
+    #lastVector = null;
 
-    constructor({enabled = false} = {}) {
-        this.#bus = new I80386DXBus({enabled});
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false} = {}) {
+        this.#interrupts = interrupts;
+        this.#hasNMI = nmi;
+        this.#holdEnabled = hold;
+        this.#bus = new I80386DXBus({enabled, hold});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
         this.#cpu = new ExperimentalI80386({
             fetch: address => this.#takeByte(address),
             read: address => {
+                if (this.#frame) return this.#readFrameByte(address);
                 const index = this.#operandByte('memory-read', address);
                 return this.#memory.bytes[index];
             },
             write: (address, value) => {
+                if (this.#frame) {
+                    const frame = this.#frame;
+                    if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
+                        address !== frame.stackAddress + frame.writes.length) {
+                        throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt frame write');
+                    }
+                    frame.writes.push(value);
+                    return;
+                }
                 const index = this.#operandByte('memory-write', address);
                 this.#memory.bytes[index] = value;
             },
@@ -69,22 +139,34 @@ export class I80386DXBootCPU {
     }
 
     part(id = 'cpu') {
-        return this.#bus.part(id);
+        const part = this.#bus.part(id);
+        if (this.#interrupts) part.pins.push('intr');
+        if (this.#hasNMI) part.pins.push('nmi');
+        return part;
     }
 
     snapshot() {
-        return {...this.#visibleState, status: this.#status};
+        return {...this.#visibleState, status: this.#status,
+            ...(this.#hasNMI ? {nmiPending: this.#nmiPending || this.#frame?.nmi === true} : {})};
     }
 
     beginPhase(read) {
         try {
-            if (read('reset') === 1) this.#reset();
+            const reset = read('reset') === 1;
+            if (reset) this.#reset();
             else if (this.#status === 'reset') this.#status = 'running';
             else if (this.#status === 'faulted') {
                 throw new CircuitFault('RESET_REQUIRED', 'assert RESET to recover boot CPU');
             }
-            if (this.#status === 'running' && this.#bus.canSubmit) {
-                this.#bus.submit(this.#nextTransfer());
+            if (this.#hasNMI && !reset) {
+                const level = read('nmi');
+                if (this.#nmiLevel === 0 && level === 1) this.#nmiPending = true;
+                this.#nmiLevel = level;
+            }
+            if (!reset && this.#bus.canSubmit && !(this.#holdEnabled && read('hold') === 1)) {
+                if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
+                if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
+                else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
             return this.#bus.beginPhase(read);
         } catch (error) {
@@ -97,7 +179,10 @@ export class I80386DXBootCPU {
         try {
             const result = this.#bus.endPhase(read);
             if (read('reset') === 1) this.#reset();
-            if (result?.kind === 'code-read') this.#acceptByte(result.value);
+            if (result?.kind === 'interrupt-acknowledge') {
+                if (result.beat === 2) this.#startInterruptEntry(result.value);
+            } else if (result && this.#frame) this.#acceptFrameTransfer(result);
+            else if (result?.kind === 'code-read') this.#acceptByte(result.value);
             else if (result?.kind === 'io-read') {
                 this.#pendingInput.value = result.value;
                 this.#execute();
@@ -109,6 +194,103 @@ export class I80386DXBootCPU {
         } catch (error) {
             this.#status = 'faulted';
             throw error;
+        }
+    }
+
+    #atInstructionBoundary() {
+        return (this.#status === 'running' || this.#status === 'halted') &&
+            !this.#frame && !this.#bytes.length && !this.#memory && !this.#pendingOutput && !this.#pendingInput;
+    }
+
+    #acceptInterrupt(read) {
+        const cpu = this.#cpu;
+        if (this.#nmiPending && !cpu._nmiActive && !cpu._nmiShadow) {
+            this.#nmiPending = false;
+            this.#startInterruptEntry(2, true);
+        } else if (this.#interrupts && (cpu.eflags & 0x200) && !cpu._interruptShadow && read('intr') === 1) {
+            this.#frame = {stage: 'inta'};
+            this.#bus.submitInterruptAcknowledge();
+        }
+    }
+
+    #realModeStack() {
+        const stack = this.#cpu.segmentCaches[SEG_SS];
+        if (this.#cpu.protectedMode || stack.default32) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'requires a 16-bit real-mode stack');
+        }
+        return stack;
+    }
+
+    #startInterruptEntry(vector, nmi = false, software = false) {
+        const table = this.#cpu.idtr;
+        const address = (table.base + 4 * vector) >>> 0;
+        if (4 * vector + 3 > table.limit || (address & 3)) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_IVT', 'requires an aligned real-mode IVT entry');
+        }
+        const stack = this.#realModeStack();
+        const offset = (this.#cpu.sp - 6) & 0xffff;
+        if (offset + 5 > stack.limit) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
+        }
+        this.#frame = {stage: 'entry', vector, nmi, software, stackAddress: (stack.base + offset) >>> 0,
+            transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
+    }
+
+    #startInterruptReturn() {
+        const stack = this.#realModeStack();
+        const transfers = [0, 2, 4].flatMap(index => {
+            const offset = (this.#cpu.sp + index) & 0xffff;
+            if (offset + 1 > stack.limit) {
+                throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved interrupt word exceeds the SS limit');
+            }
+            return stackWordTransfers('memory-read', (stack.base + offset) >>> 0);
+        });
+        this.#frame = {stage: 'return', reads: [], accessed: 0, transfers};
+    }
+
+    #readFrameByte(address) {
+        const frame = this.#frame;
+        const byte = frame.reads[frame.accessed++];
+        if (!byte || byte.address !== address) {
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected IVT or stack read');
+        }
+        return byte.value;
+    }
+
+    #acceptFrameTransfer(result) {
+        const frame = this.#frame;
+        const {kind, address, width} = frame.transfers.shift();
+        if (result.kind !== kind || result.address !== address || result.width !== width) {
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt bus transfer');
+        }
+        if (kind === 'memory-read') {
+            for (let i = 0; i < width; i++) {
+                frame.reads.push({address: address + i, value: (result.value >>> (8 * i)) & 255});
+            }
+        }
+        if (frame.transfers.length) return;
+        if (frame.stage === 'entry') {
+            const delivered = frame.software ? this.#execute() : this.#cpu.interrupt(frame.vector, {nmi: frame.nmi});
+            if (!delivered || frame.accessed !== 4 || frame.writes.length !== 6) {
+                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
+            }
+            frame.stage = 'push';
+            // The core stages IP, CS and FLAGS in final memory order.
+            // Issue the external transfers in architectural push order.
+            frame.transfers = [4, 2, 0].flatMap(offset => stackWordTransfers(
+                'memory-write', frame.stackAddress + offset, frame.writes[offset] | (frame.writes[offset + 1] << 8)
+            ));
+        } else if (frame.stage === 'return') {
+            this.#execute();
+        } else {
+            if (frame.software) this.#softwareInterruptCount++;
+            else {
+                this.#lastVector = frame.vector;
+                this.#interruptCount++;
+            }
+            this.#frame = null;
+            this.#status = 'running';
+            this.#publish();
         }
     }
 
@@ -138,7 +320,7 @@ export class I80386DXBootCPU {
     #acceptByte(value) {
         this.#bytes.push(value);
         let opcode = this.#bytes[0];
-        if (opcode === 0x66) {
+        if (opcode === 0x66 || MODRM_OPCODES.has(opcode)) {
             if (this.#bytes.length === 1) return;
             opcode = (opcode << 8) | this.#bytes[1];
         }
@@ -149,6 +331,21 @@ export class I80386DXBootCPU {
         }
         if (this.#bytes.length < form.length) return;
 
+        if (form.movDS && this.#bytes[1] !== 0xd8) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, AX is wired for opcode 0x8e');
+        }
+
+        if (form.softwareInt) {
+            if (this.#bytes[1] !== 0x13) throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only INT 13h is wired');
+            this.#startInterruptEntry(this.#bytes[1], false, true);
+            return;
+        }
+
+        if (form.returnFrame) {
+            this.#startInterruptReturn();
+            return;
+        }
+
         if (form.inputPort) {
             const address = form.inputPort === 'dx' ? this.#cpu.dx : this.#bytes[1];
             this.#pendingInput = {address};
@@ -156,10 +353,12 @@ export class I80386DXBootCPU {
         }
 
         if (form.kind) {
-            const offset = this.#bytes[form.length - 2] | (this.#bytes[form.length - 1] << 8);
-            const cache = this.#cpu.segmentCaches[SEG_DS];
+            const lastByte = this.#bytes[form.length - 1];
+            const offset = form.stackOperand ? (this.#cpu.bp + (lastByte << 24 >> 24)) & 0xffff :
+                this.#bytes[form.length - 2] | (lastByte << 8);
+            const cache = this.#cpu.segmentCaches[form.stackOperand ? SEG_SS : SEG_DS];
             if (offset + form.width - 1 > cache.limit) {
-                throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode DS limit');
+                throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
             }
             this.#memory = {
                 kind: form.kind, width: form.width, address: (cache.base + offset) >>> 0,
@@ -206,7 +405,14 @@ export class I80386DXBootCPU {
         if (this.#pendingInput) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
         }
+        if (this.#frame?.stage === 'return') {
+            if (this.#frame.accessed !== 6) {
+                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not consume the saved interrupt frame');
+            }
+            this.#frame = null;
+        }
         this.#bytes = [];
+        if (this.#frame?.stage === 'entry') return true;
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
         this.#publish();
@@ -225,7 +431,9 @@ export class I80386DXBootCPU {
         const cpu = this.#cpu;
         this.#visibleState = {
             cs: cpu.cs, eip: cpu.eip, csBase: cpu.segmentCaches[SEG_CS].base,
-            eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles
+            eax: cpu.eax, edx: cpu.edx, eflags: cpu.eflags, retired: cpu.cycles,
+            ...(this.#softwareInterruptCount ? {softwareInterruptCount: this.#softwareInterruptCount} : {}),
+            ...(this.#interrupts || this.#hasNMI ? {sp: cpu.sp, interruptCount: this.#interruptCount, lastVector: this.#lastVector} : {})
         };
         if (cpu.halted) this.#status = 'halted';
     }
@@ -238,6 +446,12 @@ export class I80386DXBootCPU {
         this.#pendingOutput = null;
         this.#pendingInput = null;
         this.#memory = null;
+        this.#frame = null;
+        this.#interruptCount = 0;
+        this.#softwareInterruptCount = 0;
+        this.#lastVector = null;
+        this.#nmiLevel = 0;
+        this.#nmiPending = false;
         this.#publish();
     }
 }
