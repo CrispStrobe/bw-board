@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
 import assert from 'node:assert/strict';
 import {createI80386DX8237ROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
@@ -53,6 +54,56 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(final.isa8237.channel2.curAddr, 0x507);
     });
 
+    test(`${backend}: DACK2# is low for every beat and TC is high only on the last acknowledgement`, () => {
+        const board = boot(backend);
+        board.stageDMA8237(payload);
+        const terminal = [];
+        for (let byte = 0; byte < 4; byte++) {
+            until(board, receipt => receipt?.master === 'dma');
+            const {hlda, isa8237} = board.snapshot();
+            assert.equal(hlda, 1);
+            assert.equal(isa8237.handshake.dack2_n, 0);
+            terminal.push(isa8237.handshake.tc);
+        }
+        assert.deepEqual(terminal, [0, 0, 0, 1]);
+        const final = board.runPhases(240);
+        assert.deepEqual(final.isa8237.handshake, {dack2_n: 1, tc: 0});
+    });
+
+    test(`${backend}: an open DACK2# wire prevents the SRAM write and counter update`, () => {
+        const board = boot(backend, {editWires: wires => wires.filter(link => link.to !== 'dma_peripheral' ||
+            link.toTerminal !== 'dack2_n')});
+        board.stageDMA8237(payload);
+        assert.throws(() => board.runPhases(500), /FLOATING: dma_peripheral\.dack2_n/);
+        assert.equal(board.snapshot().isa8237.transferred, 0);
+        assert.equal(board.snapshot().isa8237.channel2.curCount, 3);
+        assert.equal(memory(board, 0x503), 0);
+    });
+
+    test(`${backend}: a cut TC wire leaves the peripheral requesting after internal terminal count`, () => {
+        const board = boot(backend, {editWires: wires => wires.filter(link => link.to !== 'dma_peripheral' ||
+            link.toTerminal !== 'tc')});
+        board.stageDMA8237(Uint8Array.of(...payload, 0x55));
+        const final = board.runPhases(850);
+        assert.equal(final.postByte, 0xef);
+        assert.equal(final.isa8237.terminalCounts, 1);
+        assert.equal(final.isa8237.channel2.masked, true);
+        assert.equal(final.isa8237.requesting, true);
+        assert.equal(final.isa8237.handshake.tc, 'Z');
+        assert.equal(board.stageDMA8237(payload), false);
+    });
+
+    test(`${backend}: swapping peripheral data pins changes what SRAM and the CPU see`, () => {
+        const swapped = {d24: i80386DXPackagePin('d25'), d25: i80386DXPackagePin('d24')};
+        const board = boot(backend, {editWires: wires => wires.map(link => link.from === 'dma_peripheral' &&
+            Object.hasOwn(swapped, link.fromTerminal) ? {...link, toTerminal: swapped[link.fromTerminal]} : link)});
+        board.stageDMA8237(Uint8Array.of(0x01, ...payload.slice(1)));
+        const final = board.runPhases(850);
+        assert.equal(memory(board, 0x503), 0x02);
+        assert.equal(final.postByte, 0x02);
+        assert.equal(final.cpu.eax, 0x89abcd02);
+    });
+
     test(`${backend}: channel 2 can transfer CPU-written SRAM to the byte peripheral`, () => {
         const rom = createI80386DX8237ROM();
         rom[modeByte(rom)] = 0x4a;
@@ -82,6 +133,7 @@ for (const backend of ['reference', 'compiled']) {
             assert.equal(board.stepPhase({holdReady: true}), null);
             assert.equal(board.snapshot().isa8237.channel2.curCount, 3);
             assert.equal(board.snapshot().isa8237.terminalCounts, 0);
+            assert.equal(board.snapshot().isa8237.handshake.tc, 0);
             assert.equal(memory(board, 0x503), 0);
         }
         const transfer = until(board, receipt => receipt?.master === 'dma');
@@ -91,7 +143,7 @@ for (const backend of ['reference', 'compiled']) {
     });
 
     test(`${backend}: grounding DREQ prevents grants even with an unmasked channel`, () => {
-        const board = boot(backend, {editWires: wires => wires.map(link => link.from !== 'dma_peripheral' ? link : {
+        const board = boot(backend, {editWires: wires => wires.map(link => link.from !== 'dma_peripheral' || link.fromTerminal !== 'dreq' ? link : {
             ...link, from: 'inputs', fromTerminal: 'gnd'
         })});
         board.stageDMA8237(payload);

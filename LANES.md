@@ -1,3 +1,16 @@
+## Wired 386DX 8237 peripheral DACK2# and TC — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-8237-handshake`. Base:
+`a35c965` with Board master through `fd54331`.
+Scope: wire DACK2#, TC and peripheral data lanes. The peripheral
+drives or samples the data nets under DACK2#, and sees external TC
+independently from the 8237 status register. Preserve the native app
+supplier branch and the merged Pico 2 GPIO corrections.
+
+All 292 focused tests passed. Both solvers exercised DACK2# across
+each transfer, TC on the final READY# acknowledgement, cut DACK2#
+and TC, data-lane rewiring, and the original channel 2 scenarios.
+
 ## Wired 386DX primary 8237 channel 2 — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-8237`. Base: `e5bf7c8`.

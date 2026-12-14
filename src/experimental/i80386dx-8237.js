@@ -17,12 +17,7 @@ export class Wired386DX8237 {
     #terminalCounts = 0;
 
     constructor() {
-        this.core = new I8237({
-            onTerminalCount: () => {
-                this.#terminalCounts++;
-                this.#peripheral.terminated = true;
-            }
-        });
+        this.core = new I8237({onTerminalCount: () => { this.#terminalCounts++; }});
         this.preview = new I8237();
         this.page = channel2PagePort(this.core);
         this.pagePreview = channel2PagePort(this.preview);
@@ -87,16 +82,21 @@ export class Wired386DX8237 {
         };
     }
 
-    acknowledge({kind, value}) {
+    get terminalByte() {
+        return this.core.channels[CHANNEL].curCount === 0;
+    }
+
+    acknowledge({kind}, {readByte, terminalCount}) {
         const device = this.#peripheral;
         const moved = this.core.transfer(
-            () => kind === 'memory-read' ? value : device.bytes[device.offset],
+            () => kind === 'memory-read' ? readByte : device.bytes[device.offset],
             (address, byte) => {
                 if (address === null) device.bytes[device.offset] = byte;
             }, 1
         );
         if (moved !== 1) throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a pending channel');
         device.offset++;
+        if (terminalCount) device.terminated = true;
         this.#moved++;
     }
 
@@ -108,6 +108,6 @@ export class Wired386DX8237 {
     inspect() {
         const state = this.core.getState();
         return {channel2: {...state.channels[CHANNEL]}, status: state.status,
-            transferred: this.#moved, terminalCounts: this.#terminalCounts};
+            transferred: this.#moved, terminalCounts: this.#terminalCounts, requesting: this.requesting};
     }
 }

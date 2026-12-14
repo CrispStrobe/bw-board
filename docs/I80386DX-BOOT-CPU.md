@@ -301,17 +301,25 @@ Pass `isa8237: true` to connect the primary 8237 control registers and
 the channel 2 page register to the I/O bus. The board supports channel 2
 single, incrementing, byte transfers in SRAM page zero. The test
 peripheral requests service through a wired DREQ2 net. Each byte runs
-through HOLD/HLDA and the existing SRAM READY# path. After an
-acknowledged beat, the shared I8237 model updates the address, count, and
-terminal-count status. The bus is released between bytes.
+through HOLD/HLDA and the existing SRAM READY# path. The peripheral
+receives DACK2# and drives the selected data lane for a write, or samples
+its own data terminals for a read. After an acknowledged beat, the
+shared I8237 model updates the address and count. The bus is released
+between bytes.
 
 Use `stageDMA8237(Uint8Array.of(...))` to attach bytes for a memory write
 or `stageDMA8237(length)` to receive bytes from memory. Read the latter
-through `dma8237Output()`. Terminal count ends the staged stream.
-The fixture exposes DREQ2 and the controller's terminal-count status.
-Physical DACK/TC waveforms, additional channels, auto-initialization,
-and the cascaded AT controller remain outside this subset. See the
-[Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5).
+through `dma8237Output()`. Active-high TC reaches the peripheral on the
+last acknowledged byte and ends the staged stream. A cut TC wire leaves
+the controller's terminal count visible while the peripheral can still
+assert DREQ. The solved peripheral levels are available in
+`snapshot().isa8237.handshake`.
+
+The fixture models logical bus phases and an ideal byte-lane adapter.
+Additional channels, auto-initialization, the cascaded AT controller and
+full ISA timing remain separate. See the
+[Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
+and the [PIIX4 ISA signal reference](https://macdat.net/files/pdf/mitac/service_manuals/5031.pdf#page=23).
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --8237

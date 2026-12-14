@@ -338,12 +338,14 @@ export function createI80386DXMemoryBoard({
         }
     }
     if (isaDMA) {
-        parts.push({id: 'dma_peripheral', pins: ['dreq'], outputs: ['dreq']});
-        wires.push(wire('dma_peripheral', 'dreq', 'isa_dma', 'dreq2'));
+        parts.push({id: 'dma_peripheral', pins: ['dreq', 'dack2_n', 'tc', ...DATA], outputs: ['dreq', ...DATA]});
+        wires.push(wire('dma_peripheral', 'dreq', 'isa_dma', 'dreq2'),
+            wire('isa_dma', 'dack2_n', 'dma_peripheral'), wire('isa_dma', 'tc', 'dma_peripheral'),
+            ...DATA.map(pin => wire('dma_peripheral', pin, 'cpu')));
     }
     const uartIRQ = Boolean(uart && controller);
-    const devicePins = {isa_dma: ['dreq2'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {com1: devicePins.com1, pit: ['out0'], pic: ['int']};
+    const devicePins = {isa_dma: ['dreq2', 'dack2_n', 'tc'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -427,6 +429,7 @@ export function createI80386DXMemoryBoard({
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
+    let isaHandshake = {dack2_n: 1, tc: 0};
     let signals = {posting: false, writingRam: false};
 
     function driveUARTInterrupt() {
@@ -462,9 +465,26 @@ export function createI80386DXMemoryBoard({
             dmaBus.submit({kind: dmaJob.kind, address, width, value});
         }
         const {hlda: _unused, ...signals} = dmaBus.beginPhase(readDMA);
-        circuit.drive('dma', signals);
+        circuit.drive('dma', isaDMA ? {...signals, ...RELEASED_DATA} : signals);
         circuit.settle();
-        return true;
+        return signals;
+    }
+
+    function driveISAHandshake(dmaDrive, acknowledge) {
+        const selected = Boolean(dmaDrive && busPhase);
+        circuit.drive('isa_dma', {dack2_n: Number(!selected), tc: Number(selected && acknowledge && isaDMA.terminalByte)});
+        circuit.settle();
+        const dack2_n = circuit.read('dma_peripheral', 'dack2_n');
+        const tc = circuit.read('dma_peripheral', 'tc');
+        isaHandshake = {dack2_n, tc};
+        if (selected && acknowledge && circuit.require('dma_peripheral', 'dack2_n') !== 0) {
+            throw new CircuitFault('DMA_DACK_NOT_ASSERTED', 'the byte peripheral did not receive DACK2#');
+        }
+        if (selected && dack2_n === 0 && dmaJob.kind === 'memory-write') {
+            const pins = DATA.slice((dmaJob.address & 3) * 8, (dmaJob.address & 3) * 8 + 8);
+            circuit.drive('dma_peripheral', Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]])));
+            circuit.settle();
+        }
     }
 
     function finishDMA(transfer) {
@@ -472,7 +492,10 @@ export function createI80386DXMemoryBoard({
         dmaJob.completed += transfer.width;
         if (dmaJob.completed === dmaJob.width) {
             if (isaDMA) {
-                isaDMA.acknowledge(transfer);
+                const lane = (transfer.address & 3) * 8;
+                const readByte = transfer.kind === 'memory-read' ? readBits(DATA.slice(lane, lane + 8),
+                    pin => circuit.require('dma_peripheral', pin)) : undefined;
+                isaDMA.acknowledge(transfer, {readByte, terminalCount: isaHandshake.tc === 1});
                 // Wait for HLDA to fall and leave a full bus state for the CPU
                 // before channel 2 requests another single-mode byte.
                 isaBusYield = 3;
@@ -507,7 +530,7 @@ export function createI80386DXMemoryBoard({
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
             if (uartIRQ) driveUARTInterrupt();
-            if (isaDMA) circuit.drive('dma_peripheral', {dreq: Number(isaDMA.requesting)});
+            if (isaDMA) circuit.drive('dma_peripheral', {...RELEASED_DATA, dreq: Number(isaDMA.requesting)});
             circuit.settle();
             if (isaDMA && !reset && !dmaJob) {
                 isaDMA.sampleRequest(circuit.require('isa_dma', 'dreq2'));
@@ -559,7 +582,8 @@ export function createI80386DXMemoryBoard({
             const held = hold && readCPU('hlda') === 1;
             busHeld = held;
             if (hold) holdAcknowledge = circuit.read('hlda_probe', 'in');
-            const dmaActive = beginDMA(held, reset);
+            const dmaDrive = beginDMA(held, reset);
+            const dmaActive = Boolean(dmaDrive);
             const busActive = !held || dmaActive;
             const write = busActive && readControl('w_r') === 1;
             signals = {
@@ -569,6 +593,7 @@ export function createI80386DXMemoryBoard({
             if (reset || !busActive) busPhase = 0;
             else if (busPhase || readControl('ads_n') === 0) busPhase++;
             const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
+            if (isaDMA) driveISAHandshake(dmaDrive, acknowledge);
             if (interrupts) {
                 if (reset) {
                     intaBeat = null;
@@ -687,7 +712,7 @@ export function createI80386DXMemoryBoard({
             phases, cpu: cpu.snapshot(), signals: {...signals},
             postByte, postWrites, fault: fault ? {...fault} : null,
             ...(hold ? {hlda: holdAcknowledge} : {}),
-            ...(isaDMA ? {isa8237: isaDMA.inspect()} : {}),
+            ...(isaDMA ? {isa8237: {...isaDMA.inspect(), handshake: {...isaHandshake}}} : {}),
             ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
