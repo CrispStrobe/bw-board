@@ -43,7 +43,7 @@ RESET cancels a pending transfer, drops any latched partial read and
 recovers from a circuit input fault. It cannot undo writes already
 acknowledged by an external device. The phase caller owns clock ordering
 and the power-on delay. CLK2 pulse widths, reset self-test, idle electrical characteristics,
-HOLD/HLDA and address pipelining need separate qualification.
+and address pipelining need separate qualification.
 
 ## Interrupt acknowledge
 
@@ -63,6 +63,22 @@ and byte-enable signals. These timings follow figure 5-22 of the
 Run `node --test test/i80386dx-inta.test.mjs` for the two solvers and
 the connected 8259 fixture. The same bus logic serves the
 [boot CPU's optional wired interrupt lesson](I80386DX-BOOT-CPU.md#optional-wired-cpu-interrupt-lesson).
+
+## Bus ownership
+
+Pass `hold: true` to enable the bus HOLD input. It is sampled at an
+idle phase boundary. A pending transfer, both halves of a split
+BS16# access, and the locked INTA pair complete before HLDA rises.
+During the grant the CPU releases the address, data and control nets.
+Deasserting HOLD returns the bus to idle before the next submission.
+RESET cancels the grant, and a still-asserted request is honoured again
+when RESET is released. See section 5.5 of the
+[Intel386 DX datasheet](https://media.digikey.com/pdf/Data%20Sheets/Intel%20PDFs/Intel386%20DX.pdf#page=90).
+
+The hold test connects a second driver to the same solved nets and
+checks that it can drive them during the grant. It also checks
+READY# waits, the locked interrupt pair, and an NMI latched while
+the CPU has released the bus.
 
 ## Verification
 

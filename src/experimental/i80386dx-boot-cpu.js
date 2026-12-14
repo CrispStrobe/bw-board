@@ -51,6 +51,7 @@ export class I80386DXBootCPU {
     #pendingInput = null;
     #memory = null;
     #interrupts;
+    #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
     #nmiPending = false;
@@ -58,10 +59,11 @@ export class I80386DXBootCPU {
     #interruptCount = 0;
     #lastVector = null;
 
-    constructor({enabled = false, interrupts = false, nmi = false} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false} = {}) {
         this.#interrupts = interrupts;
         this.#hasNMI = nmi;
-        this.#bus = new I80386DXBus({enabled});
+        this.#holdEnabled = hold;
+        this.#bus = new I80386DXBus({enabled, hold});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
@@ -124,7 +126,7 @@ export class I80386DXBootCPU {
                 if (this.#nmiLevel === 0 && level === 1) this.#nmiPending = true;
                 this.#nmiLevel = level;
             }
-            if (this.#bus.canSubmit) {
+            if (!reset && this.#bus.canSubmit && !(this.#holdEnabled && read('hold') === 1)) {
                 if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
                 if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
                 else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());

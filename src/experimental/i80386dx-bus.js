@@ -5,6 +5,7 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const INPUTS = ['reset', 'ready_n', 'bs16_n'];
 const OUTPUTS = [...ADDRESS, ...DATA, ...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
+const HELD_PINS = Object.freeze({...Object.fromEntries(OUTPUTS.map(pin => [pin, 'Z'])), hlda: 1});
 const RELEASED_DATA = Object.freeze(Object.fromEntries(DATA.map(pin => [pin, 'Z'])));
 const IDLE = Object.freeze({
     ...Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])),
@@ -55,13 +56,16 @@ export class I80386DXBus {
     #writeHold = RELEASED_DATA;
     #interruptBeat = 0;
     #interruptGap = 0;
+    #holdEnabled;
 
-    constructor({enabled = false} = {}) {
+    constructor({enabled = false, hold = false} = {}) {
         if (enabled !== true) throw new CircuitFault('EXPERIMENT_DISABLED', 'enabled:true required');
+        this.#holdEnabled = hold;
     }
 
     part(id = 'cpu') {
-        return {id, pins: [...INPUTS, ...OUTPUTS], outputs: [...OUTPUTS]};
+        const inputs = this.#holdEnabled ? [...INPUTS, 'hold'] : INPUTS;
+        return {id, pins: [...inputs, ...OUTPUTS, 'hlda'], outputs: [...OUTPUTS, 'hlda']};
     }
 
     get canSubmit() {
@@ -125,14 +129,18 @@ export class I80386DXBus {
             throw new CircuitFault('RESET_REQUIRED', 'assert RESET to start or recover');
         }
         if (this.#state === 'reset' && !reset) this.#state = 'idle';
+        if (this.#holdEnabled && this.#phase === 1 && (this.#state === 'idle' || this.#state === 'hold')) {
+            this.#state = input(read, 'hold') ? 'hold' : 'idle';
+        }
         this.#open = true;
+        if (this.#state === 'hold') return {...HELD_PINS};
 
         const cycle = this.#cycle;
         // Hold the previous write through phase one of the following state.
         const data = this.#phase === 1 && this.#state !== 'T2'
             ? this.#writeHold : cycle?.data ?? RELEASED_DATA;
         return {...IDLE, ...cycle?.pins, ...data,
-            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(this.#interruptBeat === 0)};
+            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(this.#interruptBeat === 0), hlda: 0};
     }
 
     endPhase(read) {

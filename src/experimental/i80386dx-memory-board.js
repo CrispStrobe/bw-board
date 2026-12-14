@@ -227,6 +227,7 @@ export function createI80386DXMemoryBoard({
     pic = false,
     interrupts = false,
     nmi = false,
+    hold = false,
     editWires = wires => wires
 } = {}) {
     if (!['signals', 'pga132'].includes(cpuPackage)) throw new RangeError('cpuPackage');
@@ -234,7 +235,9 @@ export function createI80386DXMemoryBoard({
     if (typeof interrupts !== 'boolean') throw new TypeError('interrupts');
     if (interrupts && !pic) throw new RangeError('interrupts requires the wired PIC');
     if (typeof nmi !== 'boolean') throw new TypeError('nmi');
-    const cpu = pga ? new I80386DXPGA({enabled, interrupts, nmi}) : new I80386DXBootCPU({enabled, interrupts, nmi});
+    if (typeof hold !== 'boolean') throw new TypeError('hold');
+    const cpuOptions = {enabled, interrupts, nmi, hold};
+    const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');
     if (typeof pit !== 'boolean') throw new TypeError('pit');
@@ -264,6 +267,7 @@ export function createI80386DXMemoryBoard({
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
     if (nmi) delete packageInputs.nmi;
+    if (hold) delete packageInputs.hold;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
         cpu.part(), memoryDecoder(romLowAlias),
@@ -284,6 +288,10 @@ export function createI80386DXMemoryBoard({
     if (nmi) {
         parts.push({id: 'nmi_switch', pins: ['out'], outputs: ['out']});
         wires.push(wire('nmi_switch', 'out', 'cpu', 'nmi'));
+    }
+    if (hold) {
+        parts.push({id: 'hold_switch', pins: ['out'], outputs: ['out']}, {id: 'hlda_probe', pins: ['in']});
+        wires.push(wire('hold_switch', 'out', 'cpu', 'hold'), wire('cpu', 'hlda', 'hlda_probe', 'in'));
     }
     const uartIRQ = Boolean(uart && controller);
     const devicePins = {com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
@@ -368,7 +376,7 @@ export function createI80386DXMemoryBoard({
     const readControl = pin => circuit.require('control', pin);
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
-    let intaBeat = null, wiredVector = null;
+    let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
     let signals = {posting: false, writingRam: false};
 
     function driveUARTInterrupt() {
@@ -388,16 +396,18 @@ export function createI80386DXMemoryBoard({
         previousIRQ = irq;
     }
 
-    function stepPhase({reset = false, holdReady = false, nmiLevel = false} = {}) {
+    function stepPhase({reset = false, holdReady = false, nmiLevel = false, holdLevel = false} = {}) {
         if (fault) throw new CircuitFault('BOARD_FAULTED', 'reconstruct the memory board after a circuit fault');
-        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean' || typeof nmiLevel !== 'boolean') {
+        if (typeof reset !== 'boolean' || typeof holdReady !== 'boolean' || typeof nmiLevel !== 'boolean' || typeof holdLevel !== 'boolean') {
             throw new TypeError('phase inputs must be boolean');
         }
         if (nmiLevel && !nmi) throw new RangeError('NMI input requires the wired NMI switch');
+        if (holdLevel && !hold) throw new RangeError('HOLD input requires the wired HOLD switch');
         try {
             circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
             circuit.drive('control', {ready_n: 1, ram_we_n: 1});
             if (nmi) circuit.drive('nmi_switch', {out: Number(nmiLevel && !reset)});
+            if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
             if (uart && reset) uart.reset();
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
@@ -440,12 +450,14 @@ export function createI80386DXMemoryBoard({
             circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
 
-            const write = readControl('w_r') === 1;
+            const held = hold && readCPU('hlda') === 1;
+            if (hold) holdAcknowledge = circuit.read('hlda_probe', 'in');
+            const write = !held && readControl('w_r') === 1;
             signals = {
-                posting: readControl('post_selected') === 1,
+                posting: !held && readControl('post_selected') === 1,
                 writingRam: write && readControl('ram_selected') === 1
             };
-            if (reset) busPhase = 0;
+            if (reset || held) busPhase = 0;
             else if (busPhase || readControl('ads_n') === 0) busPhase++;
             const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
             if (interrupts) {
@@ -559,6 +571,7 @@ export function createI80386DXMemoryBoard({
         return {
             phases, cpu: cpu.snapshot(), signals: {...signals},
             postByte, postWrites, fault: fault ? {...fault} : null,
+            ...(hold ? {hlda: holdAcknowledge} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
                 isr: controller.isr, mask: controller.imr}} : {})

@@ -88,9 +88,9 @@ document 231630-011, SHA-256
 
 Each of the 20 VCC and 21 VSS pins must resolve to its correct logic
 level. The memory-board circuit refuses wires on NC positions and the
-package requires a driven CLK2. HLDA stays inactive and LOCK# is
-asserted during the interrupt-acknowledge pair. HOLD,
-address pipelining and coprocessor requests are refused on this subset.
+package requires a driven CLK2. The optional bus-hold lesson enables
+HOLD and HLDA. LOCK# is asserted during the interrupt-acknowledge pair.
+Address pipelining and coprocessor requests are refused on this subset.
 The CPU accepts maskable interrupts only with the optional wired PIC
 interrupt path.
 The caller still defines the simulated phase boundaries. A connected
@@ -254,3 +254,18 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --nmi
 
 The ROM sleeps after CLI, reports POST `0x02` from its handler, and
 returns to HLT with SP restored.
+
+## Optional wired bus-hold lesson
+
+Pass `hold: true` to connect a HOLD switch and an HLDA probe. Use
+`stepPhase({holdLevel: true})` to request the bus and a phase with
+`holdLevel: false` to release it. `snapshot().hlda` reports the
+solved probe level.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --hold
+```
+
+The lesson holds the bus through 16 phases before the first fetch,
+then releases it and runs the normal SRAM/POST ROM. A DMA controller
+and a DMA-driven SRAM transaction are separate work.

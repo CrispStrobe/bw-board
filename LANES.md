@@ -1,3 +1,15 @@
+## Wired 386DX HOLD and HLDA — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-hold`. Base: `39d53ac`.
+Scope: optional logical-phase HOLD arbitration, released CPU nets
+during HLDA, and a board switch and probe. Keep DMA-controller transfers
+and app adoption separate from this signal and bus-ownership milestone.
+
+All 220 focused tests passed. Both solvers exercised a second bus driver,
+READY# waits, BS16# split reads, LOCK# across INTA, reset, NMI during hold,
+and grounded and cut wires. The compiled PGA headless lesson released
+the bus and reached the original POST 0x5A.
+
 ## Wired 386DX NMI switch — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-nmi`. Base: `dc6f02e`.

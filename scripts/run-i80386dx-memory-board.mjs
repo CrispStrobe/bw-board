@@ -62,19 +62,28 @@ if (!process.argv.includes('--experimental')) {
     const irq = process.argv.includes('--irq');
     const com1IRQ = process.argv.includes('--com1-irq');
     const nmi = process.argv.includes('--nmi');
-    if ([com1, com1IRQ, pic, irq, nmi].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq or --nmi.');
+    const hold = process.argv.includes('--hold');
+    if ([com1, com1IRQ, pic, irq, nmi, hold].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi or --hold.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
-    else runPOST(netBackend, cpuPackage);
+    else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runPOST(netBackend, cpuPackage) {
-    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage});
+function runPOST(netBackend, cpuPackage, hold) {
+    const board = createI80386DXMemoryBoard({enabled: true, netBackend, cpuPackage, hold});
     board.stepPhase({reset: true});
+    if (hold) {
+        for (let phase = 0; phase < 16; phase++) {
+            assert.equal(board.stepPhase({holdLevel: true}), null);
+            assert.equal(board.snapshot().hlda, 1);
+            assert.equal(board.snapshot().cpu.retired, 0);
+        }
+    }
     const result = board.runPhases(512);
+    if (hold) assert.equal(result.hlda, 0);
     assert.equal(result.cpu.status, 'halted');
     assert.equal(result.cpu.eax, 0x1796c35a);
     assert.equal(result.postByte, 0x5a);

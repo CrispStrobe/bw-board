@@ -48,10 +48,12 @@ export class I80386DXPGA {
     #cpu;
     #interrupts;
     #nmi;
+    #hold;
 
     constructor(options) {
         this.#interrupts = options?.interrupts === true;
         this.#nmi = options?.nmi === true;
+        this.#hold = options?.hold === true;
         this.#cpu = new I80386DXBootCPU(options);
     }
 
@@ -59,7 +61,7 @@ export class I80386DXPGA {
         return {
             id,
             pins: Object.keys(I80386DX_PGA132),
-            outputs: [...this.#cpu.part().outputs, 'hlda'].map(i80386DXPackagePin)
+            outputs: this.#cpu.part().outputs.map(i80386DXPackagePin)
         };
     }
 
@@ -70,7 +72,7 @@ export class I80386DXPGA {
     beginPhase(read) {
         this.#checkPins(read);
         const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)));
-        return Object.fromEntries(Object.entries({...drive, hlda: 0})
+        return Object.fromEntries(Object.entries(drive)
             .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
     }
 
@@ -91,7 +93,8 @@ export class I80386DXPGA {
         // but this adapter does not infer a phase from its waveform.
         level(read, i80386DXPackagePin('clk2'));
         for (const [signal, idle] of Object.entries(I80386DX_PGA_IDLE_INPUTS)) {
-            if ((signal === 'intr' && this.#interrupts) || (signal === 'nmi' && this.#nmi)) continue;
+            if ((signal === 'intr' && this.#interrupts) || (signal === 'nmi' && this.#nmi) ||
+                (signal === 'hold' && this.#hold)) continue;
             const pin = i80386DXPackagePin(signal);
             if (level(read, pin) !== idle) throw new CircuitFault('UNSUPPORTED_INPUT', `${signal} at PGA ${pin}`);
         }
