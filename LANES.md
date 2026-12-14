@@ -1,3 +1,15 @@
+## Wired 386DX AT 8237 cascade — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-dma-cascade`. Base: `9f32ee3`.
+Scope: a secondary 8237 channel 4 forwards primary HRQ into HOLD and
+returns HLDA through wired DACK4#. Program the cascade through AT ports
+D6h and D4h. Channels 5–7 and app adoption remain independent.
+
+All 304 focused tests passed. Both solvers covered masked channel 4,
+grounded DREQ4, cut DACK4#, primary address changes before a grant, and
+reset after the first acknowledged byte. The compiled PGA CLI moved all
+four bytes through the cascade and reported POST 0xEF.
+
 ## Wired 386DX 8237 peripheral DACK2# and TC — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-8237-handshake`. Base:

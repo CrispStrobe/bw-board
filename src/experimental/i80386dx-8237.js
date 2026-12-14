@@ -111,3 +111,44 @@ export class Wired386DX8237 {
             transferred: this.#moved, terminalCounts: this.#terminalCounts, requesting: this.requesting};
     }
 }
+
+const spacedPort = core => ({
+    read: port => core.read(port >>> 1),
+    write: (port, value) => core.write(port >>> 1, value),
+    getState: () => core.getState(),
+    setState: state => core.setState(state)
+});
+
+/** AT channel 4 cascades the primary controller through secondary channel 0. */
+export class Wired386DX8237Cascade {
+    #core = new I8237();
+    port = spacedPort(this.#core);
+    preview = spacedPort(new I8237());
+
+    reset() { this.#core.reset(); }
+
+    validate(port, write, value) {
+        const register = port >>> 1;
+        if ((port & 1) || register < 8) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_PORT', 'secondary DMA exposes even control ports only');
+        }
+        if (!write) return;
+        const supported = {8: [0, 4], 9: [0], 10: [0, 4], 11: [0xc0], 14: [], 15: [0x0e, 0x0f]};
+        if (Object.hasOwn(supported, register) && !supported[register].includes(value)) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade only');
+        }
+    }
+
+    request(dreq4) {
+        // The shared I8237 core excludes cascade channels from byte service.
+        // This channel grants its child the bus without advancing a local counter.
+        this.#core.dreq(0, dreq4);
+        const channel = this.#core.channels[0];
+        return Boolean(dreq4 && !channel.masked && channel.mode === 3 && !(this.#core.command & 4));
+    }
+
+    inspect() {
+        const channel = this.#core.channels[0];
+        return {masked: channel.masked, cascadeMode: channel.mode === 3, disabled: Boolean(this.#core.command & 4)};
+    }
+}

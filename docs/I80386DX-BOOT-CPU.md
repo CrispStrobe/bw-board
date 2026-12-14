@@ -316,8 +316,8 @@ assert DREQ. The solved peripheral levels are available in
 `snapshot().isa8237.handshake`.
 
 The fixture models logical bus phases and an ideal byte-lane adapter.
-Additional channels, auto-initialization, the cascaded AT controller and
-full ISA timing remain separate. See the
+Additional data channels, auto-initialization and full ISA timing
+remain separate. The optional AT cascade is covered below. See the
 [Intel 8237A transfer-mode reference](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
 and the [PIIX4 ISA signal reference](https://macdat.net/files/pdf/mitac/service_manuals/5031.pdf#page=23).
 
@@ -328,3 +328,23 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --823
 The ROM programs channel 2 for four bytes, waits for terminal count,
 and reads the value via the CPU bus. POST is `0xEF` and EAX is
 `0x89ABCDEF`.
+
+## Optional AT DMA cascade
+
+Pass `atDMA: true` to route primary DMA requests through the secondary
+8237 on AT channel 4. Firmware sets cascade mode through port `0xD6`
+and unmasks the channel through `0xD4`. Primary HRQ feeds the secondary
+DREQ input. The secondary requests HOLD and returns the CPU's grant to
+the primary through DACK4#. The primary controller then transfers the
+channel 2 byte through the existing SRAM path. See the
+[Intel cascade description](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8237A.pdf#page=5)
+and the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=125).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma
+```
+
+The ROM moves four bytes via channel 2, using channel 4 only for bus
+arbitration. A masked channel 4 blocks the primary request. Before a
+grant, software can still change the primary channel's address. The
+secondary's 16-bit transfer channels 5–7 are outside this fixture.
