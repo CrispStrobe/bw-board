@@ -64,25 +64,43 @@ export function createI80386DX8237ROM({cascade = false} = {}) {
     return rom;
 }
 
-export function createI80386DX8237WordROM({channel = 5} = {}) {
+function programWordDMA(channel, page, address) {
     const pagePort = {5: 0x8b, 6: 0x89, 7: 0x8a}[channel];
     if (pagePort === undefined) throw new RangeError('expected AT DMA word channel 5, 6 or 7');
     const localChannel = channel - 4;
     const addressPort = 0xc0 + localChannel * 4;
     const countPort = addressPort + 2;
+    return [
+        0xb0, page, 0xe6, pagePort,
+        0xe6, 0xd8,                                     // Clear the first/last flip-flop
+        0xb0, address & 0xff, 0xe6, addressPort,          // Word address low
+        0xb0, address >>> 8, 0xe6, addressPort,
+        0xb0, 0x01, 0xe6, countPort,                     // Two words
+        0xb0, 0x00, 0xe6, countPort,
+        0xb0, 0x44 | localChannel, 0xe6, 0xd6,           // Single write to memory
+        0xb0, localChannel, 0xe6, 0xd4,                 // Unmask the word channel
+        0xe4, 0xd0, 0xa8, 1 << localChannel, 0x74, 0xfa // Poll terminal count
+    ];
+}
+
+export function createI80386DX8237WordROM({channel = 5} = {}) {
     const rom = createI80386DXBootROM();
     rom.set([
-        0xb0, 0x00, 0xe6, pagePort,                     // Select SRAM page zero
-        0xe6, 0xd8,                                     // Clear the first/last flip-flop
-        0xb0, 0x81, 0xe6, addressPort,                  // Address 0281h in words, 0502h in bytes
-        0xb0, 0x02, 0xe6, addressPort,
-        0xb0, 0x01, 0xe6, countPort,                    // Two words
-        0xb0, 0x00, 0xe6, countPort,
-        0xb0, 0x44 | localChannel, 0xe6, 0xd6,          // Single write to memory
-        0xb0, localChannel, 0xe6, 0xd4,                 // Unmask the word channel
-        0xe4, 0xd0, 0xa8, 1 << localChannel, 0x74, 0xfa,// Poll terminal count
-        0x66, 0xa1, 0x02, 0x05,                         // MOV EAX,[0502h]
-        0xe6, 0x80, 0xf4                                // Report the byte and halt
+        ...programWordDMA(channel, 0, 0x281),
+        0x66, 0xa1, 0x02, 0x05, // MOV EAX,[0502h]
+        0xe6, 0x80, 0xf4
+    ], 0x100);
+    return rom;
+}
+
+export function createI80386DX8237WordWrapROM({channel = 6} = {}) {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        ...programWordDMA(channel, 3, 0xffff), // Bit zero of the page latch is ignored
+        0xb8, 0x00, 0x30, 0x8e, 0xd8,        // DS = 3000h
+        0xa1, 0xfe, 0xff, 0xe6, 0x80,        // Read and report the word at 3FFFEh
+        0xb8, 0x00, 0x20, 0x8e, 0xd8,        // DS = 2000h
+        0xa1, 0x00, 0x00, 0xe6, 0x80, 0xf4   // Read and report the word at 20000h
     ], 0x100);
     return rom;
 }
@@ -235,8 +253,9 @@ function validatePICAccess(controller, register, write, value) {
     }
 }
 
-function memoryDecoder(romLowAlias) {
-    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ENABLE.map((_, lane) => ramSelect(lane))];
+function memoryDecoder(romLowAlias, sramBytes, ramChips) {
+    const ramSelects = Array.from({length: ramChips}, (_, chip) => ramSelect(chip));
+    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects];
     return {
         id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
         evaluate(read) {
@@ -244,7 +263,8 @@ function memoryDecoder(romLowAlias) {
             const address = word === null ? -1 : word * 4;
             const memory = read('m_io') === 1;
             const write = read('w_r') === 1;
-            const ram = memory && address >= 0 && address < 0x10000;
+            const ram = memory && address >= 0 && address < sramBytes;
+            const ramBank = address >>> 17;
             const rom = memory && !write && (address >= 0xffff0000 ||
                 (romLowAlias && address >= 0xf0000 && address < 0x100000));
             const post = address === 0x80 && read('m_io') === 0 && write &&
@@ -254,8 +274,8 @@ function memoryDecoder(romLowAlias) {
                 ram_oe_n: Number(!ram || write),
                 ram_selected: Number(ram),
                 post_selected: Number(post),
-                ...Object.fromEntries(ENABLE.map((pin, lane) => [
-                    ramSelect(lane), Number(!ram || (write && read(pin) !== 0))
+                ...Object.fromEntries(ramSelects.map((select, chip) => [
+                    select, Number(!ram || (chip >>> 2) !== ramBank || (write && read(ENABLE[chip & 3]) !== 0))
                 ]))
             };
         }
@@ -266,6 +286,7 @@ export function createI80386DXMemoryBoard({
     enabled = false,
     rom = createI80386DXBootROM(),
     romLowAlias = true,
+    sramBytes = 0x10000,
     netBackend = 'reference',
     cpuPackage = 'signals',
     com1 = false,
@@ -297,6 +318,8 @@ export function createI80386DXMemoryBoard({
     if (typeof pic !== 'boolean') throw new TypeError('pic');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
+    if (![0x10000, 0x20000, 0x40000].includes(sramBytes)) throw new RangeError('SRAM must be 64, 128 or 256 KiB');
+    const ramChips = sramBytes === 0x40000 ? 8 : 4;
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
 
     const memories = new Map();
@@ -316,14 +339,14 @@ export function createI80386DXMemoryBoard({
         validate: validateTimerAccess});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
-    const isaDMA = isa8237 ? new Wired386DX8237() : null;
+    const isaDMA = isa8237 ? new Wired386DX8237({sramBytes}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
             validate: isaDMA.validate});
         byteDevices.push({id: 'isa_dma_page', base: 0x80, size: 4, core: isaDMA.page,
             preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register === 1});
     }
-    const cascade = atDMA ? new Wired386DX8237Cascade() : null;
+    const cascade = atDMA ? new Wired386DX8237Cascade(sramBytes) : null;
     if (cascade) {
         byteDevices.push({id: 'dma_secondary', base: 0xc0, size: 32, core: cascade.port,
             preview: cascade.preview, validate: cascade.validate});
@@ -350,7 +373,7 @@ export function createI80386DXMemoryBoard({
     if (hold) delete packageInputs.hold;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
-        cpu.part(), memoryDecoder(romLowAlias),
+        cpu.part(), memoryDecoder(romLowAlias, sramBytes, ramChips),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
             ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : [])],
         outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : [])]},
@@ -424,19 +447,22 @@ export function createI80386DXMemoryBoard({
     }
     for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
         const isROM = prefix === 'rom';
-        for (let lane = 0; lane < ENABLE.length; lane++) {
-            const id = `${prefix}${lane}`;
+        const count = isROM ? ENABLE.length : ramChips;
+        for (let chipIndex = 0; chipIndex < count; chipIndex++) {
+            const lane = chipIndex & 3;
+            const id = `${prefix}${chipIndex}`;
             const chip = new DigitalBusMemoryAdapter({
                 enabled, id, kind, model: getDevice(kind), readOnly: isROM,
                 contents: isROM ? rom.filter((_, offset) => (offset & 3) === lane) : new Uint8Array()
             });
             memories.set(id, chip);
             parts.push(chip.part());
-            wires.push(wire('decode', isROM ? 'rom_cs_n' : ramSelect(lane), id, chip.select));
+            wires.push(wire('decode', isROM ? 'rom_cs_n' : ramSelect(chipIndex), id, chip.select));
             wires.push(wire('decode', isROM ? 'rom_cs_n' : 'ram_oe_n', id, 'oeb'));
             wires.push(isROM ? wire('inputs', 'vcc', id, 'web') : wire('control', 'ram_we_n', id, 'web'));
             for (const pin of ['vcc', 'gnd']) wires.push(wire('inputs', pin, id));
-            wires.push(wire('inputs', 'gnd', id, 'a14'));
+            wires.push(isROM || sramBytes === 0x10000 ?
+                wire('inputs', 'gnd', id, 'a14') : wire('cpu', 'a16', id, 'a14'));
             for (const [i, pin] of CHIP_ADDRESS.entries()) wires.push(wire('cpu', ADDRESS[i], id, pin));
             for (const [i, pin] of bitPins('d', 8).entries()) wires.push(wire('cpu', DATA[lane * 8 + i], id, pin));
         }
@@ -839,7 +865,7 @@ export function createI80386DXMemoryBoard({
             if (!dma || isaDMA || dmaJob || fault) return false;
             if (kind !== 'memory-read' && kind !== 'memory-write') throw new RangeError('DMA supports SRAM reads and writes');
             if (!Number.isInteger(width) || width < 1 || width > 4 || !Number.isInteger(address) ||
-                address < 0 || address + width > 0x10000) throw new RangeError('DMA request must fit in SRAM');
+                address < 0 || address + width > sramBytes) throw new RangeError('DMA request must fit in SRAM');
             if (kind === 'memory-write' && (!Number.isInteger(value) || value < 0 || value >= 256 ** width)) {
                 throw new RangeError('DMA value must fit in the requested width');
             }

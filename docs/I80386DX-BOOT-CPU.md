@@ -11,8 +11,8 @@ memory buffer to fall back to.
 
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
-`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, direct
-`MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
+`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, `MOV DS, AX`,
+direct `MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
 immediate or DX port, `TEST AL, imm8`, short `JZ` and `JMP`, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
@@ -41,9 +41,9 @@ another reset.
 ## Reusable board and headless lesson
 
 [`createI80386DXMemoryBoard`](../src/experimental/i80386dx-memory-board.js)
-constructs the ideal digital topology with four 62256 SRAMs and four
-read-only 28c256 EEPROM models. It maps SRAM from `0x0000` to `0xFFFF`,
-ROM from `0xFFFF0000` to `0xFFFFFFFF`, and the default ROM alias from
+constructs an ideal digital topology with four 62256 SRAMs and four
+read-only 28c256 EEPROM models by default. It maps the default SRAM from
+`0x0000` to `0xFFFF`, ROM from `0xFFFF0000` to `0xFFFFFFFF`, and the default ROM alias from
 `0xF0000` to `0xFFFFF`. The decoder selects byte lanes for writes.
 The phase controller derives acknowledgement from ADS#, drives READY#,
 and pulses the SRAM write-enable line before the CPU retires the bus
@@ -275,7 +275,7 @@ Pass `dma: true` to attach a second bus master to the same address,
 data, and control nets as the CPU. Call
 `requestDMA({kind: 'memory-write', address: 0x503, width: 4, value: 0x89abcdef})`
 or supply `kind: 'memory-read'` to read. A request can cover one to four
-bytes of the 64 KiB SRAM. The requester drives HOLD and waits for
+bytes within the installed SRAM. The requester drives HOLD and waits for
 wired HLDA before driving its first transfer. A second request is
 refused while the first is pending.
 
@@ -299,7 +299,7 @@ adds CPU-programmed channel registers and a peripheral request line.
 
 Pass `isa8237: true` to connect the primary 8237 control registers and
 the channel 2 page register to the I/O bus. The board supports channel 2
-single, incrementing, byte transfers in SRAM page zero. The test
+single, incrementing, byte transfers. The default SRAM occupies page zero. The test
 peripheral requests service through a wired DREQ2 net. Each byte runs
 through HOLD/HLDA and the existing SRAM READY# path. The peripheral
 receives DACK2# and drives the selected data lane for a write, or samples
@@ -380,6 +380,28 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 Select 5, 6 or 7 to boot the corresponding ROM. Each moves two words to
 byte addresses 0502h and 0504h, reads them back as EAX `0x89ABCDEF`,
 and reports POST `0xEF`. The unqualified `--at-dma16` flag selects
-channel 5. The fixture covers single, incrementing transfers within its
-64 KiB SRAM. Block and demand modes, additional SRAM pages, and full
-ISA electrical timing remain separate work.
+channel 5. The fixture covers single, incrementing transfers within
+installed SRAM.
+
+## Expanded SRAM and DMA page wrapping
+
+Set `sramBytes: 0x20000` to use the full 128 KiB across the four 62256
+chips. CPU bus address A16 now connects to each SRAM's A14 input.
+Set `sramBytes: 0x40000` to add four more 62256 chips for 256 KiB. A17
+selects the second group of byte lanes through the address decoder.
+The default 64 KiB topology keeps the original connections.
+
+The primary DMA counter wraps within a 64 KiB page. The secondary
+counts words, can cross the 64 KiB midpoint, and wraps within a 128 KiB
+page without changing the page latch. DMA page programming beyond the
+installed SRAM raises a fault. See the [IBM AT Technical Reference](https://bitsavers.org/pdf/ibm/pc/at/6139362_PC_AT_Technical_Reference_Sep85.pdf#page=26).
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma-wrap
+```
+
+The ROM programs channel 6 at the end of the upper 128 KiB page. The
+first word reaches `0x3FFFE` and the second wraps to `0x20000`. The
+CPU reads both through the wired bus and reports POST bytes `0xEF`,
+then `0xAB`. Block mode, demand mode and full ISA electrical timing
+remain separate work.

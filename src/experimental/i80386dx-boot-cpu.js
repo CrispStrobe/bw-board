@@ -14,6 +14,7 @@ const FORMS = new Map([
     [0xb8, {length: 3}], // MOV AX, imm16
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
+    [0x8e, {length: 2, movDS: true}], // MOV DS, AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
@@ -289,6 +290,10 @@ export class I80386DXBootCPU {
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}`);
         }
         if (this.#bytes.length < form.length) return;
+
+        if (form.movDS && this.#bytes[1] !== 0xd8) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, AX is wired for opcode 0x8e');
+        }
 
         if (form.returnFrame) {
             this.#startInterruptReturn();

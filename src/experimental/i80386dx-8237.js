@@ -14,11 +14,12 @@ export class Wired386DX8237 {
     #moved = 0;
     #terminalCounts = 0;
 
-    constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel} = {}) {
+    constructor({core = new I8237(), channel = 2, width = 1, systemChannel = channel, sramBytes = 0x10000} = {}) {
         this.core = core;
         this.channel = channel;
         this.width = width;
         this.systemChannel = systemChannel;
+        this.sramBytes = sramBytes;
         if (width === 1) {
             this.preview = new I8237();
             this.page = pagePort(core, () => 0x81);
@@ -50,10 +51,11 @@ export class Wired386DX8237 {
         }
     }
 
-    // Only the 64 KiB SRAM page is present in this fixture.
-    validatePage(_, write, value) {
-        if (write && value !== 0) throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'only SRAM page zero is wired');
-    }
+    validatePage = (_, write, value) => {
+        if (write && (value << 16) >= this.sramBytes) {
+            throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'DMA page is outside wired SRAM');
+        }
+    };
 
     stage(dataOrLength) {
         if (this.requesting) return false;
@@ -84,8 +86,9 @@ export class Wired386DX8237 {
             channel.mode !== 1 || channel.autoinit || channel.decrement) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
-        const address = channel.curAddr * this.width;
-        if (address + this.width > 0x10000) throw new CircuitFault('DMA_SRAM_SELECT', 'DMA address is outside wired SRAM');
+        const page = this.width === 1 ? channel.page : channel.page & 0xfe;
+        const address = (page << 16) | (channel.curAddr * this.width);
+        if (address + this.width > this.sramBytes) throw new CircuitFault('DMA_SRAM_SELECT', 'DMA address is outside wired SRAM');
         return {
             kind: device.intoMemory ? 'memory-write' : 'memory-read',
             address, width: this.width, value: device.intoMemory ? device.data[device.offset] : 0
@@ -143,8 +146,11 @@ export class Wired386DX8237Cascade {
     preview = spacedPort(this.#preview);
     page = pagePort(this.#core, secondaryPageSlot);
     pagePreview = pagePort(this.#preview, secondaryPageSlot);
-    words = new Map([5, 6, 7].map(systemChannel => [systemChannel,
-        new Wired386DX8237({core: this.#core, channel: systemChannel - 4, width: 2, systemChannel})]));
+    constructor(sramBytes) {
+        this.sramBytes = sramBytes;
+        this.words = new Map([5, 6, 7].map(systemChannel => [systemChannel,
+            new Wired386DX8237({core: this.#core, channel: systemChannel - 4, width: 2, systemChannel, sramBytes})]));
+    }
 
     reset() {
         this.#core.reset();
@@ -161,11 +167,13 @@ export class Wired386DX8237Cascade {
         return channel ? this.words.get(channel.n + 4) : undefined;
     }
 
-    validatePage(_, write, value) {
+    validatePage = (_, write, value) => {
         // A16 comes from the word address counter, so bit 0 of the page latch
         // does not contribute to the AT physical address.
-        if (write && (value & 0xfe)) throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'only SRAM page zero is wired');
-    }
+        if (write && ((value & 0xfe) << 16) >= this.sramBytes) {
+            throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'DMA page is outside wired SRAM');
+        }
+    };
 
     validate(port, write, value) {
         const register = port >>> 1;

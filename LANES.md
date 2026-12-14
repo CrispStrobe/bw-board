@@ -1,3 +1,15 @@
+## Wired 386DX expanded SRAM and AT DMA page wrap — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma-128k`. Base: `3efc97b3`.
+Scope: optional 128 and 256 KiB circuit SRAM layouts, physical A16
+and bank selection, 64 KiB primary DMA pages, and 128 KiB AT word
+DMA pages. The default 64 KiB topology keeps its original wiring.
+
+All 350 focused tests passed. Sixteen cases cover physical address
+wiring, byte and word counter wrapping, readback, range refusal, and
+the boot MOV DS operand guard. Both PGA CLI solvers transferred to
+3FFFEh and 20000h and reported POST EFh then ABh. No Brickwright pin changed.
+
 ## Wired 386DX AT 8237 channels 6 and 7 — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-at-dma-channels`. Base: `398d613`.

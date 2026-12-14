@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
+    createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
@@ -67,18 +67,20 @@ if (!process.argv.includes('--experimental')) {
     const isa8237 = process.argv.includes('--8237');
     const atDMA = process.argv.includes('--at-dma');
     const wordOptions = process.argv.filter(arg => arg === '--at-dma16' || arg.startsWith('--at-dma16='));
+    const atDMAWrap = process.argv.includes('--at-dma-wrap');
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
-    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16].filter(Boolean).length > 1) {
-        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma or --at-dma16.');
+    } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap].filter(Boolean).length > 1) {
+        console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16 or --at-dma-wrap.');
         process.exitCode = 1;
     } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
+    else if (atDMAWrap) runATDMAWrap(netBackend, cpuPackage);
     else if (atDMA16) runATDMA16(netBackend, cpuPackage, channel);
     else if (isa8237 || atDMA) run8237(netBackend, cpuPackage, atDMA);
     else runPOST(netBackend, cpuPackage, hold);
@@ -190,4 +192,27 @@ function runATDMA16(netBackend, cpuPackage, channel) {
     assert.equal(result.isa8237.transferred, 0);
     assert.equal(result.hlda, 0);
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));
+}
+
+function runATDMAWrap(netBackend, cpuPackage) {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, netBackend, cpuPackage, atDMA: true, sramBytes: 0x40000, rom: createI80386DX8237WordWrapROM()
+    });
+    board.stepPhase({reset: true});
+    assert.ok(board.stageDMA8237(Uint16Array.of(0xcdef, 0x89ab), {channel: 6}));
+    const transfers = [], posts = [];
+    for (let phase = 0; phase < 850; phase++) {
+        const receipt = board.stepPhase();
+        if (receipt?.channel === 6) transfers.push(receipt.address);
+        const state = board.snapshot();
+        if (receipt?.kind === 'io-write' && receipt.address === 0x80) posts.push(state.postByte);
+        if (state.cpu.status === 'halted') break;
+    }
+    const result = board.snapshot();
+    assert.deepEqual(transfers, [0x3fffe, 0x20000]);
+    assert.deepEqual(posts, [0xef, 0xab]);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.cpu.eax, 0x89ab);
+    assert.equal(result.dmaWords[6].terminalCounts, 1);
+    console.log(JSON.stringify({netBackend, cpuPackage, transfers, posts, ...result}, null, 2));
 }
