@@ -1,3 +1,17 @@
+## Combined wired 386DX and Pico 2 supplier candidate — 2026-12-14
+
+Owner: Codex. Branch: `integrate/wired-386dx-irq-pico2`.
+Inputs: current Board master `35b3c313`, the complete wired interrupt
+candidate `a0197c443`, and the app's Pico 2 GPIO producer `86cb7bee`.
+Preserve the Pico 2 producer's four source files byte for byte and
+retain the native integration ancestry. Adoption and hosted qualification
+remain coordinated with the Brickwright native integration lane.
+
+Local qualification: 210 focused 386DX, 8254/8259 and LabWired tests
+passed with zero skips. The compiled PGA timer lesson gave POST 0x86,
+vector 8 and SP 0x8000 at phase 433. The same build echoed COM1 input.
+No new independent hosted workflow run was queued.
+
 ## Wired 386DX real-mode interrupt delivery — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-irq`. Base: `dadb699` with the

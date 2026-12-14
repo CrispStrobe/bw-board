@@ -355,7 +355,8 @@ async function createLabwiredTarget(opts) {
   let refusals = [];
   let onBoardDisplays = [];
   let boardMatrix;
-  let pico2Feedback = false;
+  let pico2I2cPins = [];
+  let pico2FastGpio = false;
   let controllerId = opts.mcuId;
   if (!chipYaml || !pins) {
     const derived = labwiredAdapterOptionsFor({
@@ -368,9 +369,11 @@ async function createLabwiredTarget(opts) {
       // Only watch wired header pins during closely timed GPIO feedback.
       // Open-drain I2C can change direction without changing the solved level.
       const attached = derived.attachments.filter(pin => pin.parts.length);
-      pico2Feedback = attached.some(pin => pin.parts.some(({kind, terminal}) =>
-        kind === 'level_shifter4' || ['scl', 'sda'].includes(terminal)));
-      if (pico2Feedback) pins = Object.fromEntries(attached.map(({pin}) => [pin, pins[pin]]));
+      pico2I2cPins = attached.filter(pin => pin.parts.some(({kind, terminal}) =>
+        kind === 'level_shifter4' || ['scl', 'sda'].includes(terminal))).map(({pin}) => pin);
+      pico2FastGpio = !pico2I2cPins.length && attached.some(pin => pin.parts.some(({kind}) =>
+        kind === 'keypad_4x4' || kind === '74hc165' || kind === 'mcp3008'));
+      if (pico2I2cPins.length || pico2FastGpio) pins = Object.fromEntries(attached.map(({pin}) => [pin, pins[pin]]));
     }
     clockHz = clockHz ?? derived.clockHz;
     systemYaml = systemYaml ?? derived.systemYaml;
@@ -389,10 +392,10 @@ async function createLabwiredTarget(opts) {
   // attachBoard is what arms the engine's logic capture AND seats every pin, so
   // a target built before it would read a board nothing has published to.
   const circuitParts = board.getParts?.() ?? board.parts ?? [];
-  const gpioFeedback = pico2Feedback || opts.chipKind === 'microbit_v2' && circuitParts.some(({kind}) =>
+  const gpioFeedback = pico2I2cPins.length > 0 || pico2FastGpio || opts.chipKind === 'microbit_v2' && circuitParts.some(({kind}) =>
     kind === 'keypad_4x4' || kind === '74hc165' || kind === 'mcp3008');
   const adapter = createLabwiredAdapter({ wasm, chipYaml, firmware, firmwareAddress, pins, clockHz, systemYaml, name,
-    boardMatrix, gpioFeedback, extraSegments: opts.extraSegments,
+    boardMatrix, gpioFeedback, pico2I2cPins, pico2FastGpio, extraSegments: opts.extraSegments,
     nrfI2c: opts.chipKind === 'microbit_v2' ? microbitI2cWiring(board, controllerId, pins) : undefined });
   adapter.attachBoard(board);
   const target = createLabwiredDebugTarget({ adapter,
