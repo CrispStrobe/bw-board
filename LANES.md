@@ -1,3 +1,14 @@
+## Byte I/O for the wired 386DX boot CPU — CLAIMED, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-byte-io`. Isolated checkout.
+Base: `feea22da0dc3da467647defa62ba48b929f57d0b`.
+Scope: `src/experimental/i80386dx-boot-cpu.js`, a focused wired byte I/O
+test, and `docs/I80386DX-BOOT-CPU.md`. Admit byte IN/OUT at immediate and
+DX addresses and MOV DX, imm16 so the wired CPU can address PC peripherals.
+Prove read sampling, output data lanes, READY# waits and cancellation
+through the digital solver. Keep the memory-board lesson and its port map
+fixed. UART hardware and interrupt delivery are separate work.
+
 ## Complete source qualification in explicitly requested full PR CI — DONE CANDIDATE, 2026-12-13
 
 Owner: Codex Brickwright native application supplier integration.
