@@ -1,3 +1,59 @@
+## Wired 386DX real-mode interrupt delivery — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-irq`. Base: `dadb699` with the
+current Board master ledger through `9dc0c0b`.
+Scope: wire PIC INT/INTA to the 386DX, accept INTR at instruction
+boundaries, perform IVT and aligned 16-bit SRAM stack cycles, and return
+with IRET. The original CLI lesson exercises HLT wake, IRQ0, EOI and a
+RAM marker sampled after return. App integration has its own lane.
+
+Local qualification: 172 tests passed. The CLI ran under both net
+solvers and both CPU terminal profiles. Every combination reported POST
+0x86, vector 8 and restored SP 0x8000. Negative controls cover cut INTA#,
+grounded INTR, reset between beats, and READY# holding the stack write.
+
+## Wired 386DX interrupt-acknowledge bus cycles — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-inta`. Base: `cfc9bc7`.
+Scope: implement the paired INTA phases, four-state idle gap, LOCK# and
+second-beat vector sampling. Decode the cycle start from solved bus pins.
+CPU interrupt recognition, stack and IVT transfers, and application
+integration are outside this bus milestone.
+
+Local qualification: 160 wired 386DX, 8254 and 8259 tests passed. The two
+solvers produced identical interrupt vectors in the connected 8259 fixture.
+Controls include waits on each beat, reset in the locked gap, open A2 and
+vector wires, and a spurious IRQ7. The PGA CLI COM1 echo and poll lesson
+also passed after the bus change.
+
+## Wired 386DX timer interrupt polling — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pic`. Base: `761e75f`.
+Scope: add a single edge-triggered 8259 poll path over the existing wired
+byte bus and a runnable headless ROM. Wire PIT OUT0 to PIC IR0 and expose
+the solved INT probe. Use fixed priorities and explicit EOI. Keep CPU
+INTR/INTA and app integration outside this polling milestone.
+
+Local qualification: 148 tests passed across both wired 386DX solvers and
+the functional 8254/8259 suites. Running the CLI on the compiled PGA model
+returned POST 0x80 and a cleared ISR. Negative controls cover rewired,
+grounded and floating inputs, masking, unsupported initialisation and
+reset during a READY# wait.
+
+## Wired 386DX timer — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-pit`. Base: `b224976`.
+Scope: wire optional 8254 counter 0 into the standalone 386DX memory board.
+The solved CLK0, GATE0, OUT0 and byte bus lines govern the peripheral.
+Preserve the functional 8254 callback behavior, and use an explicit held
+mode 2 output pulse in the wired profile. GUI, PIC/INTA and supplier-pin
+changes are outside this candidate.
+
+Local qualification: 105 tests passed across the wired 386DX and existing
+8254 suites. Both solvers ran the ROMs, with separate controls for disconnected
+clock and data, grounding clock or gate, rewiring the probe, unsupported ports,
+READY# waits, count latching and reset.
+
 ## Pico 2 GPIO and native application supplier reconciliation — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex Brickwright native application integration, agent cpc_census.
