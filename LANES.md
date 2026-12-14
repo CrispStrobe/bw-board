@@ -1,3 +1,14 @@
+## Wired 386DX COM1 UART — CLAIMED, 2026-12-14
+
+Owner: Codex. Branch: `feat/i80386dx-wired-com1`. Isolated checkout.
+Base: `4a30304c75e3eb558826754b31938adc2afa5420`, stacked on the byte I/O candidate in PR #877.
+Scope: optional COM1 topology in `src/experimental/i80386dx-memory-board.js`,
+its focused integration test, and a separate COM1 section in
+`docs/I80386DX-BOOT-CPU.md`. Reuse NS16C550. Qualify port decode, byte lanes,
+receive and transmit, waits, reset and disconnected wires in both net solvers.
+Keep the stock memory/POST topology, functional PC, UART model and app pins
+independent. PIC wiring and bit-timed serial are separate work.
+
 ## Byte I/O for the wired 386DX boot CPU — CLAIMED, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-byte-io`. Isolated checkout.
