@@ -1,0 +1,163 @@
+TAP version 13
+# (node:12) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+# --import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("/home/agent/bw-pico2-proof-17864/board-loader.mjs", pathToFileURL("./")); register("/home/agent/bw-pico2-proof-17864/board-loader.mjs", pathToFileURL("./"));'
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Pico 2 keeps its RP2350 execution descriptor and admitted board pads
+ok 1 - Pico 2 keeps its RP2350 execution descriptor and admitted board pads
+  ---
+  duration_ms: 2.400669
+  type: 'test'
+  ...
+# Subtest: Pico 2 adapter options retain physical attachments and exclude supply rails
+ok 2 - Pico 2 adapter options retain physical attachments and exclude supply rails
+  ---
+  duration_ms: 2.371095
+  type: 'test'
+  ...
+# Subtest: Pico 2 refuses a generic controller and names an unsupported physical pad
+ok 3 - Pico 2 refuses a generic controller and names an unsupported physical pad
+  ---
+  duration_ms: 0.508844
+  type: 'test'
+  ...
+# Subtest: Pico 2 direct I2C republishes direction with no pad edge
+not ok 4 - Pico 2 direct I2C republishes direction with no pad edge
+  ---
+  duration_ms: 6.65153
+  type: 'test'
+  location: '/home/agent/bw-board-native-pico2-17864/test/labwired-pico2.test.mjs:128:5'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      [
+        {
+          at: 0n,
+          high: false,
+          mode: 'pushpull',
+          pin: 'gp4'
+        },
+    -   {
+    -     at: 500n,
+    -     high: false,
+    -     mode: 'input',
+    -     pin: 'gp4'
+    -   },
+    -   {
+    -     at: 1000n,
+    -     high: false,
+    -     mode: 'pushpull',
+    -     pin: 'gp4'
+    -   }
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 0n
+    1:
+      pin: 'gp4'
+      mode: 'input'
+      high: false
+      at: 500n
+    2:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 1000n
+  actual:
+    0:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 0n
+  operator: 'deepStrictEqual'
+  stack: |-
+    feedbackContract (file:///home/agent/bw-board-native-pico2-17864/test/labwired-pico2.test.mjs:116:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1439:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+  ...
+# Subtest: Pico 2 shifted I2C republishes direction with no pad edge
+not ok 5 - Pico 2 shifted I2C republishes direction with no pad edge
+  ---
+  duration_ms: 0.908847
+  type: 'test'
+  location: '/home/agent/bw-board-native-pico2-17864/test/labwired-pico2.test.mjs:128:5'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      [
+        {
+          at: 0n,
+          high: false,
+          mode: 'pushpull',
+          pin: 'gp4'
+        },
+    -   {
+    -     at: 500n,
+    -     high: false,
+    -     mode: 'input',
+    -     pin: 'gp4'
+    -   },
+    -   {
+    -     at: 1000n,
+    -     high: false,
+    -     mode: 'pushpull',
+    -     pin: 'gp4'
+    -   }
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 0n
+    1:
+      pin: 'gp4'
+      mode: 'input'
+      high: false
+      at: 500n
+    2:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 1000n
+  actual:
+    0:
+      pin: 'gp4'
+      mode: 'pushpull'
+      high: false
+      at: 0n
+  operator: 'deepStrictEqual'
+  stack: |-
+    feedbackContract (file:///home/agent/bw-board-native-pico2-17864/test/labwired-pico2.test.mjs:116:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    async Test.run (node:internal/test_runner/test:1439:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+  ...
+# Subtest: Pico 2 ordinary GPIO keeps its complete watch map without tight feedback
+ok 6 - Pico 2 ordinary GPIO keeps its complete watch map without tight feedback
+  ---
+  duration_ms: 0.571557
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 4
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 395.846284

@@ -1,0 +1,19 @@
+(node:5) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./board-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: {"output":"SENSOR ERROR\r\n","frameCount":2,"pulses":[],"last":[239,88],"state":1}
+    at replay (file:///home/agent/bw-pico2-proof-17864/scripts/verify-crisplib-display-sensor-servo.mjs:202:12)
+    at async file:///home/agent/bw-pico2-proof-17864/scripts/verify-crisplib-display-sensor-servo.mjs:287:82 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 'SENSOR ERROR\r\n',
+  expected: /[ -]OK\r?\n/m,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v24.24.0

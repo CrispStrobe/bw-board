@@ -521,6 +521,7 @@ export function labwiredAdapterOptionsFor (opts = {}) {
     chipYaml: built.chipYaml,
     systemYaml: built.systemYaml,
     pins: built.pins,
+    attachments: built.attachments,
     clockHz: built.clockHz,
     name: built.name,
     firmware: opts.firmware,

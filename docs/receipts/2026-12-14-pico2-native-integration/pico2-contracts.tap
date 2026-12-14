@@ -1,0 +1,46 @@
+TAP version 13
+# Subtest: Pico 2 keeps its RP2350 execution descriptor and admitted board pads
+ok 1 - Pico 2 keeps its RP2350 execution descriptor and admitted board pads
+  ---
+  duration_ms: 1.272694
+  type: 'test'
+  ...
+# Subtest: Pico 2 adapter options retain physical attachments and exclude supply rails
+ok 2 - Pico 2 adapter options retain physical attachments and exclude supply rails
+  ---
+  duration_ms: 1.243421
+  type: 'test'
+  ...
+# Subtest: Pico 2 refuses a generic controller and names an unsupported physical pad
+ok 3 - Pico 2 refuses a generic controller and names an unsupported physical pad
+  ---
+  duration_ms: 0.25662
+  type: 'test'
+  ...
+# Subtest: Pico 2 direct I2C republishes direction with no pad edge
+ok 4 - Pico 2 direct I2C republishes direction with no pad edge
+  ---
+  duration_ms: 3.035444
+  type: 'test'
+  ...
+# Subtest: Pico 2 shifted I2C republishes direction with no pad edge
+ok 5 - Pico 2 shifted I2C republishes direction with no pad edge
+  ---
+  duration_ms: 0.494582
+  type: 'test'
+  ...
+# Subtest: Pico 2 ordinary GPIO keeps its complete watch map without tight feedback
+ok 6 - Pico 2 ordinary GPIO keeps its complete watch map without tight feedback
+  ---
+  duration_ms: 0.819944
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 146.270593

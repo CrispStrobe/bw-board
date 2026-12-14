@@ -1,0 +1,24 @@
+(node:5) ExperimentalWarning: `--experimental-loader` may be removed in the future; instead use `register()`:
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./board-loader.mjs", pathToFileURL("./"));'
+(Use `node --trace-warnings ...` to show where the warning was created)
+file:///home/agent/brickwright-work-17864bbddc93/node_modules/bw-board/src/labwired-bridge.js:515
+    const err = new Error('labwired-bridge: this board cannot be carried to the heavy tier:\n'
+                ^
+
+Error: labwired-bridge: this board cannot be carried to the heavy tier:
+  - [chip-unmapped] pico2: no labwired chip descriptor for board kind 'pico2'. The heavy tier ships stm32f030, arduino_uno, microbit_v2, microbit, pybadge, esp32_devkit, esp32_4848s040; everything else stays on the light tier.
+    at labwiredAdapterOptionsFor (file:///home/agent/brickwright-work-17864bbddc93/node_modules/bw-board/src/labwired-bridge.js:515:17)
+    at createLabwiredTarget (file:///home/agent/brickwright-work-17864bbddc93/node_modules/bw-board/src/debug-target-factory.js:360:21)
+    at createDebugTarget (file:///home/agent/brickwright-work-17864bbddc93/node_modules/bw-board/src/debug-target-factory.js:129:12)
+    at replay (file:///home/agent/bw-pico2-proof-17864/scripts/verify-crisplib-display-sensor-servo.mjs:116:45)
+    at file:///home/agent/bw-pico2-proof-17864/scripts/verify-crisplib-display-sensor-servo.mjs:287:88 {
+  refusals: [
+    {
+      code: 'chip-unmapped',
+      subject: 'pico2',
+      reason: "no labwired chip descriptor for board kind 'pico2'. The heavy tier ships stm32f030, arduino_uno, microbit_v2, microbit, pybadge, esp32_devkit, esp32_4848s040; everything else stays on the light tier."
+    }
+  ]
+}
+
+Node.js v24.24.0
