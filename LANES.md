@@ -1,3 +1,14 @@
+## Wired 386DX BIOS INT 13h disk writes — CLAIMED, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-write`. Base: caller-DS
+candidate `ae219b39` and floppy write DMA candidate `6d14d756`.
+Scope: combine the two candidates and admit BIOS AH=03h for the
+existing DMA-backed sector writes. Preserve the shared seek,
+buffer, track and carry rules and the diskette's default write
+protection. Cover readback, write protection and invalid requests
+on the wired board. Keep the two supplier branches and the app
+pins fixed.
+
 ## Preserve the caller data segment during wired INT 13h reads — CLAIMED, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-ds`. Base: `237fbff6`
