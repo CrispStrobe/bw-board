@@ -11,9 +11,9 @@ memory buffer to fall back to.
 
 The opt-in [adapter](../src/experimental/i80386dx-boot-cpu.js) submits
 one code byte at a time to the phase bus. It admits the real-mode forms
-`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX, direct
-`MOV` between AL/AX/EAX and a 16-bit DS offset, `OUT imm8, AL`, and
-`HLT`. The operand-size prefix is admitted only on the listed EAX moves.
+`JMP FAR ptr16:16`, `CLI`, immediate MOV into AL/AX/EAX or DX, direct
+`MOV` between AL/AX/EAX and a 16-bit DS offset, byte IN and OUT with an
+immediate or DX port, and `HLT`. The operand-size prefix is admitted only on the listed EAX moves.
 The phase caller settles the circuit between `beginPhase(read)` and
 `endPhase(read)`, following the bus contract.
 
@@ -26,11 +26,19 @@ both code and operand addresses against the planned transfers. A dword at
 at `0x0503` and three at `0x0504`. Bus transfers within a word use the
 existing byte enables and READY# protocol.
 
+An IN supplies the core with the byte sampled from the addressed data lane
+when READY# acknowledges the transfer. With DX, the adapter can address
+ports above 255, for example the conventional COM1 registers at
+`0x3F8–0x3FF`. The two net solvers exercise these transfers with a test
+fixture. The reusable memory board below still decodes only its POST port.
+
 The public snapshot stays at the previous instruction until READY#
-acknowledges the final write. RESET cancels a pending transfer and restores
+acknowledges the final transfer. RESET cancels a pending transfer and restores
 the core's reset state. A physical write already acknowledged by an external
 device remains committed. An unsupported instruction or CPU access requires
-another reset. ## Reusable board and headless lesson
+another reset.
+
+## Reusable board and headless lesson
 
 [`createI80386DXMemoryBoard`](../src/experimental/i80386dx-memory-board.js)
 constructs the ideal digital topology with four 62256 SRAMs and four
