@@ -1,3 +1,33 @@
+## Pico 2 GPIO and native application supplier reconciliation — CLAIMED, 2026-12-14
+
+Owner: Codex Brickwright native application integration, agent cpc_census.
+Worktree: `/home/agent/bw-board-native-pico2-17864`.
+Implementation branch: `integrate/pico2-native-20261214`.
+Base: `083b98fc1085773b1c8ae6793ff0d3d4a35d35e8` on canonical master.
+Scope: merge the existing unchanged Pico 2 GPIO producer
+`88aa7696e7a6d160e709b6a8c3de02927f73274b` from
+`feat/pico2-wired-circuit` into current master, retaining the native/full-CI
+ancestor `c584734bbe72fc962e8a089b7de97614262afad9` and all later wired
+386DX/COM1 work. The original Pico 2 branch has no associated open PR and
+the four source paths have no intervening master changes since its base.
+
+Owned source envelope: only the existing delta in
+`src/debug-target-factory.js`, `src/labwired-adapter.js`,
+`src/labwired-bridge.js`, and `src/labwired-chips.js`; focused Pico 2 and
+GPIO-routing regression coverage, bounded integration evidence under
+`docs/receipts/2026-12-14-pico2-native-integration/`, and this ledger entry.
+Prefer an unchanged ancestry-preserving merge. No CPU, solver, COM1,
+workflow-policy, supplier-pin or downstream application source change.
+
+Qualification: inspect the physical Pico 2 header map and no-edge GPIO
+direction feedback; execute real Pico 2/peripheral scenarios and meaningful
+negative controls, adjacent labwired/bridge/target contracts, and retained
+wired COM1/POST controls. Run the existing mandatory exact-head upstream
+qualification before landing, retaining named unavailable inputs and failed
+results. Never replace actual execution with a source-shape assertion or
+weaken the current CI gates. Circuit UI integration is owned separately by
+the native-app carrier/Pico 2 continuation.
+
 ## Wired 386DX COM1 echo lesson — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/i80386dx-wired-com1` (PR #878).
