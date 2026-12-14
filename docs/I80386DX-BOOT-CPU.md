@@ -346,5 +346,28 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-
 
 The ROM moves four bytes via channel 2, using channel 4 only for bus
 arbitration. A masked channel 4 blocks the primary request. Before a
-grant, software can still change the primary channel's address. The
-secondary's 16-bit transfer channels 5–7 are outside this fixture.
+grant, software can still change the primary channel's address.
+
+## AT channel 5 word transfers
+
+With the same AT configuration, channel 5 has its own DREQ5, DACK5#
+and terminal-count connection. Firmware programs the word address
+through C4h, the word count through C6h and the page latch through 8Bh.
+The secondary services channel 4 first when both requests are pending
+at arbitration. Either DMA channel releases the bus after one transfer
+unit. See the [IBM AT Technical Reference](https://bitsavers.trailing-edge.com/pdf/ibm/pc/at/1502494_PC_AT_Technical_Reference_Mar84.pdf#page=32).
+
+Use `stageDMA8237(Uint16Array.of(...), {channel: 5})` to write words to
+memory. To read words, pass the desired length and call `dma8237Output(5)`
+after the transfer. The controller advances the address and decrements the
+count once per word, after the wired READY# acknowledgement. The snapshot
+reports the solved DACK5# and TC levels in `dma16.handshake`.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --at-dma16
+```
+
+The ROM moves two words to byte addresses 0502h and 0504h, reads them back
+as EAX `0x89ABCDEF`, and reports POST `0xEF`. The fixture covers single,
+incrementing transfers within its 64 KiB SRAM at page zero. Channels 6
+and 7 and full ISA electrical timing remain separate work.

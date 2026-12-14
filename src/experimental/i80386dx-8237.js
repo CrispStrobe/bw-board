@@ -1,26 +1,26 @@
 import {I8237} from '../i8237.js';
 import {CircuitFault} from './digital-circuit.js';
 
-const CHANNEL = 2;
-
-const channel2PagePort = core => ({
-    read: () => core.readPage(0x81),
-    write: (_, value) => core.writePage(0x81, value),
+const pagePort = (core, port) => ({
+    read: () => core.readPage(port),
+    write: (_, value) => core.writePage(port, value),
     getState: () => core.getState(),
     setState: state => core.setState(state)
 });
 
-/** Channel 2 of the primary ISA DMA controller, with a byte-stream peripheral. */
+/** A wired DMA channel and its staged peripheral stream. */
 export class Wired386DX8237 {
     #peripheral = null;
     #moved = 0;
     #terminalCounts = 0;
 
-    constructor() {
-        this.core = new I8237({onTerminalCount: () => { this.#terminalCounts++; }});
+    constructor({core = new I8237(), channel = 2, width = 1, page = 0x81} = {}) {
+        this.core = core;
+        this.channel = channel;
+        this.width = width;
         this.preview = new I8237();
-        this.page = channel2PagePort(this.core);
-        this.pagePreview = channel2PagePort(this.preview);
+        this.page = pagePort(core, page);
+        this.pagePreview = pagePort(this.preview, page);
     }
 
     reset() {
@@ -48,66 +48,70 @@ export class Wired386DX8237 {
         if (write && value !== 0) throw new CircuitFault('UNSUPPORTED_DMA_PAGE', 'only SRAM page zero is wired');
     }
 
-    stage(bytesOrLength) {
+    stage(dataOrLength) {
         if (this.requesting) return false;
-        const intoMemory = bytesOrLength instanceof Uint8Array;
-        const length = intoMemory ? bytesOrLength.length : bytesOrLength;
+        const ArrayType = this.width === 1 ? Uint8Array : Uint16Array;
+        const intoMemory = dataOrLength instanceof ArrayType;
+        const length = intoMemory ? dataOrLength.length : dataOrLength;
         if (!Number.isInteger(length) || length < 1 || length > 0x10000) {
-            throw new RangeError('DMA peripheral requires 1–65536 bytes');
+            throw new RangeError('DMA peripheral requires 1–65536 transfer units');
         }
-        this.#peripheral = {intoMemory, bytes: intoMemory ? Uint8Array.from(bytesOrLength) : new Uint8Array(length), offset: 0, terminated: false};
+        this.#peripheral = {intoMemory, data: intoMemory ? ArrayType.from(dataOrLength) : new ArrayType(length), offset: 0, terminated: false};
         return true;
     }
 
     get requesting() {
         const device = this.#peripheral;
-        return Boolean(device && !device.terminated && device.offset < device.bytes.length);
+        return Boolean(device && !device.terminated && device.offset < device.data.length);
     }
 
     sampleRequest(dreq) {
-        this.core.dreq(CHANNEL, dreq);
+        this.core.dreq(this.channel, dreq);
     }
 
-    nextByte() {
+    nextTransfer() {
         const channel = this.core.pendingChannel();
-        if (!channel) return null;
+        if (channel?.n !== this.channel) return null;
         const device = this.#peripheral;
         if (!this.requesting || channel.transferType !== (device.intoMemory ? 1 : 2) ||
             channel.mode !== 1 || channel.autoinit || channel.decrement) {
-            throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program channel 2 for the attached byte stream');
+            throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
+        const address = channel.curAddr * this.width;
+        if (address + this.width > 0x10000) throw new CircuitFault('DMA_SRAM_SELECT', 'DMA address is outside wired SRAM');
         return {
             kind: device.intoMemory ? 'memory-write' : 'memory-read',
-            address: channel.curAddr, width: 1, value: device.intoMemory ? device.bytes[device.offset] : 0
+            address, width: this.width, value: device.intoMemory ? device.data[device.offset] : 0
         };
     }
 
-    get terminalByte() {
-        return this.core.channels[CHANNEL].curCount === 0;
+    get terminalUnit() {
+        return this.core.channels[this.channel].curCount === 0;
     }
 
-    acknowledge({kind}, {readByte, terminalCount}) {
+    acknowledge({kind}, {readValue, terminalCount}) {
         const device = this.#peripheral;
-        const moved = this.core.transfer(
-            () => kind === 'memory-read' ? readByte : device.bytes[device.offset],
-            (address, byte) => {
-                if (address === null) device.bytes[device.offset] = byte;
-            }, 1
-        );
+        const wasTerminal = this.terminalUnit;
+        // The wired master has already transferred the unit. Advance only
+        // the 8237 counters so the byte-oriented callback cannot narrow a word.
+        const moved = this.core.transfer(undefined, undefined, 1);
         if (moved !== 1) throw new CircuitFault('DMA_COUNTER_MISMATCH', 'DMA acknowledged without a pending channel');
+        if (kind === 'memory-read') device.data[device.offset] = readValue;
         device.offset++;
         if (terminalCount) device.terminated = true;
+        if (wasTerminal) this.#terminalCounts++;
         this.#moved++;
     }
 
-    bytesWrittenToPeripheral() {
+    output() {
         const device = this.#peripheral;
-        return device && !device.intoMemory ? device.bytes.slice(0, device.offset) : new Uint8Array();
+        if (device && !device.intoMemory) return device.data.slice(0, device.offset);
+        return this.width === 1 ? new Uint8Array() : new Uint16Array();
     }
 
     inspect() {
         const state = this.core.getState();
-        return {channel2: {...state.channels[CHANNEL]}, status: state.status,
+        return {[this.width === 1 ? 'channel2' : 'channel5']: {...state.channels[this.channel]}, status: state.status,
             transferred: this.#moved, terminalCounts: this.#terminalCounts, requesting: this.requesting};
     }
 }
@@ -119,23 +123,25 @@ const spacedPort = core => ({
     setState: state => core.setState(state)
 });
 
-/** AT channel 4 cascades the primary controller through secondary channel 0. */
+/** The secondary 8237 serves the primary cascade and the word peripheral. */
 export class Wired386DX8237Cascade {
     #core = new I8237();
     port = spacedPort(this.#core);
     preview = spacedPort(new I8237());
+    // The core's channel 1 page slot is 0x83. The board maps AT port 0x8B to it.
+    word = new Wired386DX8237({core: this.#core, channel: 1, width: 2, page: 0x83});
 
-    reset() { this.#core.reset(); }
+    reset() { this.word.reset(); }
 
     validate(port, write, value) {
         const register = port >>> 1;
-        if ((port & 1) || register < 8) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_PORT', 'secondary DMA exposes even control ports only');
+        if ((port & 1) || (register < 8 && register !== 2 && register !== 3)) {
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_PORT', 'secondary DMA exposes even control and channel 5 ports only');
         }
         if (!write) return;
-        const supported = {8: [0, 4], 9: [0], 10: [0, 4], 11: [0xc0], 14: [], 15: [0x0e, 0x0f]};
+        const supported = {8: [0, 4], 9: [0], 10: [0, 1, 4, 5], 11: [0xc0, 0x45, 0x49], 14: [], 15: [0x0c, 0x0d, 0x0e, 0x0f]};
         if (Object.hasOwn(supported, register) && !supported[register].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade only');
+            throw new CircuitFault('UNSUPPORTED_DMA_CASCADE_MODE', 'secondary DMA supports channel 4 cascade and channel 5 single mode');
         }
     }
 

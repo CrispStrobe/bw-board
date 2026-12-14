@@ -1,3 +1,16 @@
+## Wired 386DX AT 8237 channel 5 — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-at-dma16`. Base: `964435b`.
+Scope: an independently wired 16-bit channel 5 moves data to and from
+SRAM page zero. DREQ5, DACK5# and terminal count connect its peripheral.
+The existing channel 4 cascade retains priority at grant boundaries.
+
+All 318 focused tests passed. Fourteen new cases cover word reads and
+writes, arbitration, cut DACK5#, grounded DREQ5, READY# holds, reset and
+the out-of-range guard across both solvers. Both PGA CLI DMA ROMs passed
+with both solvers. The word ROM transferred two words and returned
+EAX 0x89ABCDEF and POST 0xEF. No Brickwright pin changed.
+
 ## Wired 386DX AT 8237 cascade — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-dma-cascade`. Base: `9f32ee3`.

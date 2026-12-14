@@ -64,6 +64,24 @@ export function createI80386DX8237ROM({cascade = false} = {}) {
     return rom;
 }
 
+export function createI80386DX8237WordROM() {
+    const rom = createI80386DXBootROM();
+    rom.set([
+        0xb0, 0x00, 0xe6, 0x8b,             // Channel 5 page 0
+        0xe6, 0xd8,                         // Clear the first/last flip-flop
+        0xb0, 0x81, 0xe6, 0xc4,             // Address 0281h in words, 0502h in bytes
+        0xb0, 0x02, 0xe6, 0xc4,
+        0xb0, 0x01, 0xe6, 0xc6,             // Two words
+        0xb0, 0x00, 0xe6, 0xc6,
+        0xb0, 0x45, 0xe6, 0xd6,             // Channel 5 single write to memory
+        0xb0, 0x01, 0xe6, 0xd4,             // Unmask channel 5
+        0xe4, 0xd0, 0xa8, 0x02, 0x74, 0xfa, // Poll terminal count on channel 5
+        0x66, 0xa1, 0x02, 0x05,             // MOV EAX,[0502h]
+        0xe6, 0x80, 0xf4                    // Report the byte and halt
+    ], 0x100);
+    return rom;
+}
+
 export function createI80386DXCOM1EchoROM() {
     const rom = createI80386DXBootROM();
     rom.set([
@@ -301,8 +319,17 @@ export function createI80386DXMemoryBoard({
             preview: isaDMA.pagePreview, validate: isaDMA.validatePage, matches: register => register === 1});
     }
     const cascade = atDMA ? new Wired386DX8237Cascade() : null;
-    if (cascade) byteDevices.push({id: 'dma_secondary', base: 0xc0, size: 32, core: cascade.port,
-        preview: cascade.preview, validate: cascade.validate});
+    if (cascade) {
+        byteDevices.push({id: 'dma_secondary', base: 0xc0, size: 32, core: cascade.port,
+            preview: cascade.preview, validate: cascade.validate});
+        byteDevices.push({id: 'dma_secondary_page', base: 0x88, size: 4, core: cascade.word.page,
+            preview: cascade.word.pagePreview, validate: cascade.word.validatePage, matches: register => register === 3});
+    }
+    const streams = new Map();
+    if (isaDMA) streams.set(2, {model: isaDMA, controller: 'isa_dma', part: 'dma_peripheral', request: 'dreq2',
+        ack: 'dack2_n', tc: 'tc', handshake: {dack2_n: 1, tc: 0}});
+    if (cascade) streams.set(5, {model: cascade.word, controller: 'dma_secondary', part: 'dma_word_peripheral',
+        request: 'dreq5', ack: 'dack5_n', tc: 'tc5', handshake: {dack5_n: 1, tc5: 0}});
     let previousIRQ = 0, picLevel = 0;
     const packageInputs = pga ? {...I80386DX_PGA_IDLE_INPUTS, clk2: 1} : {};
     if (interrupts) delete packageInputs.intr;
@@ -336,30 +363,30 @@ export function createI80386DXMemoryBoard({
         parts.push({id: 'hlda_probe', pins: ['in']});
         wires.push(wire('cpu', 'hlda', 'hlda_probe', 'in'));
         if (dma) {
-            const grant = cascade ? 'cascade_ack_n' : 'hlda';
-            parts.push({id: 'dma', pins: [...dmaPins, 'hold_out', grant, 'reset', 'bs16_n', 'ready_n'],
+            const grants = cascade ? ['cascade_ack_n', 'word_grant'] : ['hlda'];
+            parts.push({id: 'dma', pins: [...dmaPins, 'hold_out', ...grants, 'reset', 'bs16_n', 'ready_n'],
                 outputs: [...dmaPins, 'hold_out']});
             wires.push(wire('inputs', 'reset', 'dma'), wire('inputs', 'bs16_n', 'dma'),
                 wire('control', 'ready_n', 'dma'), ...dmaPins.map(pin => wire('dma', pin, 'cpu')));
             if (cascade) {
                 wires.push(wire('dma', 'hold_out', 'dma_secondary', 'dreq4'),
                     wire('dma_secondary', 'hold_out', 'cpu', 'hold'), wire('cpu', 'hlda', 'dma_secondary'),
-                    wire('dma_secondary', 'dack4_n', 'dma', grant));
+                    wire('dma_secondary', 'dack4_n', 'dma', 'cascade_ack_n'),
+                    wire('dma_secondary', 'word_grant', 'dma'));
             } else wires.push(wire('dma', 'hold_out', 'cpu', 'hold'), wire('cpu', 'hlda', 'dma'));
         } else {
             parts.push({id: 'hold_switch', pins: ['out'], outputs: ['out']});
             wires.push(wire('hold_switch', 'out', 'cpu', 'hold'));
         }
     }
-    if (isaDMA) {
-        parts.push({id: 'dma_peripheral', pins: ['dreq', 'dack2_n', 'tc', ...DATA], outputs: ['dreq', ...DATA]});
-        wires.push(wire('dma_peripheral', 'dreq', 'isa_dma', 'dreq2'),
-            wire('isa_dma', 'dack2_n', 'dma_peripheral'), wire('isa_dma', 'tc', 'dma_peripheral'),
-            ...DATA.map(pin => wire('dma_peripheral', pin, 'cpu')));
+    for (const {part, controller, request, ack, tc} of streams.values()) {
+        parts.push({id: part, pins: ['dreq', ack, tc, ...DATA], outputs: ['dreq', ...DATA]});
+        wires.push(wire(part, 'dreq', controller, request), wire(controller, ack, part),
+            wire(controller, tc, part), ...DATA.map(pin => wire(part, pin, 'cpu')));
     }
     const uartIRQ = Boolean(uart && controller);
-    const devicePins = {dma_secondary: ['dreq4', 'hlda', 'hold_out', 'dack4_n'], isa_dma: ['dreq2', 'dack2_n', 'tc'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
-    const deviceOutputs = {dma_secondary: ['hold_out', 'dack4_n'], isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, pit: ['out0'], pic: ['int']};
+    const devicePins = {dma_secondary: ['dreq4', 'dreq5', 'hlda', 'hold_out', 'dack4_n', 'word_grant', 'dack5_n', 'tc5'], isa_dma: ['dreq2', 'dack2_n', 'tc'], com1: uartIRQ ? ['irq'] : [], pit: ['clk0', 'gate0', 'reset', 'out0'], pic: ['reset', ...PIC_IRQ, 'int', ...(interrupts ? ['inta_n'] : [])]};
+    const deviceOutputs = {dma_secondary: ['hold_out', 'dack4_n', 'word_grant', 'dack5_n', 'tc5'], isa_dma: ['dack2_n', 'tc'], com1: devicePins.com1, pit: ['out0'], pic: ['int']};
     for (const {id} of byteDevices) {
         parts.push({id, pins: [...BYTE_IO_PINS, ...(devicePins[id] ?? [])],
             outputs: [...DATA, ...(deviceOutputs[id] ?? [])]});
@@ -443,7 +470,6 @@ export function createI80386DXMemoryBoard({
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
-    let isaHandshake = {dack2_n: 1, tc: 0};
     let cascadeLines = {dreq4: 0, hold: 0, dack4_n: 1};
     let signals = {posting: false, writingRam: false};
 
@@ -471,7 +497,10 @@ export function createI80386DXMemoryBoard({
             dmaBus.endPhase(readDMA);
             return false;
         }
-        if (!dmaJob || (cascade ? readDMA('cascade_ack_n') !== 0 : readDMA('hlda') === 0)) return false;
+        if (!dmaJob) return false;
+        const granted = !cascade ? readDMA('hlda') === 1 : dmaJob.channel === 5 ?
+            readDMA('word_grant') === 1 : readDMA('cascade_ack_n') === 0;
+        if (!granted) return false;
         if (!held) throw new CircuitFault('DMA_GRANT_MISMATCH', 'DMA sees a grant while the CPU still owns the bus');
         if (isaDMA) isaTransferGranted = true;
         if (dmaBus.canSubmit) {
@@ -487,40 +516,45 @@ export function createI80386DXMemoryBoard({
     }
 
     function driveISAHandshake(dmaDrive, acknowledge) {
-        const selected = Boolean(dmaDrive && busPhase);
-        circuit.drive('isa_dma', {dack2_n: Number(!selected), tc: Number(selected && acknowledge && isaDMA.terminalByte)});
-        circuit.settle();
-        const dack2_n = circuit.read('dma_peripheral', 'dack2_n');
-        const tc = circuit.read('dma_peripheral', 'tc');
-        isaHandshake = {dack2_n, tc};
-        if (selected && acknowledge && circuit.require('dma_peripheral', 'dack2_n') !== 0) {
-            throw new CircuitFault('DMA_DACK_NOT_ASSERTED', 'the byte peripheral did not receive DACK2#');
-        }
-        if (selected && dack2_n === 0 && dmaJob.kind === 'memory-write') {
-            const pins = DATA.slice((dmaJob.address & 3) * 8, (dmaJob.address & 3) * 8 + 8);
-            circuit.drive('dma_peripheral', Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]])));
+        for (const [channel, stream] of streams) {
+            const {model, part, controller, ack, tc} = stream;
+            const selected = Boolean(dmaDrive && busPhase && dmaJob.channel === channel);
+            circuit.drive(controller, {[ack]: Number(!selected), [tc]: Number(selected && acknowledge && model.terminalUnit)});
             circuit.settle();
+            const dack = circuit.read(part, ack);
+            stream.handshake = {[ack]: dack, [tc]: circuit.read(part, tc)};
+            if (selected && acknowledge && circuit.require(part, ack) !== 0) {
+                throw new CircuitFault('DMA_DACK_NOT_ASSERTED', `the peripheral did not receive ${ack}`);
+            }
+            if (selected && dack === 0 && dmaJob.kind === 'memory-write') {
+                const lane = (dmaJob.address & 3) * 8;
+                const pins = DATA.slice(lane, lane + dmaJob.width * 8);
+                circuit.drive(part, Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]])));
+                circuit.settle();
+            }
         }
     }
 
     function finishDMA(transfer) {
+        const channel = dmaJob.channel;
         if (transfer.kind === 'memory-read') dmaJob.readValue += transfer.value * 256 ** dmaJob.completed;
         dmaJob.completed += transfer.width;
         if (dmaJob.completed === dmaJob.width) {
-            if (isaDMA) {
+            const stream = streams.get(channel);
+            if (stream) {
                 const lane = (transfer.address & 3) * 8;
-                const readByte = transfer.kind === 'memory-read' ? readBits(DATA.slice(lane, lane + 8),
-                    pin => circuit.require('dma_peripheral', pin)) : undefined;
-                isaDMA.acknowledge(transfer, {readByte, terminalCount: isaHandshake.tc === 1});
-                // Wait for HLDA to fall and leave a full bus state for the CPU
-                // before channel 2 requests another single-mode byte.
+                const readValue = transfer.kind === 'memory-read' ?
+                    readBits(DATA.slice(lane, lane + transfer.width * 8),
+                        pin => circuit.require(stream.part, pin)) : undefined;
+                stream.model.acknowledge(transfer, {readValue, terminalCount: stream.handshake[stream.tc] === 1});
+                // Leave a full bus state for the CPU after HLDA falls.
                 isaBusYield = 3;
                 isaTransferGranted = false;
             }
             dmaResult = {...dmaJob, status: 'complete'};
             dmaJob = null;
         }
-        return {...transfer, master: 'dma'};
+        return {...transfer, master: 'dma', ...(channel ? {channel} : {})};
     }
 
     function stepPhase({reset = false, holdReady = false, nmiLevel = false, holdLevel = false} = {}) {
@@ -543,22 +577,30 @@ export function createI80386DXMemoryBoard({
                     isaBusYield = 0;
                     isaTransferGranted = false;
                 }
-                circuit.drive('dma', {...idleDMA, hold_out: Number(holdLevel || Boolean(dmaJob))});
+                circuit.drive('dma', {...idleDMA, hold_out: Number(holdLevel || Boolean(dmaJob && dmaJob.channel !== 5))});
             } else if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
             if (uart && reset) uart.reset();
             for (const {id} of byteDevices) circuit.drive(id, RELEASED_DATA);
             if (timer) circuit.drive('pit', {out0: pitOutput});
             if (uartIRQ) driveUARTInterrupt();
-            if (isaDMA) circuit.drive('dma_peripheral', {...RELEASED_DATA, dreq: Number(isaDMA.requesting)});
+            for (const {model, part} of streams.values()) {
+                circuit.drive(part, {...RELEASED_DATA, dreq: Number(model.requesting)});
+            }
             circuit.settle();
             if (isaDMA && !reset && !isaTransferGranted) {
-                // Until HLDA, firmware can still reprogram or mask channel 2.
-                isaDMA.sampleRequest(circuit.require('isa_dma', 'dreq2'));
+                for (const {model, controller, request} of streams.values()) {
+                    model.sampleRequest(circuit.require(controller, request));
+                }
                 if (!busHeld && isaBusYield) isaBusYield--;
-                const next = isaBusYield === 0 ? isaDMA.nextByte() : null;
-                dmaJob = next ? {...next, completed: 0, readValue: 0} : null;
-                circuit.drive('dma', {hold_out: Number(holdLevel || Boolean(dmaJob))});
+                const primary = isaBusYield === 0 ? isaDMA.nextTransfer() : null;
+                circuit.drive('dma', {hold_out: Number(holdLevel || Boolean(primary))});
                 circuit.settle();
+                const primaryEligible = !cascade || cascade.request(circuit.require('dma_secondary', 'dreq4'));
+                // AT channel 4 has priority over the secondary's own channel 5.
+                const next = primaryEligible && primary;
+                const word = !next && cascade && isaBusYield === 0 ? cascade.word.nextTransfer() : null;
+                dmaJob = next ? {...next, channel: 2, completed: 0, readValue: 0} :
+                    word ? {...word, channel: 5, completed: 0, readValue: 0} : null;
             }
             if (timer) {
                 const timerReset = circuit.require('pit', 'reset');
@@ -597,7 +639,8 @@ export function createI80386DXMemoryBoard({
             if (cascade) {
                 const dreq4 = reset ? 0 : circuit.require('dma_secondary', 'dreq4');
                 cascadeLines.dreq4 = dreq4;
-                cascadeLines.hold = Number(cascade.request(dreq4));
+                const primaryHold = cascade.request(dreq4);
+                cascadeLines.hold = Number(dmaJob?.channel === 5 || primaryHold);
                 circuit.drive('dma_secondary', {hold_out: cascadeLines.hold});
                 circuit.settle();
             }
@@ -605,7 +648,8 @@ export function createI80386DXMemoryBoard({
             circuit.settle();
             if (cascade) {
                 const granted = cascadeLines.hold && circuit.require('dma_secondary', 'hlda');
-                circuit.drive('dma_secondary', {dack4_n: Number(!granted)});
+                const grantWord = granted && dmaJob?.channel === 5;
+                circuit.drive('dma_secondary', {dack4_n: Number(!granted || grantWord), word_grant: Number(grantWord)});
                 circuit.settle();
                 cascadeLines.dack4_n = circuit.read('dma', 'cascade_ack_n');
             }
@@ -744,7 +788,8 @@ export function createI80386DXMemoryBoard({
             postByte, postWrites, fault: fault ? {...fault} : null,
             ...(hold ? {hlda: holdAcknowledge} : {}),
             ...(cascade ? {atDMA: {...cascade.inspect(), ...cascadeLines}} : {}),
-            ...(isaDMA ? {isa8237: {...isaDMA.inspect(), handshake: {...isaHandshake}}} : {}),
+            ...(isaDMA ? {isa8237: {...isaDMA.inspect(), handshake: {...streams.get(2).handshake}}} : {}),
+            ...(cascade ? {dma16: {...cascade.word.inspect(), handshake: {...streams.get(5).handshake}}} : {}),
             ...(dma ? {dma: dmaJob ? {...dmaJob, status: 'pending'} : dmaResult ? {...dmaResult} : {status: 'idle'}} : {}),
             ...(timer ? {pit: {clock: pitClock, ticks: pitTicks, out: timerLevel}} : {}),
             ...(controller ? {pic: {int: picLevel, inputs: previousIRQ, irr: controller.irr,
@@ -774,11 +819,11 @@ export function createI80386DXMemoryBoard({
             dmaJob = {kind, address, width, value: kind === 'memory-write' ? value : 0, completed: 0, readValue: 0};
             return true;
         },
-        stageDMA8237(bytesOrLength) {
-            return !fault && Boolean(isaDMA?.stage(bytesOrLength));
+        stageDMA8237(dataOrLength, {channel = 2} = {}) {
+            return !fault && Boolean(streams.get(channel)?.model.stage(dataOrLength));
         },
-        dma8237Output() {
-            return isaDMA?.bytesWrittenToPeripheral() ?? new Uint8Array();
+        dma8237Output(channel = 2) {
+            return streams.get(channel)?.model.output() ?? new Uint8Array();
         },
         describeTopology() {
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
@@ -787,7 +832,7 @@ export function createI80386DXMemoryBoard({
             if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
             for (let i = 0; i < budget; i++) {
                 const state = cpu.snapshot();
-                if (state.status === 'halted' && !dmaJob && !isaDMA?.requesting && !(dma && busHeld) &&
+                if (state.status === 'halted' && !dmaJob && !isaDMA?.requesting && !cascade?.word.requesting && !(dma && busHeld) &&
                     !state.nmiPending && !(interrupts && (state.eflags & 0x200))) break;
                 stepPhase();
             }
