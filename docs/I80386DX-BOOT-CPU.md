@@ -535,11 +535,26 @@ IRQ6, then edits the saved carry flag and returns through IRET. The
 call follows the CHS read register and carry conventions for its
 supported requests. See [Ralf Brown's INT 13h read entry](https://delorie.com/djgpp/doc/rbinter/id/13/6.html).
 
-The service supports drive A, cylinder 0, head 0, sectors 1 or 2, and
-ES=0 with a buffer starting from BX=8000h through FE00h. It assumes
-the bootstrap's DS and SS are zero. On success it returns AX=0001h
-with carry clear. Invalid commands, sector errors, and invalid DMA
-buffers set carry and return AH=01h, 04h, or 09h respectively. The
-owned second sector prints `Stage 2` and reports POST `0xD2`.
-Additional BIOS services, general CHS addressing, and DOS boot remain
-separate work.
+The service reads 1–63 contiguous 512-byte sectors on drive A, cylinder
+0, head 0 or 1. The requested range must stay within the addressed
+track. It assumes the bootstrap's DS and SS are zero. ES must be zero,
+and the entire buffer, starting at BX, must fit in `8000h–FFFFh`.
+The last byte may be at FFFFh. On success it returns the sector count
+in AL with AH and carry clear. Invalid commands, sector errors, and
+invalid DMA buffers set carry and return AH=01h, 04h, or 09h respectively.
+
+If a read runs beyond the actual end of the track, the controller
+reports an error and leaves any already acknowledged sectors in SRAM.
+The READ DATA command does not select the next head automatically.
+AL is zero on this fixture's error return.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-track
+```
+
+The ROM loads the first floppy sector. Its loader requests sectors 2
+and 3 together through INT 13h, and the second-stage code reads a marker
+from sector 3. The CLI verifies all three sectors across two DMA
+services. The second stage prints `Stage 2` and reports POST `0xD2`.
+Additional BIOS services, general cylinder addressing, and DOS boot
+remain separate work.

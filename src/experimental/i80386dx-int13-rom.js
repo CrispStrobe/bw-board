@@ -8,22 +8,41 @@ export function assembleWiredInt13() {
         mov [0534h],dx
         mov [0536h],bp
         cmp ax,0201h
-        jz check_drive
+        jae check_count
+        jmp bad_function
+    check_count:
+        cmp ax,023fh
+        jbe check_drive
         jmp bad_function
     check_drive:
+        mov [0538h],al
         mov ax,dx
         cmp ax,0
         jz check_sector
+        cmp ax,0100h
+        jz check_sector
         jmp bad_sector
     check_sector:
+        mov al,ah
+        mov [0539h],al
         mov ax,cx
         cmp ax,1
-        jz check_buffer
-        cmp ax,2
-        jz check_buffer
+        jae check_start
+        jmp bad_sector
+    check_start:
+        cmp ax,63
+        jbe check_track
+        jmp bad_sector
+    check_track:
+        mov [0530h],al
+        mov al,[0538h]
+        add al,cl
+        dec ax
+        cmp al,63
+        jbe check_buffer
         jmp bad_sector
     check_buffer:
-        mov [0530h],al
+        mov [053ah],al
         mov ax,es
         cmp ax,0
         jz check_offset
@@ -34,8 +53,13 @@ export function assembleWiredInt13() {
         jae check_end
         jmp bad_buffer
     check_end:
-        cmp ax,0fe00h
-        jbe read_sector
+        mov al,[0538h]
+        xor ah,ah
+        shl ax,9
+        dec ax
+        mov [053ch],ax
+        add ax,bx
+        jnc read_sector
         jmp bad_buffer
     read_sector:
         mov al,0
@@ -45,9 +69,9 @@ export function assembleWiredInt13() {
         out 04h,al
         mov al,ah
         out 04h,al
-        mov al,0ffh
+        mov ax,[053ch]
         out 05h,al
-        mov al,1
+        mov al,ah
         out 05h,al
         mov al,46h
         out 0bh,al
@@ -57,15 +81,18 @@ export function assembleWiredInt13() {
         mov dx,03f5h
         mov al,46h
         out dx,al
+        mov al,[0539h]
+        shl al,2
+        out dx,al
         mov al,0
         out dx,al
-        out dx,al
+        mov al,[0539h]
         out dx,al
         mov al,[0530h]
         out dx,al
         mov al,2
         out dx,al
-        mov al,[0530h]
+        mov al,[053ah]
         out dx,al
         mov al,1bh
         out dx,al
@@ -99,7 +126,8 @@ export function assembleWiredInt13() {
         mov ax,[bp+4]
         and al,0feh
         mov [bp+4],ax
-        mov ax,1
+        mov al,[0538h]
+        xor ah,ah
         jmp done
 
     bad_function:
@@ -124,11 +152,11 @@ export function assembleWiredInt13() {
     `, WIRED_INT13_ENTRY);
 }
 
-export function assembleInt13BootSector() {
+export function assembleInt13BootSector({count = 1} = {}) {
     return assembleRaw(`
         mov al,0b7h
         out 80h,al
-        mov ax,0201h
+        mov ax,${0x200 | count}
         mov bx,8000h
         mov cx,2
         mov dx,0

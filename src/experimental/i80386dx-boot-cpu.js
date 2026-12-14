@@ -5,6 +5,13 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
+    [0x00c8, {length: 2}], // ADD AL, CL
+    [0x01d8, {length: 2}], // ADD AX, BX
+    [0x30e4, {length: 2}], // XOR AH, AH
+    [0x3c, {length: 2}], // CMP AL, imm8
+    [0x48, {length: 1}], // DEC AX
+    [0xd0e0, {length: 2}], // SHL AL, 1
+    [0xd1e0, {length: 2}], // SHL AX, 1
     [0x72, {length: 2}], // JB rel8
     [0x73, {length: 2}], // JAE rel8
     [0x76, {length: 2}], // JBE rel8
@@ -26,6 +33,7 @@ const FORMS = new Map([
     [0xb9, {length: 3}], // MOV CX, imm16
     [0xbb, {length: 3}], // MOV BX, imm16
     [0x88e0, {length: 2}], // MOV AL, AH
+    [0x88f0, {length: 2}], // MOV AL, DH
     [0x89c8, {length: 2}], // MOV AX, CX
     [0x89d0, {length: 2}], // MOV AX, DX
     [0x89d8, {length: 2}], // MOV AX, BX
@@ -56,6 +64,8 @@ const FORMS = new Map([
     [0xcf, {length: 1, returnFrame: true}], // IRET
     [0xf4, {length: 1}]  // HLT
 ]);
+
+const MODRM_OPCODES = new Set([0x00, 0x01, 0x30, 0x88, 0x89, 0x8b, 0x8c, 0xd0, 0xd1]);
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -310,7 +320,7 @@ export class I80386DXBootCPU {
     #acceptByte(value) {
         this.#bytes.push(value);
         let opcode = this.#bytes[0];
-        if (opcode === 0x66 || opcode === 0x88 || opcode === 0x89 || opcode === 0x8b || opcode === 0x8c) {
+        if (opcode === 0x66 || MODRM_OPCODES.has(opcode)) {
             if (this.#bytes.length === 1) return;
             opcode = (opcode << 8) | this.#bytes[1];
         }

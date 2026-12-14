@@ -1,3 +1,17 @@
+## Wired 386DX multi-sector INT 13h reads — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-int13-track`. Base: `7292a8a7`.
+Scope: INT 13h AH=02h programs one 8237 count for up to 63 contiguous
+sectors on a single track, with head 0 or 1. The ROM rejects a buffer
+whose last byte would exceed FFFFh. The controller reports an error
+at the physical end of the addressed track, even after a partial read.
+
+All 477 focused tests passed. Five new tests cover the boot payload,
+head 1, the exact page edge,
+a page crossing, and the track-end guard. The authored loader reads
+sectors 2 and 3 together and proves the last sector by reading its
+marker. No Brickwright pin changed.
+
 ## Wired 386DX BIOS INT 13h disk read — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13`. Base: `9914ae13`.
