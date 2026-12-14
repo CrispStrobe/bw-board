@@ -127,3 +127,83 @@ async function feedbackContract(topology) {
 for (const topology of ['direct', 'shifted'])
     test(`Pico 2 ${topology} I2C republishes direction with no pad edge`, () => feedbackContract(topology));
 test('Pico 2 ordinary GPIO keeps its complete watch map without tight feedback', () => feedbackContract('led'));
+
+test('Pico 2 I2C publishes the driven latch instead of a stale captured input level', async () => {
+    const data = circuit(), history = [], reads = [];
+    const sim = {
+        get_pc: () => 0x10000008,
+        watch_logic_signals: selected => selected.map(() => ({value: true})),
+        sample_logic_signals: selected => selected.map(() => ({value: true})),
+        get_peripheral_snapshot: () => ({}),
+        pin_routing: selected => selected.map(() => ({mode: 'output'})),
+        read_memory(address, width) {
+            reads.push([address, width]);
+            assert.equal(address, 0xd0000010);
+            assert.equal(width, 4);
+            return Uint8Array.of(1 << 5, 0, 0, 0);
+        }
+    };
+    const board = {
+        ...data, getNets: () => data.nets, advanceTo() {}, readPin: () => 1,
+        setPin(pin, mode, high) { history.push({pin, mode, high}); }
+    };
+    const {refusals} = await createDebugTarget('labwired', {
+        wasm: {WasmSimulator: {new_from_config: () => sim}}, board, firmware: elf, chipKind: 'pico2'
+    });
+    assert.deepEqual(refusals, []);
+    assert.deepEqual(history, [
+        {pin: 'gp4', mode: 'pushpull', high: false},
+        {pin: 'gp5', mode: 'pushpull', high: true}
+    ]);
+    assert.ok(reads.length >= 2, 'both driven I2C pads must use the actual latch');
+});
+
+for (const [kind, terminal] of [['keypad_4x4', 'r1'], ['74hc165', 'q7'], ['mcp3008', 'dout']]) {
+    test(`Pico 2 ${kind} feedback follows direction changes while the pad remains low`, async () => {
+        const data = {
+            parts: [{id: 'pico', kind: 'pi_pico'}, {id: 'peripheral', kind}],
+            nets: [net('signal', ['pico', 'gp4'], ['peripheral', terminal])]
+        };
+        const history = [], reads = [], injected = [];
+        const halfMicrosecond = Math.floor(LABWIRED_CATALOG.rp2350.clockHz / 2_000_000);
+        let now = 0, at = 0n, refs;
+        const output = () => now === halfMicrosecond;
+        const sim = {
+            get_pc: () => 0x10000008,
+            watch_logic_signals(selected) { refs = selected; return selected.map(() => ({value: false})); },
+            sample_logic_signals: selected => selected.map(() => ({value: false})),
+            get_peripheral_snapshot: () => ({}),
+            pin_routing: selected => selected.map(() => ({mode: output() ? 'output' : 'input'})),
+            set_board_io_input(pin, high) { injected.push({pin, high, now}); },
+            step_batch(cycles) { now += cycles; return cycles; },
+            read_logic_edges: () => ({nowCycle: now, cursor: now, edges: []}),
+            read_memory(address, width) {
+                reads.push([address, width]);
+                assert.equal(address, 0xd0000030);
+                assert.equal(width, 4);
+                return Uint8Array.of(output() ? 1 << 4 : 0, 0, 0, 0);
+            }
+        };
+        const board = {
+            ...data, getNets: () => data.nets, advanceTo(time) { at = time; }, readPin: () => 0,
+            setPin(pin, mode, high) { history.push({pin, mode, high, at}); }
+        };
+        const {target, adapter, refusals} = await createDebugTarget('labwired', {
+            wasm: {WasmSimulator: {new_from_config: () => sim}}, board, firmware: elf, chipKind: 'pico2'
+        });
+        assert.deepEqual(refusals, []);
+        assert.equal(adapter.maxBatchCycles, halfMicrosecond);
+        assert.deepEqual(refs.map(({peripheral, pin}) => [peripheral, pin]), [['sio', 4]]);
+        target.run();
+        target.runFor(1000);
+        assert.deepEqual(history, [
+            {pin: 'gp4', mode: 'input', high: false, at: 0n},
+            {pin: 'gp4', mode: 'pushpull', high: false, at: 500n},
+            {pin: 'gp4', mode: 'input', high: false, at: 1000n}
+        ]);
+        assert.ok(reads.length >= 2, 'each bounded slice observes SIO direction');
+        assert.ok(!injected.some(sample => sample.now === halfMicrosecond), 'the driven pad cannot receive an input');
+        assert.ok(injected.some(sample => sample.now === halfMicrosecond * 2 && !sample.high),
+            'the released pad receives the held-low device response');
+    });
+}
