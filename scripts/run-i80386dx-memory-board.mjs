@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {stdin, stdout} from 'node:process';
 import {
-    createI80386DXCOM1EchoROM, createI80386DXMemoryBoard, createI80386DXTimerPollROM
+    createI80386DXCOM1EchoROM, createI80386DXMemoryBoard, createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
 } from '../src/experimental/i80386dx-memory-board.js';
 
 async function runCOM1(netBackend, cpuPackage) {
@@ -45,11 +45,12 @@ if (!process.argv.includes('--experimental')) {
     const cpuPackage = process.argv.includes('--pga') ? 'pga132' : 'signals';
     const com1 = process.argv.includes('--com1');
     const pic = process.argv.includes('--pic');
-    if (com1 && pic) {
-        console.error('Choose either --com1 or --pic.');
+    const irq = process.argv.includes('--irq');
+    if (Number(com1) + Number(pic) + Number(irq) > 1) {
+        console.error('Choose one of --com1, --pic or --irq.');
         process.exitCode = 1;
     } else if (com1) await runCOM1(netBackend, cpuPackage);
-    else if (pic) runTimerPoll(netBackend, cpuPackage);
+    else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else runPOST(netBackend, cpuPackage);
 }
 
@@ -67,14 +68,20 @@ function runPOST(netBackend, cpuPackage) {
     console.log(JSON.stringify({netBackend, cpuPackage, bytes, ...result}, null, 2));
 }
 
-function runTimerPoll(netBackend, cpuPackage) {
+function runTimer(netBackend, cpuPackage, interrupts) {
+    const rom = interrupts ? createI80386DXTimerInterruptROM() : createI80386DXTimerPollROM();
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, pit: true, pic: true, rom: createI80386DXTimerPollROM()
+        enabled: true, netBackend, cpuPackage, pit: true, pic: true, interrupts, rom
     });
     board.stepPhase({reset: true});
     const result = board.runPhases(512);
     assert.equal(result.cpu.status, 'halted');
-    assert.equal(result.postByte, 0x80);
+    assert.equal(result.postByte, interrupts ? 0x86 : 0x80);
+    if (interrupts) {
+        assert.equal(result.cpu.interruptCount, 1);
+        assert.equal(result.cpu.lastVector, 8);
+        assert.equal(result.cpu.sp, 0x8000);
+    }
     assert.equal(result.postWrites, 1);
     assert.equal(result.pic.isr, 0);
     console.log(JSON.stringify({netBackend, cpuPackage, ...result}, null, 2));

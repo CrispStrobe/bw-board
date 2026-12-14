@@ -61,9 +61,8 @@ and byte-enable signals. These timings follow figure 5-22 of the
 [Intel386 DX datasheet](https://media.digikey.com/pdf/Data%20Sheets/Intel%20PDFs/Intel386%20DX.pdf#page=87).
 
 Run `node --test test/i80386dx-inta.test.mjs` for the two solvers and
-the connected 8259 fixture. The caller currently requests the pair
-explicitly. The boot CPU still needs to accept INTR at an instruction
-boundary and perform the stack and interrupt-vector-table bus transfers.
+the connected 8259 fixture. The same bus logic serves the
+[boot CPU's optional wired interrupt lesson](I80386DX-BOOT-CPU.md#optional-wired-cpu-interrupt-lesson).
 
 ## Verification
 

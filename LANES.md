@@ -1,3 +1,17 @@
+## Wired 386DX real-mode interrupt delivery — DONE CANDIDATE, 2026-12-14
+
+Owner: Codex. Branch: `feat/wired-386dx-irq`. Base: `dadb699` with the
+current Board master ledger through `9dc0c0b`.
+Scope: wire PIC INT/INTA to the 386DX, accept INTR at instruction
+boundaries, perform IVT and aligned 16-bit SRAM stack cycles, and return
+with IRET. The original CLI lesson exercises HLT wake, IRQ0, EOI and a
+RAM marker sampled after return. App integration has its own lane.
+
+Local qualification: 172 tests passed. The CLI ran under both net
+solvers and both CPU terminal profiles. Every combination reported POST
+0x86, vector 8 and restored SP 0x8000. Negative controls cover cut INTA#,
+grounded INTR, reset between beats, and READY# holding the stack write.
+
 ## Wired 386DX interrupt-acknowledge bus cycles — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-inta`. Base: `cfc9bc7`.
