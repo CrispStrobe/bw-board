@@ -1,4 +1,4 @@
-## Wired 386DX BIOS INT 13h disk writes — CLAIMED, 2026-12-14
+## Wired 386DX BIOS INT 13h disk writes — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-write`. Base: caller-DS
 candidate `ae219b39` and floppy write DMA candidate `6d14d756`.
@@ -8,6 +8,17 @@ buffer, track and carry rules and the diskette's default write
 protection. Cover readback, write protection and invalid requests
 on the wired board. Keep the two supplier branches and the app
 pins fixed.
+
+The service selects the DMA direction and FDC command while sharing
+the seek, ES:BX, sector-count and status handling. Protected media
+returns AH=03h and carry. Failed count, sector, page and seek requests
+leave the image untouched. At a track boundary, already committed
+sectors survive and the next head remains unchanged.
+
+All 357 wired 386DX tests passed, including eight new BIOS write cases.
+Both solvers wrote and read back 1,024 bytes from a different head
+using nonzero DS and ES and verified the exported media. The ordinary
+Board master CI was already green. No app pins were moved.
 
 ## Wired 386DX diskette sector write DMA — DONE CANDIDATE, 2026-12-14
 

@@ -523,7 +523,7 @@ sector reports the controller's diskette error. A corrupt second
 signature reports `0xE1` before jumping. BIOS `INT 13h` services and
 general-purpose disk boot remain separate work.
 
-## BIOS-style INT 13h disk read
+## BIOS-style INT 13h disk reads and writes
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13
@@ -537,8 +537,10 @@ IRQ6, then edits the saved carry flag and returns through IRET. The
 call follows the CHS read register and carry conventions for its
 supported requests. See [Ralf Brown's INT 13h read entry](https://delorie.com/djgpp/doc/rbinter/id/13/6.html).
 
-The service reads 1–63 contiguous 512-byte sectors from either head
-of drive A. It takes the cylinder from CH and explicitly issues SEEK.
+The service reads sectors with AH=02h and writes sectors with AH=03h.
+Both operations accept 1–63 contiguous 512-byte sectors from either
+head of drive A. The service takes the cylinder from CH and explicitly
+issues SEEK.
 The ROM waits for IRQ6, issues SENSE INTERRUPT STATUS, and verifies both
 ST0 and the reported cylinder before programming DMA. The requested
 range must stay within the addressed track.
@@ -549,14 +551,15 @@ the caller's DS and data intact. The physical range computed from ES:BX
 must fit entirely within `8000h–FFFFh`.
 The last byte may be at FFFFh, including for different segment:offset
 pairs representing the same address. On success it returns the sector
-count in AL with AH and carry clear. Invalid commands, sector errors,
-invalid DMA buffers, and failed seeks set carry and return AH=01h,
-04h, 09h, or 40h respectively.
+count in AL with AH and carry clear. Errors set carry and leave AL
+zero. AH reports 01h for an invalid function or count, 03h for write
+protection, 04h for a sector error, 09h for an invalid DMA buffer, or
+40h for a failed seek.
 
-If a read runs beyond the actual end of the track, the controller
-reports an error and leaves any already acknowledged sectors in SRAM.
-The READ DATA command does not select the next head automatically.
-AL is zero on this fixture's error return.
+Writes require a virtual diskette mounted with `floppyWritable: true`.
+When a transfer reaches the physical end of the track, the controller
+reports an error and preserves the sectors already transferred. The
+next head is unaffected.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-track
@@ -601,5 +604,5 @@ The ROM reads sector 1 into SRAM, changes two dwords, writes the result
 to sector 2, and reads sector 2 back into a separate SRAM buffer. The
 CLI checks all 512 bytes in both the exported image and the readback
 buffer. Each operation delivers its own wired IRQ6. The ROM reports
-POST `0xD6`. BIOS `INT 13h` write services and on-disk export from the
-Brickwright app remain separate work.
+POST `0xD6`. The BIOS AH=03h service uses the same wired transfer
+path. On-disk export from the Brickwright app remains separate work.

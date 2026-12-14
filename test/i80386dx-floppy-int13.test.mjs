@@ -71,7 +71,7 @@ test('compiled: INT 13h uses the caller sector and destination rather than the d
 });
 
 for (const [label, request, status] of [
-    ['unsupported command', [0xb8, 0x01, 0x03, 0xbb, 0x00, 0x80], 1],
+    ['unsupported command', [0xb8, 0x01, 0x04, 0xbb, 0x00, 0x80], 1],
     ['DMA page crossing', [0xb8, 0x01, 0x02, 0xbb, 0x01, 0xfe], 9]
 ]) {
     test(`compiled: INT 13h rejects ${label} with carry set and no second transfer`, () => {

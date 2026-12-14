@@ -8,15 +8,23 @@ export function assembleWiredInt13() {
     return assembleRaw(`
         mov ss:[0534h],dx
         mov ss:[0536h],bp
-        cmp ax,0201h
-        jae check_count
-        jmp bad_function
-    check_count:
-        cmp ax,023fh
-        jbe check_drive
-        jmp bad_function
-    check_drive:
         mov ss:[0538h],al
+        cmp ax,0201h
+        jb invalid_function
+        cmp ax,023fh
+        jbe read_command
+        cmp ax,0301h
+        jb invalid_function
+        cmp ax,033fh
+        ja invalid_function
+        mov ax,454ah                ; AH is WRITE DATA, AL is channel 2 memory-to-FDC
+        jmp check_drive
+    invalid_function:
+        jmp bad_function
+    read_command:
+        mov ax,4646h                ; AH is READ DATA, AL is channel 2 FDC-to-memory
+    check_drive:
+        mov ss:[0546h],ax
         mov ax,dx
         cmp ax,0
         jz check_sector
@@ -100,10 +108,10 @@ export function assembleWiredInt13() {
         mov al,ss:[0542h]
         and al,0fbh
         cmp al,20h
-        je read_sector
+        je transfer_sectors
         jmp bad_seek
 
-    read_sector:
+    transfer_sectors:
         mov al,0
         out 81h,al
         out 0ch,al
@@ -115,13 +123,13 @@ export function assembleWiredInt13() {
         out 05h,al
         mov al,ah
         out 05h,al
-        mov al,46h
+        mov al,ss:[0546h]
         out 0bh,al
         mov al,2
         out 0ah,al
 
         mov dx,03f5h
-        mov al,46h
+        mov al,ss:[0547h]
         out dx,al
         mov al,ss:[0539h]
         shl al,2
@@ -160,7 +168,12 @@ export function assembleWiredInt13() {
         mov ss:[0526h],al
         mov al,ss:[0520h]
         test al,0c0h
-        jnz bad_sector
+        jz check_terminal_count
+        mov al,ss:[0521h]
+        test al,2                   ; ST1.NW
+        jnz write_protected
+        jmp bad_sector
+    check_terminal_count:
         in al,08h
         test al,4
         jz bad_buffer
@@ -174,6 +187,9 @@ export function assembleWiredInt13() {
 
     bad_function:
         mov ax,0100h
+        jmp fail
+    write_protected:
+        mov ax,0300h
         jmp fail
     bad_sector:
         mov ax,0400h
