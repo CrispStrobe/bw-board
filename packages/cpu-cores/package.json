@@ -1,0 +1,19 @@
+{
+  "name": "@crispstrobe/cpu-cores",
+  "version": "0.1.0",
+  "description": "Instruction-stepped W65C02, NMOS 6502 and Z80 cores",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "src"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CrispStrobe/bw-board.git",
+    "directory": "packages/cpu-cores"
+  }
+}
