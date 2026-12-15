@@ -1315,3 +1315,36 @@ through 395 of the original image. At 114,688 phases all 6,656 bytes
 matched SRAM at physical address `11290h`, where the full block was
 absent from the checkpoint. The next DMA read was in progress.
 Booting from reset to a DOS prompt remains unverified.
+
+## Compiled memory board phase cost
+
+The compiled 386DX board binds SRAM and ROM pins once and uses the
+shared Harris 286 memory scheduler and transactional byte writes.
+Both backends release peripheral data pins only after a device drove
+them, with an initial release at the first phase. READY#, bus
+ownership, interrupt sampling, and DMA still follow the wired
+phase sequence.
+
+Measured on the same Mac with 640 KiB of SRAM, the PGA model and the
+compiled solver. Each workload used three sequential paired runs
+against `3eefebf6`. The timing excludes board construction. Board
+snapshots, all twenty SRAM chips and their write counts, and serial
+output matched across each pair.
+
+| Workload | Phases | Median host CPU before | Median host CPU after |
+| --- | ---: | ---: | ---: |
+| Original FreeDOS 1.4 floppy startup | 24,000 | 6.74 s | 5.15 s |
+| 512 unaligned SRAM stores via REP STOSW | 7,250 | 1.32 s | 1.03 s |
+
+Elapsed time was sensitive to competing work on the Mac. The floppy
+measurement covers startup before the DOS prompt. The raw floppy
+runner exposes process CPU and elapsed time with `--timing`. Compare
+the same image, 640 KiB, `--compiled`, `--pga`, and
+`--phase-budget=24000` on both revisions.
+
+Pin lookup and drive updates remain a candidate for specialization
+with prebound vectors. Larger batches can run until the next
+observable READY#, interrupt, DMA, or debugger boundary. The
+functional PC route can retain CPU, RAM, and devices in a single
+native or WASM worker and publish display and debugger snapshots
+at bounded intervals.

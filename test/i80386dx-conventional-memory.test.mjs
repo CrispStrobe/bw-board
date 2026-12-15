@@ -69,20 +69,40 @@ for (const netBackend of ['reference', 'compiled']) {
     });
 }
 
-test('compiled: the five conventional memory banks expose independent addresses', () => {
+test('both solvers agree on split writes and reads when reselecting the five SRAM banks', () => {
     const rom = createI80386DXBootROM();
-    const writes = [0, 0x2000, 0x4000, 0x6000, 0x8000].map((segment, i) => `
+    const segments = [0, 0x2000, 0x4000, 0x6000, 0x8000];
+    const writes = segments.map((segment, i) => `
         mov ax,${segment}
         mov ds,ax
         mov ax,${0x6700 + i}
         mov [0603h],ax
     `).join('\n');
-    rom.set(assembleRaw(`${writes}\nhlt`, 0x100), 0x100);
-    const board = createI80386DXMemoryBoard({enabled: true, netBackend: 'compiled', rom, sramBytes: conventionalBytes});
-    board.stepPhase({reset: true});
-    assert.equal(board.runPhases(1500).cpu.status, 'halted');
-    for (let bank = 0; bank < 5; bank++) assert.deepEqual([...read(board, bank * 0x20000 + 0x603, 2)], [bank, 0x67]);
-    assert.equal(board.describeTopology().parts.filter(({id}) => /^ram\d+$/.test(id)).length, 20);
+    const reads = [4, 0, 3, 1, 2, 4].map(bank => `
+        mov ax,${segments[bank]}
+        mov ds,ax
+        mov ax,[0603h]
+        out 80h,al
+    `).join('\n');
+    rom.set(assembleRaw(`${writes}\n${reads}\nhlt`, 0x100), 0x100);
+    const execute = netBackend => {
+        const board = createI80386DXMemoryBoard({enabled: true, netBackend, rom, sramBytes: conventionalBytes});
+        board.stepPhase({reset: true});
+        const dataCycles = [];
+        const output = [];
+        for (let phase = 0; phase < 1500; phase++) {
+            const receipt = board.stepPhase();
+            if (receipt?.kind.startsWith('memory-')) dataCycles.push(receipt);
+            if (receipt?.kind === 'io-write') output.push(board.snapshot().postByte);
+            if (board.snapshot().cpu.status === 'halted') break;
+        }
+        assert.equal(board.snapshot().cpu.status, 'halted');
+        for (let bank = 0; bank < 5; bank++) assert.deepEqual([...read(board, bank * 0x20000 + 0x603, 2)], [bank, 0x67]);
+        assert.equal(board.describeTopology().parts.filter(({id}) => /^ram\d+$/.test(id)).length, 20);
+        assert.deepEqual(output, [4, 0, 3, 1, 2, 4]);
+        return {dataCycles, state: board.snapshot()};
+    };
+    assert.deepEqual(execute('compiled'), execute('reference'));
 });
 
 test('compiled: the video aperture at A0000h has no SRAM write target', () => {

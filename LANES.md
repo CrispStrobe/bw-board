@@ -1,3 +1,12 @@
+## Wired 386DX phase cost — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3eefebf6`.
+The compiled board schedules memory updates from resolved pin changes,
+journals SRAM writes, and releases only peripheral drivers used in the
+previous phase. Three paired local runs reduced median host CPU time
+by 24% for 24,000 phases of original FreeDOS floppy startup. Board
+snapshots, SRAM and serial output matched across each pair.
+
 ## Wired 386DX FreeDOS command interpreter loader — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-country-shell`. Base: `21efe99c`.
