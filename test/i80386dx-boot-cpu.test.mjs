@@ -3620,3 +3620,51 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM startup adds BX to a split word in ES`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov word ptr [0503h],1234h
+            mov word ptr [1503h],0ffffh
+            mov ax,0100h
+            mov es,ax
+            mov di,0503h
+            mov bx,2
+            db 26h,01h,1dh     ; ADD ES:[DI], BX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.deepEqual([f.readRam(0x1503), f.readRam(0x1504)], [1, 0]);
+        assert.deepEqual([f.readRam(0x503), f.readRam(0x504)], [0x34, 0x12]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM startup accepts redundant ES on TEST AL, AL`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0ab00h
+            stc
+            db 26h,84h,0c0h    ; TEST AL, AL with an unused ES prefix
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xab00);
+        assert.equal(f.snapshot().eflags & 0x8c1, 0x40);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+
+    test(`${netBackend}: FreeCOM startup accepts the r/m destination encoding of XOR AX, BX`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0a55ah
+            mov bx,05aa5h
+            stc
+            db 31h,0d8h        ; XOR AX, BX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xffff);
+        assert.equal(f.snapshot().eflags & 0x8c5, 0x84);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+}

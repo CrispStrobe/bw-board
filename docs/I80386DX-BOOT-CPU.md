@@ -1467,6 +1467,21 @@ This replay ran for 131,072 phases without a circuit fault, retiring
 11,961 instructions and handling 141 software interrupts. Booting
 from reset to an interactive prompt remains unverified.
 
+## FreeCOM startup before the serial banner
+
+FreeCOM updates a far table entry with `ADD ES:[DI], BX` and tests
+a register with `ES: TEST AL, AL`. The add uses ES for both the read
+and the write, including when the word spans two bus transactions.
+The redundant prefix on TEST leaves the operation register-only.
+Later startup code uses the `31 D8` encoding of `XOR AX, BX`.
+
+A replay from the original FreeDOS 1.4 floppy at `1118:2AB4`, before
+the table update, printed the complete FreeCOM 0.86 banner over
+COM1 by phase 196,609 and continued without a fault through phase
+290,000. A separate replay of the XOR checkpoint at
+`1118:0CB3` continued for 90,000 phases without a circuit fault.
+Both replays start from captured DOS memory and CPU registers.
+
 ## FreeCOM startup batch file
 
 The wired phase adapter now admits the file offsets, path fields and

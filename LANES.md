@@ -20,6 +20,14 @@ Verification: 15 Node 22 driver and Worker tests passed. The Bochs legacy BIOS
 booted an authored 1440 KiB floppy in the VGA profile and emitted `BWRUN`;
 PPM and byte-identical floppy capture succeeded. No hosted run or app build.
 
+## Wired 386DX FreeCOM table update and banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-sram-load`. Base: `1c156c59`.
+The wired decoder supports the far table add, the redundant prefix on
+the byte register test, and the XOR encoding used later in startup.
+A replay from before the table add emits the original banner over COM1.
+Both solvers exercise the instruction bytes in regression tests.
+
 ## Wired 386DX FreeDOS serial input replay — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom-validation`. Base: `6cec4549`.

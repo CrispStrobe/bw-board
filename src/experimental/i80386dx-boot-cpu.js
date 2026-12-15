@@ -77,6 +77,7 @@ const FORMS = new Map([
     [0x31f6, {length: 2}], // XOR SI, SI
     [0x31c0, {length: 2}], // XOR AX, AX
     [0x31c8, {length: 2}], // XOR AX, CX
+    [0x31d8, {length: 2}], // XOR AX, BX
     [0x31c9, {length: 2}], // XOR CX, CX
     [0x31ff, {length: 2}], // XOR DI, DI
     [0x3c, {length: 2}], // CMP AL, imm8
@@ -304,7 +305,7 @@ const FORMS = new Map([
     [0x42, {length: 1}], // INC DX
     [0x43, {length: 1}], // INC BX
     [0x7e, {length: 2}], // JLE rel8
-    [0x84c0, {length: 2}], // TEST AL, AL
+    [0x84c0, {length: 2, allowSegmentOverride: true}], // TEST AL, AL
     [0x8d56, {length: 3}], // LEA DX, [BP+disp8]
     [0x8d46, {length: 3}], // LEA AX, [BP+disp8]
     [0x8d86, {length: 4}], // LEA AX, [BP+disp16]
@@ -715,6 +716,7 @@ const FORMS = new Map([
     [0x81ef, {length: 4}], // SUB DI, imm16
     // DOS EXEC relocation and process setup.
     [0x0105, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di', writeBack: true}], // ADD [DI], AX
+    [0x011d, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di', writeBack: true}], // ADD [DI], BX
     [0x035e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD BX, [BP+disp8]
     [0x8a36, {length: 4, kind: 'memory-read', width: 1}], // MOV DH, [disp16]
     [0x30d2, {length: 2}], // XOR DL, DL
