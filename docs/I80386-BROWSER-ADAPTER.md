@@ -127,6 +127,18 @@ BIOS and VGA BIOS, and a real Node worker. The probe checks the input
 hashes, declines the installer, types `DIR` through the emulated keyboard,
 and requires a directory listing before pausing the guest.
 
+Pass `--json` for one structured result with process CPU and wall time,
+guest time, frame counts, final registers and a digest of the video text
+page. To compare two revisions, use the same probe and images in both
+checkouts. Compare every field apart from host CPU and wall time before
+interpreting the timings. For a short firmware smoke test, add
+`--boot-frames 120`. This advances only 120 host frames and does not send
+installer input or exercise the DOS prompt.
+
+Use the 1440 KiB `144m/x86BOOT.img` entry in the official
+[FreeDOS 1.4 Floppy Edition archive](https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/FD14-FloppyEdition.zip).
+The probe verifies the floppy and both BIOS images before starting.
+
 The headless run on macOS reached the A: prompt, listed `KERNEL.SYS` and
 the other floppy entries, and paused with 807,936 bytes free shown on the
 screen. The probe took 95.45 s of host time and 44.56 s of guest virtual
@@ -156,3 +168,30 @@ updates, and 44.56 seconds of guest time. It used 18.35 seconds of process
 CPU, within the two unchanged runs' 17.99–18.99-second range. The experiments
 that reused rollback state or specialized byte reads did not lower this
 workload's measured process CPU, so the interpreter changes were dropped.
+
+### FreeDOS byte-immediate comparison
+
+A headless macOS run used Node v26.4.0 (V8 14.6.202.34-node.21), the
+checksum-verified 1440 KiB FreeDOS floppy, and the same worker probe for
+both arms. The baseline was `61024392`. The candidate used the CPU file
+from `fe162190` with the single-byte immediate fetch. Each fresh process
+booted, declined installation, typed `DIR` through the emulated keyboard,
+read the resulting listing and paused.
+
+| Run order | Revision | Wall s | Process CPU s |
+| --- | --- | ---: | ---: |
+| 1 | Baseline | 27.564 | 16.544 |
+| 2 | Candidate | 15.115 | 13.721 |
+| 3 | Candidate | 117.513 | 30.885 |
+| 4 | Baseline | 62.144 | 30.232 |
+
+All four receipts match on every field apart from host timings. They
+paused after 44,561.686 simulated milliseconds, 41,481,918 CPU cycles,
+2,665 pumps and 44 display updates. The final VGA text page SHA-256 was
+`d56af86918830a185b73bb3e365f4d098e4d686e7bc678c1fb59a53a8b398ae1`.
+The listing reported 807,936 bytes free and returned to the A: prompt.
+
+The candidate used less CPU in the first pair and more in the second.
+Host contention changed across the run. The matching receipts qualify
+this guest path for the candidate, while the timings leave sustained
+speedup and default adoption open.

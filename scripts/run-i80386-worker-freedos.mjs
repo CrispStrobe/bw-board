@@ -2,12 +2,23 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {parseArgs} from 'node:util';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {createNodeI80386Worker} from './lib/i80386-worker-node.mjs';
 
-const [floppyPath] = process.argv.slice(2);
-if (!floppyPath) throw new Error('Pass the FreeDOS 1.4 1440 KiB x86BOOT.img as the sole argument');
+const {values, positionals} = parseArgs({
+    options: {json: {type: 'boolean'}, 'boot-frames': {type: 'string'}},
+    allowPositionals: true
+});
+if (positionals.length !== 1) {
+    throw new Error('Usage: run-i80386-worker-freedos.mjs [--json] [--boot-frames N] x86BOOT.img');
+}
+const bootFrames = values['boot-frames'] === undefined ? null : Number(values['boot-frames']);
+if (bootFrames !== null && (!Number.isInteger(bootFrames) || bootFrames < 1 || bootFrames > 3600)) {
+    throw new RangeError('--boot-frames requires an integer from 1 to 3600');
+}
+const [floppyPath] = positionals;
 
 function readVerified(path, sha256) {
     const bytes = new Uint8Array(readFileSync(path));
@@ -28,6 +39,7 @@ function screenText(bytes) {
 }
 
 const started = performance.now();
+const cpuStarted = process.cpuUsage();
 const pc = await createI80386Worker({profile: 'freedos-vga', media: {bios, 'vga-rom': vga, floppy}},
     {worker: createNodeI80386Worker()});
 let frames = 0;
@@ -43,17 +55,20 @@ function type(text) {
 try {
     await session.resume();
     let screen = '', lastEnter = -100, declined = false, didDir = false;
-    for (let frame = 0; frame < 3600; frame++) {
+    let pumps = 0;
+    for (let frame = 0; frame < (bootFrames ?? 3600); frame++) {
         const showVideo = frame % 12 === 0;
-        const receipt = await session.pump(undefined, {video: showVideo});
+        const receipt = await session.pump(undefined, {video: showVideo, registers: false});
+        pumps++;
         assert.equal(receipt?.status, 'running', JSON.stringify(receipt?.haltReason));
         if (!showVideo) continue;
         const text = screenText(await session.readMemory(0xb8000, 4000));
         if (text !== screen) {
             screen = text;
-            console.log('frame', frame, 'guest ms', Number(receipt.timeNs) / 1e6,
+            if (!values.json) console.log('frame', frame, 'guest ms', Number(receipt.timeNs) / 1e6,
                 screen.split('\n').slice(-5).join(' | '));
         }
+        if (bootFrames !== null) continue;
         if (!declined && /Do you want to proceed/i.test(screen)) {
             type('n\r');
             declined = true;
@@ -70,12 +85,28 @@ try {
         }
         if (didDir && /bytes free/i.test(screen)) break;
     }
-    assert.ok(declined && didDir && /bytes free/i.test(screen), 'FreeDOS did not return a DIR listing');
+    if (bootFrames === null) {
+        assert.ok(declined && didDir && /bytes free/i.test(screen), 'FreeDOS did not return a DIR listing');
+    }
     assert.ok(frames > 0);
     const halt = await session.pause();
     assert.equal(halt.status, 'halted');
-    console.log('PASS', {wallSeconds: (performance.now() - started) / 1000, frames,
-        guestMs: Number(halt.timeNs) / 1e6, text: screen.split('\n').slice(-8)});
+    const wallSeconds = (performance.now() - started) / 1000;
+    const {user, system} = process.cpuUsage(cpuStarted);
+    const textPage = await session.readMemory(0xb8000, 4000);
+    const result = {
+        workload: bootFrames === null ? 'boot-and-dir' : 'boot-window',
+        wallSeconds,
+        cpuSeconds: (user + system) / 1e6,
+        guestMs: Number(halt.timeNs) / 1e6,
+        pumps,
+        frames,
+        registers: halt.registers,
+        textPageSha256: createHash('sha256').update(textPage).digest('hex'),
+        text: screenText(textPage).split('\n').slice(-8)
+    };
+    if (values.json) console.log(JSON.stringify(result));
+    else console.log('PASS', result);
 } finally {
     session.close();
 }
