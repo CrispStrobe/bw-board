@@ -1266,9 +1266,10 @@ export function createI80386DXMemoryBoard({
     return {
         stepPhase,
         snapshot,
-        serialIn(byte) {
+        serialIn(byte, {waitForRoom = false} = {}) {
             if (!uart) return false;
             if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new RangeError('serial byte must be 0–255');
+            if (waitForRoom && !uart.canReceiveByte) return false;
             uart.rxPush(byte);
             return true;
         },

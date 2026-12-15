@@ -86,6 +86,10 @@ if (!process.argv.includes('--experimental')) {
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const timing = process.argv.includes('--timing');
+    const serialOptions = process.argv.filter(arg => arg === '--serial-input' || arg.startsWith('--serial-input='));
+    const markerOptions = process.argv.filter(arg => arg === '--serial-after' || arg.startsWith('--serial-after='));
+    const serialInput = serialOptions[0]?.slice('--serial-input='.length);
+    const serialAfter = markerOptions[0]?.slice('--serial-after='.length);
     const memoryOptions = process.argv.filter(arg => arg === '--ram-kib' || arg.startsWith('--ram-kib='));
     const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : 256;
     const atDMA16 = wordOptions.length > 0;
@@ -106,6 +110,10 @@ if (!process.argv.includes('--experimental')) {
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
+    } else if (serialOptions.length > 1 || (serialOptions.length && (!imagePath || !serialInput)) ||
+            markerOptions.length > 1 || (markerOptions.length && (!serialInput || !serialAfter))) {
+        console.error('Use --serial-input=text with --floppy-image. Use --serial-after=marker to wait for guest output.');
+        process.exitCode = 1;
     } else if (memoryOptions.length && (!imagePath || memoryOptions.length > 1 ||
             !I80386DX_SRAM_BYTES.includes(ramKiB * 1024))) {
         console.error('Use --ram-kib=64, 128, 256 or 640 with --floppy-image.');
@@ -123,7 +131,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB, timing);
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialInput, serialAfter});
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -134,7 +142,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timing) {
+function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialInput, serialAfter}) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -152,12 +160,33 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timin
         pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
     });
     board.stepPhase({reset: true});
-    const startPhase = timing ? board.snapshot().phases : 0;
+    const initial = board.snapshot();
     const startCPU = timing ? process.cpuUsage() : null;
     const started = timing ? performance.now() : 0;
     let result;
+    let serial = '', serialInputBytes = 0;
     try {
-        result = board.runPhases(phaseBudget);
+        if (serialInput === undefined) result = board.runPhases(phaseBudget);
+        else {
+            const input = Buffer.from(serialInput);
+            const marker = Buffer.from(serialAfter ?? '').toString('latin1');
+            let markerSeen = marker.length === 0;
+            result = initial;
+            const endPhase = initial.phases + phaseBudget;
+            while (result.phases < endPhase) {
+                if (markerSeen && (result.cpu.status !== 'halted' || (result.cpu.eflags & 0x200))) {
+                    while (serialInputBytes < input.length && board.serialIn(input[serialInputBytes], {waitForRoom: true})) {
+                        serialInputBytes++;
+                    }
+                }
+                const previousPhase = result.phases;
+                const batch = Math.min(1024, endPhase - previousPhase);
+                result = board.runPhases(batch);
+                serial += Buffer.from(board.drainSerial()).toString('latin1');
+                if (!markerSeen) markerSeen = serial.includes(marker);
+                if (result.phases - previousPhase < batch) break;
+            }
+        }
     } catch (error) {
         if (!(error instanceof CircuitFault)) throw error;
         result = board.snapshot();
@@ -166,7 +195,7 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timin
     if (timing) {
         const wallMilliseconds = performance.now() - started;
         const cpu = process.cpuUsage(startCPU);
-        const phasesExecuted = result.phases - startPhase;
+        const phasesExecuted = result.phases - initial.phases;
         rates = {
             wallMilliseconds,
             hostCpuMilliseconds: (cpu.user + cpu.system) / 1000,
@@ -181,8 +210,9 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timin
         outcome = result.cpu.csBase === 0xf0000 ? 'boot-rom-halt' : 'guest-halt';
     }
     if (outcome !== 'guest-halt') process.exitCode = 1;
-    const serial = Buffer.from(board.drainSerial()).toString('latin1');
+    serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
+    if (serialInput !== undefined) report.serialInputBytes = serialInputBytes;
     if (rates) report.timing = rates;
     console.log(JSON.stringify(report, null, 2));
 }

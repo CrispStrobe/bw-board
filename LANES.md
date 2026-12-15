@@ -1,3 +1,9 @@
+## Wired 386DX FreeDOS serial input replay — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom-validation`. Base: `6cec4549`.
+The raw floppy CLI can wait for a COM1 prompt and deliver scripted
+input one byte at a time as the UART receive buffer has room.
+
 ## Wired 386DX FreeDOS console exchange — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-console-exchange`. Base: `98edaf56`.

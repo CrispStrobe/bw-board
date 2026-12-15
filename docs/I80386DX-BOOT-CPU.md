@@ -719,9 +719,20 @@ already transmitted in its `serial` field even if execution later faults.
 The same COM1 configuration provides character input for INT 16h. AH=00h and AH=10h wait for a byte.
 AH=01h and AH=11h set ZF when no byte is ready and otherwise return the
 pending byte without consuming it. The services return the character
-in AL and zero in AH because COM1 carries characters. Supply bytes through the
-board's `serialIn(byte)` entry point. The raw-image CLI has bounded
-execution and reports transmitted bytes.
+in AL and zero in AH because COM1 carries characters. The raw-image CLI
+accepts a UTF-8 input string through `--serial-input`. To queue a menu
+choice when the prompt appears, use these arguments with the raw floppy
+command and a phase budget that reaches the menu.
+
+```sh
+--serial-after='Select from Menu' --serial-input=2
+```
+
+The CLI waits for room in the receive buffer before sending each byte.
+The JSON field `serialInputBytes` counts bytes accepted by COM1 during the
+run. Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
+retry a full receive buffer. Calling `serialIn(byte)` models immediate
+arrival, including UART overrun.
 
 After relocation, the wired adapter handles the loader's BP-relative
 stack locals, sector arithmetic, and far pointer loads. It uses the
@@ -1643,6 +1654,12 @@ queued on COM1, it printed the singlestepping status and was still
 running without a fault at phase 131,072.
 A separate checkpoint at `8F99:B2F8` exercised the key comparison
 after selection and continued into the kernel's configuration code.
+
+A reference checkpoint at `8F59:B744` captured the original language
+prompt before input. In the wired replay, paced COM1 input selected
+option 2. At phase 64,512 the kernel had exported `CONFIG=2` and
+continued without a circuit fault.
+[FreeDOS kernel menu implementation](https://github.com/FDOS/kernel/blob/master/kernel/config.c).
 
 INT 10h AH=0Fh returns the mode and column count from the BIOS data
 area and reports page zero in BH. A staged FreeCOM run at

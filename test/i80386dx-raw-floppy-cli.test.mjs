@@ -149,3 +149,47 @@ test('raw floppy CLI prints the kernel-style teletype marker and restores BX and
     assert.equal(report.cpu.sp, 0x0705);
     assert.equal(report.cpu.softwareInterruptCount, 1);
 });
+
+test('raw floppy CLI waits for a guest marker and sends each key without UART overrun', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0100h
+        int 16h
+        jnz failed
+        mov ax,0e3dh
+        int 10h
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,'B'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,13
+        jne failed
+        mov al,5ah
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--serial-after==>', '--serial-input=AB\r');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.serial, '=>');
+    assert.equal(report.serialInputBytes, 3);
+    assert.equal(report.postByte, 0x5a);
+});
+
+test('raw floppy CLI reports zero input bytes when the guest halts before the marker', context => {
+    const {status, report} = runImage(context, () => {}, '--serial-after=Ready?', '--serial-input=1');
+    assert.equal(status, 0);
+    assert.equal(report.serial, '');
+    assert.equal(report.serialInputBytes, 0);
+    assert.equal(report.postByte, 0xb7);
+});
