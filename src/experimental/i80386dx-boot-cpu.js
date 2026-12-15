@@ -667,6 +667,38 @@ const FORMS = new Map([
     [0x28c8, {length: 2}], // SUB AL, CL
     [0xfec5, {length: 2}], // INC CH
     [0xd4, {length: 2}], // AAM imm8
+    [0x3a45, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'di', indexDisplacement: 1}], // CMP AL, [DI+disp8]
+    [0xff47, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // INC word [BX+disp8]
+    [0xd1d2, {length: 2}], // RCL DX, 1
+    [0xe2, {length: 2}], // LOOP rel8
+    [0x21c7, {length: 2}], // AND DI, AX
+    [0xd166, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SHL word [BP+disp8], 1
+    [0x1156, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADC [BP+disp8], DX
+    [0xd16e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SHR word [BP+disp8], 1
+    [0x8a27, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'bx'}], // MOV AH, [BX]
+    [0x8344, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADD word [SI+disp8], imm8
+    [0x8354, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADC word [SI+disp8], imm8
+    [0x2b06, {length: 4, kind: 'memory-read', width: 2}], // SUB AX, [disp16]
+    [0x033e, {length: 4, kind: 'memory-read', width: 2}], // ADD DI, [disp16]
+    [0x0344, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // ADD AX, [SI+disp8]
+    [0x2b46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // SUB AX, [BP+disp8]
+    [0x8c07, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], ES
+    [0x8b3d, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV DI, [DI]
+    [0x0b06, {length: 4, kind: 'memory-read', width: 2}], // OR AX, [disp16]
+    [0x8914, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'si'}], // MOV [SI], DX
+    [0x8b14, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // MOV DX, [SI]
+    [0xd1d7, {length: 2}], // RCL DI, 1
+    [0x83ef, {length: 3}], // SUB DI, imm8
+    [0x0b16, {length: 4, kind: 'memory-read', width: 2}], // OR DX, [disp16]
+    [0x2b7e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // SUB DI, [BP+disp8]
+    [0x0144, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADD [SI+disp8], AX
+    [0x1154, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADC [SI+disp8], DX
+    [0x01fa, {length: 2}], // ADD DX, DI
+    [0x11c2, {length: 2}], // ADC DX, AX
+    [0x134e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADC CX, [BP+disp8]
+    [0x31d0, {length: 2}], // XOR AX, DX
+    [0x8146, {length: 5, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD word [BP+disp8], imm16
+    [0x81ef, {length: 4}], // SUB DI, imm16
     [0xf4, {length: 1}]  // HLT
 ]);
 

@@ -2081,3 +2081,161 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1], [0x1504, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS loader uses ES overrides and split directory fields`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov bx,0503h
+            mov di,bx
+            mov ax,2211h
+            mov es:[bx],ax
+            mov ax,0022h
+            cmp al,es:[di+1]
+            jne failed
+            mov ah,es:[bx]
+            cmp ax,1122h
+            jne failed
+            mov [bx],es
+            mov di,[di]
+            cmp di,0100h
+            jne failed
+            mov ax,0ffffh
+            mov [050dh],ax
+            stc
+            inc word ptr [bx+10]
+            jnz failed
+            jnc failed
+            mov al,78h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x78]);
+        assert.deepEqual([0x503, 0x504, 0x50d, 0x50e, 0x1503, 0x1504].map(f.readRam), [0, 1, 0, 0, 0x11, 0x22]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x1504, 1], [0x1503, 1], [0x503, 1], [0x504, 1], [0x50d, 2]
+            ]);
+    });
+
+    test(`${netBackend}: DOS loader propagates carry through a split 32-bit file offset`, () => {
+        const f = fixture({netBackend, phaseBudget: 1650, program: assembleRaw(`
+            mov si,0500h
+            mov ax,0ffffh
+            mov [si+1],ax
+            mov ax,3
+            mov [si+3],ax
+            add word ptr [si+1],1
+            adc word ptr [si+3],0
+            mov ax,0ffffh
+            add [si+1],ax
+            mov dx,1
+            adc [si+3],dx
+            mov ax,1
+            add ax,es:[si+1]
+            jnz failed
+            jnc failed
+            mov dx,3
+            db 11h,0c2h          ; ADC DX, AX
+            cmp dx,4
+            jne failed
+            mov [si],dx
+            mov dx,[si]
+            cmp dx,4
+            jne failed
+            mov cx,2
+            mov dx,08000h
+            clc
+        rotate:
+            rcl dx,1
+            loop rotate
+            jc failed
+            cmp dx,1
+            jne failed
+            cmp cx,0
+            jne failed
+            mov di,08000h
+            stc
+            rcl di,1
+            jnc failed
+            cmp di,1
+            jne failed
+            mov al,79h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x79]);
+        assert.deepEqual([0x500, 0x501, 0x502, 0x503, 0x504].map(f.readRam), [4, 0, 0xff, 5, 0]);
+        assert.deepEqual(f.completed.filter(({kind, address}) => kind === 'memory-write' && address >= 0x500 && address <= 0x504)
+            .map(({address, width}) => [address, width]), [
+                [0x501, 2], [0x503, 1], [0x504, 1], [0x501, 2], [0x503, 1], [0x504, 1],
+                [0x501, 2], [0x503, 1], [0x504, 1], [0x500, 2]
+            ]);
+    });
+
+    test(`${netBackend}: DOS loader updates the arena using SS-relative words and DS scratch values`, () => {
+        const f = fixture({netBackend, phaseBudget: 1850, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0605h
+            mov ax,0c000h
+            mov [bp-6],ax
+            mov ax,0ffffh
+            mov [bp-4],ax
+            mov dx,0
+            shl word ptr [bp-6],1
+            adc [bp-4],dx
+            jnc failed
+            shr word ptr [bp-6],1
+            add word ptr [bp-4],07e0h
+            mov ax,04000h
+            sub ax,[bp-6]
+            jnz failed
+            mov di,07e1h
+            sub di,[bp-4]
+            mov cx,1
+            stc
+            adc cx,[bp-4]
+            cmp cx,07e2h
+            jne failed
+            mov ax,040h
+            mov [0446h],ax
+            mov [0448h],ax
+            mov [044ah],ax
+            sub ax,[0446h]
+            or ax,[044ah]
+            or dx,[044ah]
+            add di,[0448h]
+            and di,ax
+            db 01h,0fah          ; ADD DX, DI
+            db 31h,0d0h          ; XOR AX, DX
+            cmp ax,0c0h
+            jne failed
+            db 83h,0efh,10h      ; SUB DI, imm8
+            db 81h,0efh,0e0h,07h ; SUB DI, imm16
+            cmp di,0f850h
+            jne failed
+            mov al,7ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7a]);
+        assert.deepEqual([0x15ff, 0x1600, 0x1601, 0x1602].map(f.readRam), [0, 0x40, 0xe0, 7]);
+    });
+}
