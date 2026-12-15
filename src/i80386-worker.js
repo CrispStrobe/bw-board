@@ -66,6 +66,7 @@ export async function createI80386Worker(options = {}, {worker, signal} = {}) {
         keyIn: byte => request('key', {byte}),
         mouseIn: ({dx, dy, buttons}) => request('mouse', {kind: 'mouse', dx, dy, buttons}),
         captureFloppy: () => request('captureFloppy'),
+        stepInstruction: ({video = true} = {}) => request('stepInstruction', {video}),
         sendSerial: byte => request('serial', {byte}),
         readMemory: (address, length) => request('readMemory', {address, length}),
         setBreakpoint: spec => request('setBreakpoint', spec),

@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
+
+function gate() {
+    let resolve, reject;
+    const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    return {promise, resolve, reject};
+}
+
+function fakeWorker() {
+    const calls = [];
+    let status = 'halted';
+    const worker = {
+        calls,
+        inputCapabilities: {keyboard: true, mouse: true},
+        async resume() { calls.push('resume'); status = 'running'; return {status}; },
+        async pause() { calls.push('pause'); status = 'halted'; return {status}; },
+        async reset() { calls.push('reset'); status = 'halted'; return {status}; },
+        async advance(budget, options) {
+            calls.push([budget, options]);
+            return {status, acceptedInputs: options.inputs.length, timeNs: 10n};
+        },
+        async snapshot() { calls.push('snapshot'); return {status, frame: {width: 80}}; },
+        close() { calls.push('close'); }
+    };
+    return worker;
+}
+
+test('one frame request splits execution, retries the refused input suffix, and publishes output once', async () => {
+    const pc = fakeWorker();
+    const seen = [];
+    const session = createI80386WorkerSession(pc, {onUpdate: update => seen.push(update)});
+    const keys = [{kind: 'key', byte: 0x1e}, {kind: 'key', byte: 0x9e}];
+    assert.ok(session.keyIn(keys[0].byte));
+    assert.ok(session.keyIn(keys[1].byte));
+    await session.resume();
+    const chunks = [
+        {acceptedInputs: 1, serial: Uint8Array.of(65)},
+        {acceptedInputs: 1, serial: Uint8Array.of(66), frame: {width: 640}}
+    ];
+    pc.advance = async (budget, options) => {
+        pc.calls.push([budget, options]);
+        return {status: 'running', ...chunks.shift()};
+    };
+    const pending = session.pump(16_000_000);
+    assert.equal(pending, session.pump(16_000_000));
+    const update = await pending;
+    assert.deepEqual(pc.calls, ['resume',
+        [10_000_000, {video: false, inputs: keys}],
+        [6_000_000, {video: true, inputs: keys.slice(1)}]]);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1], update);
+    assert.deepEqual(update.serial, Uint8Array.of(65, 66));
+    assert.deepEqual(update.frame, {width: 640});
+    assert.equal(session.state().pendingInputs, 0);
+});
+
+test('pause during an advance stops further slices and still publishes already emitted bytes', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    const entered = gate(), complete = gate();
+    pc.advance = () => { entered.resolve(); return complete.promise; };
+    const pumping = session.pump(20_000_000);
+    await entered.promise;
+    const paused = session.pause();
+    complete.resolve({status: 'running', acceptedInputs: 0, serial: Uint8Array.of(65)});
+    assert.equal(await pumping, null);
+    assert.deepEqual(await paused, {status: 'halted', serial: Uint8Array.of(65)});
+    assert.deepEqual(pc.calls, ['resume', 'pause']);
+    assert.equal(await session.pump(), null);
+});
+
+test('reset ignores a retired frame and keeps input queued for the new guest', async () => {
+    const pc = fakeWorker();
+    const seen = [];
+    const session = createI80386WorkerSession(pc, {onUpdate: update => seen.push(update)});
+    await session.resume();
+    session.keyIn(0x1e);
+    const entered = gate(), complete = gate();
+    pc.advance = () => { entered.resolve(); return complete.promise; };
+    const pumping = session.pump();
+    await entered.promise;
+    const reset = session.reset();
+    session.keyIn(0x30);
+    complete.resolve({status: 'running', acceptedInputs: 1, frame: {width: 320}});
+    assert.equal(await pumping, null);
+    assert.deepEqual(await reset, {status: 'halted', frame: null});
+    assert.equal(session.state().pendingInputs, 1);
+    assert.deepEqual(seen, [{status: 'running'}, {status: 'halted', frame: null}]);
+});
+
+test('an early debugger halt publishes its reason and final video without a second execution slice', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    pc.advance = async () => ({status: 'halted', acceptedInputs: 0, haltReason: {cause: 'breakpoint'}});
+    const update = await session.pump();
+    assert.deepEqual(update.haltReason, {cause: 'breakpoint'});
+    assert.deepEqual(update.frame, {width: 80});
+    assert.deepEqual(pc.calls, ['resume', 'snapshot']);
+    assert.equal(session.state().intent, 'paused');
+});
+
+test('closing a session clears queued inputs and retires the in-flight response', async () => {
+    const pc = fakeWorker();
+    const seen = [];
+    const session = createI80386WorkerSession(pc, {onUpdate: update => seen.push(update)});
+    await session.resume();
+    const entered = gate(), complete = gate();
+    pc.advance = () => { entered.resolve(); return complete.promise; };
+    const pumping = session.pump();
+    await entered.promise;
+    session.keyIn(0x1e);
+    session.close();
+    complete.reject(new Error('worker closed'));
+    assert.equal(await pumping, null);
+    assert.equal(seen.length, 1);
+    assert.equal(session.state().pendingInputs, 0);
+    assert.equal(session.keyIn(0x30), false);
+    await assert.rejects(session.resume(), /closed/);
+});
+
+test('the host queue and time per frame have fixed limits', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    assert.equal(session.keyIn(256), false);
+    assert.equal(session.mouseIn({dx: 0.5, dy: 0, buttons: 0}), false);
+    for (let i = 0; i < 256; i++) assert.ok(session.keyIn(0x1e));
+    assert.equal(session.keyIn(0x30), false);
+    await assert.rejects(session.pump(20_000_001), /budget/);
+    await session.pump(20_000_000);
+    assert.deepEqual(pc.calls.slice(1).map(([, options]) => options.inputs.length), [64, 64]);
+    assert.equal(session.state().pendingInputs, 128);
+});
+
+test('Controller can read an initial frame and serialize a single UART byte', async () => {
+    const pc = fakeWorker();
+    pc.sendSerial = async byte => { pc.calls.push(byte); return true; };
+    const seen = [];
+    const session = createI80386WorkerSession(pc, {onUpdate: update => seen.push(update)});
+    const display = session.snapshot();
+    const serial = session.sendSerial(65);
+    assert.deepEqual((await display).frame, {width: 80});
+    assert.equal(await serial, true);
+    assert.deepEqual(pc.calls, ['snapshot', 65]);
+    assert.deepEqual(seen, [{status: 'halted', frame: {width: 80}}]);
+});
