@@ -1215,6 +1215,27 @@ bytes at physical address `8F17Ch` matched the image, including all
 phases with the guest still running. A cold boot to a DOS prompt
 remains unverified.
 
+## FreeDOS configuration parsing
+
+The wired phase adapter now admits both register encodings of byte
+and word MOV. Memory MOV instructions still use their explicit bus
+transfer descriptions. The configuration routines also use an
+indexed near CALL, an absolute counter increment, and signed
+arithmetic. Both solvers verify the split pointer and return-frame
+reads, the preserved flags, and stack segment selection.
+
+A replay staged immediately before INT 13h at `8F99:A429` read the
+configuration sector from the original FreeDOS 1.4 floppy. After
+95,000 board phases, all 512 bytes of image sector 127 matched SRAM
+at physical address `8F57Ch`. The sector was absent from the starting
+checkpoint.
+
+A separate replay with the configuration data preloaded ran for
+260,000 phases without a circuit fault and ended at `8F99:5081`.
+A later parser checkpoint at `8F99:B6E8` exercised the new instruction
+forms for 60,000 phases and was still running at `8F99:56C9`.
+A boot from reset to the language menu or DOS prompt remains unverified.
+
 ## FreeDOS language menu on serial
 
 The floppy BIOS sends text-mode cursor placement and window erasure
