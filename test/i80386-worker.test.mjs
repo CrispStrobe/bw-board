@@ -35,7 +35,11 @@ test('worker owns persistent CPU and RAM, with the same breakpoint and reset sta
     target.setBreakpoint(spec);
     target.run();
     await pc.resume();
-    const first = pc.advance(10000);
+    const intermediate = await pc.advance(1, {video: false, registers: false});
+    assert.equal(intermediate.status, 'running');
+    assert.equal(Object.hasOwn(intermediate, 'registers'), false);
+    assert.equal(target.runFor(1), intermediate.reason);
+    const first = pc.advance(10000, {registers: false});
     await assert.rejects(pc.snapshot(), /in flight/);
     const stop = await first;
     assert.equal(stop.reason, target.runFor(10000));
