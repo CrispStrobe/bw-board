@@ -276,8 +276,8 @@ for (const netBackend of ['reference', 'compiled']) {
             hlt
         `, {ramKiB: 64, com1: true});
         // The full-screen erase now writes the 2,000 backing cells over the wired bus.
-        const result = board.runPhases(40000);
-        assert.equal(result.postByte, 0xe3);
+        const result = board.runPhases(64000);
+        assert.equal(result.postByte, 0xe3, JSON.stringify(result.cpu));
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.sp, 0x0705);
         assert.equal(result.cpu.softwareInterruptCount, 5);
