@@ -93,3 +93,35 @@ test('raw floppy CLI exposes the chosen conventional memory through INT 12h', co
     assert.equal(report.ramKiB, 640);
     assert.equal(report.postByte, 0xd6);
 });
+
+test('raw floppy CLI prints the kernel-style teletype marker and restores BX and flags', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov sp,0705h
+        mov bx,0a5b6h
+        stc
+        push bx
+        pushf
+        mov ax,0e31h
+        mov bx,0f0h
+        int 10h
+        xor ax,ax
+        popf
+        pop bx
+        jnc failed
+        mov ax,bx
+        cmp ax,0a5b6h
+        jne failed
+        mov al,0d7h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)));
+    assert.equal(status, 0);
+    assert.equal(report.serial, '1');
+    assert.equal(report.postByte, 0xd7);
+    assert.equal(report.cpu.sp, 0x0705);
+    assert.equal(report.cpu.softwareInterruptCount, 1);
+});

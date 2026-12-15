@@ -15,10 +15,12 @@ function boot(netBackend, program, payload) {
 }
 
 function read(board, start, length) {
-    const lanes = Array.from({length: 4}, (_, lane) => board.inspectMemory(`ram${lane}`).bytes);
+    const chips = new Map();
     return Uint8Array.from({length}, (_, index) => {
         const address = start + index;
-        return lanes[address & 3][address >>> 2];
+        const id = (address >>> 17) * 4 + (address & 3);
+        if (!chips.has(id)) chips.set(id, board.inspectMemory(`ram${id}`).bytes);
+        return chips.get(id)[(address & 0x1ffff) >>> 2];
     });
 }
 
@@ -89,5 +91,150 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.cpu.cs, 0xf000);
         assert.equal(result.cpu.eip, 0x205);
         assert.equal(result.postByte, 0x3c);
+    });
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: kernel setup copies backward and subtracts from CS rather than DS`, () => {
+        const payload = assembleRaw(`
+            mov ax,0120h
+            mov ds,ax
+            mov ax,0140h
+            mov es,ax
+            mov si,0020h
+            mov di,0040h
+            mov ax,1122h
+            mov [001eh],ax
+            mov ax,3344h
+            mov [0020h],ax
+            mov al,20h
+            mov [0030h],al
+            mov cx,2
+            std
+            rep movsw
+            cld
+            mov si,001eh
+            db 2eh,80h,6ch,12h,10h    ; SUB byte CS:[SI+12h],10h
+            jnc failed
+            mov al,34h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x80);
+        const board = boot(backend, `
+            push cs
+            pop ds
+            mov ax,0060h
+            mov es,ax
+            mov si,0200h
+            mov di,0080h
+            mov cx,${payload.length}
+            cld
+            rep movsb
+            db 0eah
+            dw 0080h,0060h
+        `, payload);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x34);
+        assert.deepEqual([...read(board, 0x143e, 4)], [0x22, 0x11, 0x44, 0x33]);
+        assert.equal(read(board, 0x630, 1)[0], 0xf0);
+        assert.equal(read(board, 0x1230, 1)[0], 0x20);
+    });
+
+    for (const [description, sp] of [['split', 7], ['wrapped', 2]]) {
+        test(`${backend}: far return consumes a ${description} stack frame through wired SRAM`, () => {
+            const payload = assembleRaw(`
+                jnc failed
+                mov al,63h
+                out 80h,al
+                hlt
+            failed:
+                mov al,0ffh
+                out 80h,al
+                hlt
+            `, 0x10);
+            const board = boot(backend, `
+                push cs
+                pop ds
+                mov ax,1300h
+                mov es,ax
+                mov si,0200h
+                mov di,0010h
+                mov cx,${payload.length}
+                cld
+                rep movsb
+                mov ss,ax
+                mov sp,${sp}
+                db 16h                    ; PUSH SS
+                mov bp,0010h
+                push bp
+                stc
+                db 0cbh                   ; RETF
+            `, payload);
+            const result = board.runPhases(24000);
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.cpu.cs, 0x1300);
+            assert.equal(result.cpu.sp, sp);
+            assert.equal(result.cpu.eflags & 1, 1);
+            assert.equal(result.postByte, 0x63);
+            assert.deepEqual([...read(board, 0x13000 + ((sp - 4) & 0xffff), 2)], [0x10, 0]);
+            assert.deepEqual([...read(board, 0x13000 + ((sp - 2) & 0xffff), 2)], [0, 0x13]);
+        });
+    }
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: far return refuses a saved word that straddles the segment limit`, () => {
+        const board = boot(backend, 'mov ax,0100h\nmov ss,ax\nmov sp,0ffffh\ndb 0cbh');
+        assert.throws(() => board.runPhases(240), {code: 'UNSUPPORTED_BOOT_STACK'});
+        assert.equal(board.snapshot().cpu.sp, 0xffff);
+        assert.equal(board.snapshot().cpu.cs, 0xf000);
+    });
+
+    test(`${backend}: decompressor reads bit and distance bytes from DS and copies through ES`, () => {
+        const board = boot(backend, `
+            mov sp,8000h
+            mov ax,0120h
+            mov ds,ax
+            mov ax,0140h
+            mov es,ax
+            mov ax,0fd80h
+            mov [0040h],ax
+            mov al,7bh
+            mov [0042h],al
+            mov si,0040h
+            mov bx,0
+            mov cx,1
+            db 8ah,3ch               ; MOV BH,[SI]
+            db 46h                   ; INC SI
+            db 00h,0ffh              ; ADD BH,BH
+            jnc failed
+            db 11h,0c9h              ; ADC CX,CX
+            db 8ah,1ch               ; MOV BL,[SI]
+            db 0f6h,0d3h             ; NOT BL
+            mov di,0040h
+            db 8dh,01h               ; LEA AX,[BX+DI]
+            db 96h                   ; XCHG AX,SI
+            cld
+            rep movsb
+            jcxz completed
+            jmp failed
+        completed:
+            mov al,65h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x65);
+        assert.deepEqual([...read(board, 0x1440, 3)], [0x7b, 0, 0]);
     });
 }

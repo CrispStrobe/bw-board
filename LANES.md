@@ -1,3 +1,15 @@
+## Wired 386DX FreeDOS decompression handoff — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-kernel-relocation`. Base: `07f023b7`.
+The phase adapter admits the compressed kernel's second relocation and
+far return, stages its SI-relative bitstream reads, and handles the
+saved BX and FLAGS used by the kernel's first teletype call. Both
+solvers cover split and wrapped stack words, segment limits, backward
+transfers, and a short bitstream fixture. The original FreeDOS 1.4
+kernel crossed both relocation loops and reached its decompressor on
+the compiled board. The 66 focused checks passed. Full FreeDOS startup
+and Brickwright integration remain open.
+
 ## Wired 386DX conventional memory — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-conventional-memory`. Base: `8c7197e4`.

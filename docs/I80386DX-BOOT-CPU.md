@@ -810,3 +810,32 @@ loop at `0060:B585`. The middle of the kernel was omitted from that
 probe. Separate tests on both solvers complete the overlapping copy
 with an authored payload and verify the boot-drive byte, the relocated
 bytes, the new stack pointer, and the final near jump.
+
+## Compressed kernel handoff
+
+The relocated FreeDOS 1.4 stub copies the compressed payload backward
+with REP MOVSW. Its CS-relative byte update reads and writes the code
+segment over the SRAM bus. A real-mode RETF then reads IP and CS from
+the wired stack to enter the decompressor. It uses the same saved-word
+scheduler as IRET, with two words instead of three. Crossing a physical
+bus boundary splits a word into byte transfers. Wrapping SP between
+valid words is supported. A word that straddles the segment limit
+faults before issuing any stack reads.
+
+The decompressor's SI-relative bitstream reads and its match-copy
+register forms use the same staged operand path as the boot loader.
+Both solvers exercise the backward copy, the code-segment write, split
+and wrapped far returns, the segment limit, and a short bitstream
+fixture.
+
+The CLI also tests the unpacked kernel's teletype calling pattern in an
+authored boot sector. It saves BX and FLAGS, sends a marker through BIOS
+INT 10h to COM1, and verifies that the guest restores the saved state.
+
+For the live probe, the boot EPROM copied all 46,485 bytes of the
+release's `KERNEL.SYS` into `0060:0000` over the wired bus and jumped to
+its entry point with drive zero in BX. Both relocations used the
+unaltered guest code. On the compiled board the kernel was executing
+inside the decompressor at `12CE:0091` after 1,560,001 phases. This probe
+covers the kernel from its entry and uses an EPROM staging program for
+the initial load. [FreeDOS 1.4 Floppy Edition](https://www.freedos.org/download/).

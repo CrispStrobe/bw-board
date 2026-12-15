@@ -5,10 +5,22 @@ import {I80386DXBus} from './i80386dx-bus.js';
 // Keep leading-zero opcode pairs distinct from one-byte opcodes.
 const ZERO_OPCODE_TAG = 0x10000;
 
+const SEGMENT_OVERRIDES = new Map([[0x26, SEG_ES], [0x2e, SEG_CS], [0x36, SEG_SS]]);
+
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
     [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
+    [0x01c9, {length: 2}], // ADD CX, CX
+    [0x01f8, {length: 2}], // ADD AX, DI
+    [0x01ff, {length: 2}], // ADD DI, DI
+    [ZERO_OPCODE_TAG | 0x00ff, {length: 2}], // ADD BH, BH
+    [0x10ff, {length: 2}], // ADC BH, BH
+    [0x11c9, {length: 2}], // ADC CX, CX
+    [0x28fc, {length: 2}], // SUB AH, BH
+    [0x29e8, {length: 2}], // SUB AX, BP
+    [0x806c, {length: 4, kind: 'memory-read', width: 1, siDisplacement: 1, writeBack: true}], // SUB byte [SI+disp8], imm8
+    [0x83d9, {length: 3}], // SBB CX, imm8
     [0x05, {length: 3}], // ADD AX, imm16
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
     [0x0346, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD AX, [BP+disp8]
@@ -39,15 +51,19 @@ const FORMS = new Map([
     [0x01d8, {length: 2}], // ADD AX, BX
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31c0, {length: 2}], // XOR AX, AX
+    [0x31c9, {length: 2}], // XOR CX, CX
     [0x31ff, {length: 2}], // XOR DI, DI
     [0x3c, {length: 2}], // CMP AL, imm8
     [0x80fc, {length: 3}], // CMP AH, imm8
     [0x803d, {length: 3, kind: 'memory-read', width: 1, diDisplacement: 0}], // CMP byte [DI], imm8
+    [0x46, {length: 1}], // INC SI
+    [0x49, {length: 1}], // DEC CX
     [0x48, {length: 1}], // DEC AX
     [0x4f, {length: 1}], // DEC DI
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
     [0xd1e8, {length: 2}], // SHR AX, 1
+    [0xd1ef, {length: 2}], // SHR DI, 1
     [0xd1ee, {length: 2}], // SHR SI, 1
     [0x72, {length: 2}], // JB rel8
     [0x73, {length: 2}], // JAE rel8
@@ -59,10 +75,14 @@ const FORMS = new Map([
     [0x81e7, {length: 4}], // AND DI, imm16
     [0x09c0, {length: 2}], // OR AX, AX
     [0xcd, {length: 2, softwareInt: true}],
+    [0xe3, {length: 2}], // JCXZ rel8
     [0xe9, {length: 3}], // JMP rel16
     [0x74, {length: 2}], // JZ rel8
     [0x75, {length: 2}], // JNZ rel8
     [0x3d, {length: 3}], // CMP AX, imm16
+    [0x81fd, {length: 4}], // CMP BP, imm16
+    [0xa9, {length: 3}], // TEST AX, imm16
+    [0xf6d3, {length: 2}], // NOT BL
     [0xa8, {length: 2}], // TEST AL, imm8
     [0xea, {length: 5}], // JMP FAR ptr16:16
     [0xeb, {length: 2}], // JMP rel8
@@ -79,6 +99,8 @@ const FORMS = new Map([
     [0xbd, {length: 3}], // MOV BP, imm16
     [0xbe, {length: 3}], // MOV SI, imm16
     [0xbf, {length: 3}], // MOV DI, imm16
+    [0x80c4, {length: 3}], // ADD AH, imm8
+    [0x96, {length: 1}], // XCHG AX, SI
     [0x88e0, {length: 2}], // MOV AL, AH
     [0x88c4, {length: 2}], // MOV AH, AL
     [0x88f0, {length: 2}], // MOV AL, DH
@@ -105,6 +127,11 @@ const FORMS = new Map([
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8cc8, {length: 2}], // MOV AX, CS
+    [0x89f7, {length: 2}], // MOV DI, SI
+    [0x89cd, {length: 2}], // MOV BP, CX
+    [0x8d01, {length: 2}], // LEA AX, [BX+DI]
+    [0x8a1c, {length: 2, kind: 'memory-read', width: 1, siDisplacement: 0}], // MOV BL, [SI]
+    [0x8a3c, {length: 2, kind: 'memory-read', width: 1, siDisplacement: 0}], // MOV BH, [SI]
     [0x8bf7, {length: 2}], // MOV SI, DI
     [0x8a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV AL, [BP+disp8]
     [0x8a56, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV DL, [BP+disp8]
@@ -131,26 +158,33 @@ const FORMS = new Map([
     [0xc4be, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES DI, [BP+disp16]
     [0xc49e, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES BX, [BP+disp16]
     [0xc47e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DI, [BP+disp8]
+    [0x06, {length: 1, stack: 'push'}], // PUSH ES
     [0x07, {length: 1, stack: 'pop'}], // POP ES
     [0x0e, {length: 1, stack: 'push'}], // PUSH CS
+    [0x16, {length: 1, stack: 'push'}], // PUSH SS
     [0x1e, {length: 1, stack: 'push'}], // PUSH DS
     [0x1f, {length: 1, stack: 'pop'}], // POP DS
-    [0x5d, {length: 1, stack: 'pop'}], // POP BP
     [0x50, {length: 1, stack: 'push'}], // PUSH AX
     [0x52, {length: 1, stack: 'push'}], // PUSH DX
+    [0x53, {length: 1, stack: 'push'}], // PUSH BX
     [0x55, {length: 1, stack: 'push'}], // PUSH BP
     [0x56, {length: 1, stack: 'push'}], // PUSH SI
     [0x57, {length: 1, stack: 'push'}], // PUSH DI
     [0x58, {length: 1, stack: 'pop'}], // POP AX
     [0x5a, {length: 1, stack: 'pop'}], // POP DX
+    [0x5b, {length: 1, stack: 'pop'}], // POP BX
+    [0x5d, {length: 1, stack: 'pop'}], // POP BP
     [0x5e, {length: 1, stack: 'pop'}], // POP SI
     [0x5f, {length: 1, stack: 'pop'}], // POP DI
+    [0x9c, {length: 1, stack: 'push'}], // PUSHF
+    [0x9d, {length: 1, stack: 'pop'}], // POPF
     [0xe8, {length: 3, stack: 'push'}], // CALL rel16
     [0xc3, {length: 1, stack: 'pop'}], // RET
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
     [0x8ec0, {length: 2}], // MOV ES, AX
     [0x8ed0, {length: 2}], // MOV SS, AX
+    [0x8eda, {length: 2}], // MOV DS, DX
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
     [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
@@ -192,7 +226,8 @@ const FORMS = new Map([
     [0xee, {length: 1}], // OUT DX, AL
     [0x90, {length: 1}], // NOP
     [0xfb, {length: 1}], // STI
-    [0xcf, {length: 1, returnFrame: true}], // IRET
+    [0xcb, {length: 1, returnWords: 2}], // RETF
+    [0xcf, {length: 1, returnWords: 3}], // IRET
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -375,16 +410,16 @@ export class I80386DXBootCPU {
             transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
     }
 
-    #startInterruptReturn() {
+    #startStackReturn(words) {
         const stack = this.#realModeStack();
-        const transfers = [0, 2, 4].flatMap(index => {
-            const offset = (this.#cpu.sp + index) & 0xffff;
+        const offsets = Array.from({length: words}, (_, word) => (this.#cpu.sp + word * 2) & 0xffff);
+        const transfers = offsets.flatMap(offset => {
             if (offset + 1 > stack.limit) {
-                throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved interrupt word exceeds the SS limit');
+                throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'saved return word exceeds the SS limit');
             }
             return stackWordTransfers('memory-read', (stack.base + offset) >>> 0);
         });
-        this.#frame = {stage: 'return', reads: [], accessed: 0, transfers};
+        this.#frame = {stage: 'return', reads: [], accessed: 0, transfers, size: words * 2};
     }
 
     #readFrameByte(address) {
@@ -400,7 +435,7 @@ export class I80386DXBootCPU {
         const frame = this.#frame;
         const {kind, address, width} = frame.transfers.shift();
         if (result.kind !== kind || result.address !== address || result.width !== width) {
-            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt bus transfer');
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected frame bus transfer');
         }
         if (kind === 'memory-read') {
             for (let i = 0; i < width; i++) {
@@ -458,7 +493,7 @@ export class I80386DXBootCPU {
 
     #acceptByte(value) {
         this.#bytes.push(value);
-        const override = this.#bytes[0] === 0x36 ? SEG_SS : this.#bytes[0] === 0x26 ? SEG_ES : null;
+        const override = SEGMENT_OVERRIDES.get(this.#bytes[0]) ?? null;
         const opcodeIndex = override === null ? 0 : 1;
         if (this.#bytes.length <= opcodeIndex) return;
         let opcode = this.#bytes[opcodeIndex];
@@ -468,7 +503,7 @@ export class I80386DXBootCPU {
         }
         const form = FORMS.get(this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode);
         if (!form || (override !== null && !form.kind)) {
-            const prefix = override === null ? '' : ` with ${override === SEG_SS ? 'SS' : 'ES'} override`;
+            const prefix = override === null ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
         }
@@ -488,8 +523,8 @@ export class I80386DXBootCPU {
             return;
         }
 
-        if (form.returnFrame) {
-            this.#startInterruptReturn();
+        if (form.returnWords) {
+            this.#startStackReturn(form.returnWords);
             return;
         }
 
@@ -548,6 +583,10 @@ export class I80386DXBootCPU {
             if (form.diDisplacement !== undefined) {
                 const displacement = form.diDisplacement ? this.#bytes[opcodeIndex + 2] << 24 >> 24 : 0;
                 offset = (this.#cpu.di + displacement) & 0xffff;
+            }
+            if (form.siDisplacement !== undefined) {
+                const displacement = form.siDisplacement ? this.#bytes[opcodeIndex + 2] << 24 >> 24 : 0;
+                offset = (this.#cpu.si + displacement) & 0xffff;
             }
             const segment = override ?? (form.bpDisplacement ? SEG_SS : SEG_DS);
             this.#memory = this.#memoryOperand(form.kind, segment, offset, form.width);
@@ -618,8 +657,8 @@ export class I80386DXBootCPU {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
         }
         if (this.#frame?.stage === 'return') {
-            if (this.#frame.accessed !== 6) {
-                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not consume the saved interrupt frame');
+            if (this.#frame.accessed !== this.#frame.size) {
+                throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not consume the saved return frame');
             }
             this.#frame = null;
         }
