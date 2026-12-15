@@ -1,7 +1,7 @@
 name: i80386 unarmed supervisor source controls
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/i80386-unarmed-supervisor/**'
       - '.github/workflows/i80386-unarmed-supervisor.yml'
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source-controls:
-    if: github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'lane/386-unarmed-supervisor-source-20261013' || github.head_ref == 'lane/386-unarmed-supervisor-reader-20261013') && github.run_attempt == 1
+    if: "${{ (github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'lane/386-unarmed-supervisor-source-20261013' || github.head_ref == 'lane/386-unarmed-supervisor-reader-20261013') && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

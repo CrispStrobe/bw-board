@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   full-ci-requested:
+    if: github.event.pull_request.draft != true
     name: full CI requested
     runs-on: ubuntu-latest
     timeout-minutes: 5

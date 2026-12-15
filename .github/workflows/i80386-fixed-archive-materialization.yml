@@ -1,7 +1,7 @@
 name: i80386 fixed archive materialization only
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       - scripts/pr-backlog-current-source.py
       - test/pr-backlog-current-source.test.py
@@ -18,7 +18,7 @@ permissions:
   contents: read
 jobs:
   fixed-archive-controls:
-    if: github.event.action != 'labeled' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1
+    if: "${{ (github.event.action != 'labeled' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -64,7 +64,7 @@ jobs:
             fixed-archive-materialization/control.stderr
             fixed-archive-materialization/status.txt
   fixed-archive-materialization:
-    if: github.event.action == 'labeled' && github.event.label.name == 'x86-fixed-archive-gnu-longname' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-fixed-archive-gnu-longname' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
