@@ -3772,3 +3772,125 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x2603, 1], [0x2604, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM DIR combines and masks bytes before clearing its index`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov byte ptr [10d8h],03h
+            mov ax,0ff01h
+            mov cx,0040h
+            mov dx,1220h
+            mov di,0fe10h
+            mov si,0200h
+            mov bx,0a5h
+            db 08h,0c8h          ; OR AL, CL
+            db 88h,85h,0f6h,10h  ; MOV [DI+10F6h], AL, wrapping the offset
+            db 08h,0c2h          ; OR DL, AL
+            db 22h,06h,0d8h,10h  ; AND AL, [10D8h]
+            cmp ax,0ff01h
+            jne failed
+            cmp dx,1261h
+            jne failed
+            db 31h,0d6h          ; XOR SI, DX
+            cmp si,1061h
+            jne failed
+            stc
+            db 2bh,0dbh          ; SUB BX, BX
+            jnz failed
+            jc failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.equal(f.readRam(0xf06), 0x41);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x10d8, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM DIR updates split counters in ES, SS and DS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov ax,0200h
+            mov ss,ax
+            mov si,0503h
+            mov bp,0605h
+            mov bx,0703h
+            mov word ptr [1503h],0fffeh
+            mov word ptr [2603h],0ffffh
+            mov word ptr [0703h],1
+            mov cx,3
+            db 26h,01h,0ch  ; ADD ES:[SI], CX
+            db 01h,4eh,0feh ; ADD [BP-2], CX
+            db 29h,0fh      ; SUB [BX], CX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.deepEqual([0x1503, 0x1504, 0x2603, 0x2604, 0x703, 0x704].map(f.readRam),
+            [1, 0, 2, 0, 0xfe, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]),
+            [[0x1503, 1], [0x1504, 1], [0x2603, 1], [0x2604, 1], [0x703, 1], [0x704, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM DIR propagates carry into stack and data counters`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,050fh
+            mov bx,0601h
+            mov si,2
+            mov ax,0fffch
+            mov word ptr [2503h],0ffffh
+            mov word ptr [0603h],0100h
+            stc
+            db 11h,76h,0f4h ; ADC [BP-12], SI
+            db 11h,77h,02h  ; ADC [BX+2], SI
+            db 11h,47h,02h  ; ADC [BX+2], AX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.deepEqual([0x2503, 0x2504, 0x603, 0x604].map(f.readRam), [2, 0, 0xff, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]),
+            [[0x2503, 1], [0x2504, 1], [0x603, 1], [0x604, 1], [0x603, 1], [0x604, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM DIR reads signed displacements from its stack frame`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,060fh
+            mov word ptr [2563h],9001h
+            mov word ptr [25fdh],10h
+            mov byte ptr [25f6h],0abh
+            mov ax,9004h
+            mov bx,18h
+            db 2bh,86h,54h,0ffh ; SUB AX, [BP-172]
+            db 0f7h,0a6h,54h,0ffh ; MUL word [BP-172]
+            jnc failed
+            db 8ah,66h,0e7h     ; MOV AH, [BP-25]
+            db 2bh,5eh,0eeh     ; SUB BX, [BP-18]
+            cmp bx,8
+            jne failed
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xab03);
+        assert.equal(f.snapshot().edx & 0xffff, 1);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]),
+            [[0x2563, 1], [0x2564, 1], [0x2563, 1], [0x2564, 1], [0x25f6, 1], [0x25fd, 2]]);
+    });
+}

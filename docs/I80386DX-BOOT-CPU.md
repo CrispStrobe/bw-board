@@ -1673,6 +1673,23 @@ a circuit fault through phase 500,000 with the standard PIT divisor.
 This checkpoint covers command entry and execution. Boot through the
 installer from reset remains unverified.
 
+## FreeCOM directory commands
+
+The wired decoder supports the register operations, split counters,
+and signed stack displacements used by the FreeCOM `DIR /B` path.
+Both wired solvers test the exact instruction encodings. The tests
+check carry propagation, segment selection, offset wrapping, and
+the byte lanes used for unaligned word accesses.
+
+Starting at the captured FreeDOS 1.4 command prompt, the compiled
+board ran `VER` and waited for the next `A:\>` before sending `DIR /B`
+through COM1. The listing matched all five visible entries in the
+original floppy's FAT root directory. The wired floppy and DMA
+transferred 30,720 bytes during the run, which returned to `A:\>`
+without a fault at phase 5,616,129. The mounted image's SHA-256
+matched the original release after the run. The replay starts from
+a command-prompt checkpoint.
+
 ## Wired floppy completion while the timer is running
 
 The INT 13h ROM clears an IRQ6 flag before each floppy command that
