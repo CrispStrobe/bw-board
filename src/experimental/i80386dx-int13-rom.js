@@ -3,6 +3,7 @@ import {GEOMETRIES, resolveGeometry} from '../upd765.js';
 
 export const WIRED_INT13_ENTRY = 0x280;
 export const WIRED_DISKETTE_PARAMETERS = 0x700;
+const FLOPPY_IRQ_PENDING = 0x54a;
 const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and COM1 keyboard buffer
 
 const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
@@ -26,11 +27,36 @@ export function wiredDisketteParameters(spec) {
     };
 }
 
+export function assembleWiredFloppyIRQ(entry) {
+    return assembleRaw(`
+        push ax
+        push ds
+        xor ax,ax
+        mov ds,ax
+        mov byte ptr [${FLOPPY_IRQ_PENDING}],1
+        mov al,20h
+        out 20h,al
+        pop ds
+        pop ax
+        iret
+    `, entry);
+}
+
 // The bootstrap has initialized drive A, the DMA cascade and IRQ6.
 // Use segment zero for BIOS data and keep the interrupt frame on the guest stack.
 export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
+    const clearFloppyIRQ = `mov byte ptr [${FLOPPY_IRQ_PENDING}],0`;
+    // A timer interrupt can wake HLT while the controller is still busy.
+    const waitForFloppyIRQ = label => `
+    ${label}:
+        sti
+        hlt
+        cli
+        cmp byte ptr [${FLOPPY_IRQ_PENDING}],0
+        je ${label}
+    `;
     // A controller reset queues one SENSE INTERRUPT reply per drive.
     const drainResetCompletions = Array(4).fill(`
         mov al,8
@@ -159,6 +185,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp bad_buffer
 
     seek_cylinder:
+        ${clearFloppyIRQ}
         mov dx,03f5h
         mov al,0fh
         out dx,al
@@ -167,9 +194,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         out dx,al
         mov al,[053eh]
         out dx,al
-        sti
-        hlt
-        cli
+        ${waitForFloppyIRQ('wait_seek')}
         mov al,8
         out dx,al
         in al,dx
@@ -191,6 +216,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp bad_seek
 
     transfer_sectors:
+        ${clearFloppyIRQ}
         mov al,[0548h]
         out 81h,al
         out 0ch,al
@@ -227,9 +253,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         out dx,al
         mov al,0ffh
         out dx,al
-        sti
-        hlt
-        cli
+        ${waitForFloppyIRQ('wait_data')}
 
         in al,dx
         mov [0520h],al
@@ -335,6 +359,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         je reset_drive_a
         jmp bad_function
     reset_drive_a:
+        ${clearFloppyIRQ}
         mov al,6                   ; Mask DMA channel 2 during reset
         out 0ah,al
         mov dx,03f2h
@@ -342,9 +367,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         out dx,al
         mov al,1ch                 ; Release reset with DMA and IRQ6 enabled
         out dx,al
-        sti
-        hlt
-        cli
+        ${waitForFloppyIRQ('wait_reset')}
         mov dx,03f5h
         ${drainResetCompletions}
         mov al,3                   ; SPECIFY, same timing and DMA mode as bootstrap
@@ -356,13 +379,12 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov al,4                   ; Up to four recalibrations of 77 steps
         mov [0538h],al
     recalibrate:
+        ${clearFloppyIRQ}
         mov al,7
         out dx,al
         mov al,0
         out dx,al
-        sti
-        hlt
-        cli
+        ${waitForFloppyIRQ('wait_recalibrate')}
         mov al,8
         out dx,al
         in al,dx

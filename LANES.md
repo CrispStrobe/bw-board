@@ -1,3 +1,10 @@
+## Wired 386DX floppy waits through timer interrupts — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-check`. Base: `81dcb682`.
+The floppy BIOS now checks IRQ6 completion after each wakeup during
+seek, transfer, reset and recalibration. A timer interrupt during
+sector DMA no longer sends the BIOS to the result FIFO early.
+
 ## Wired 386DX FreeDOS welcome prompt — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-welcome-prompt`. Base: `c6ecaf70`.

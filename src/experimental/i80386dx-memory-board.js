@@ -10,7 +10,7 @@ import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
 import {
-    assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredInt13, wiredDisketteParameters,
+    assembleInt13BootSector, assembleInt13WriteBootSector, assembleWiredFloppyIRQ, assembleWiredInt13, wiredDisketteParameters,
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
@@ -305,13 +305,15 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...(int13 && pit ? [0xb0, 0xbe, 0xe6, 0x21] : []),
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
-    rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     if (int13) {
+        rom.set(assembleWiredFloppyIRQ(0x200), 0x200);
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
         rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
+    } else {
+        rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     if (serialTeletype) {

@@ -1597,3 +1597,16 @@ DOS interrupt handlers leave the idle request to the utility's HLT
 fallback, capture its exit status, and forward character output to
 the serial BIOS. A cold boot through the confirmation prompt
 remains unverified.
+
+## Wired floppy completion while the timer is running
+
+The INT 13h ROM clears an IRQ6 flag before each floppy command that
+requires an interrupt. The floppy interrupt handler sets the flag
+and acknowledges the PIC. A wakeup from IRQ0 leaves the BIOS waiting
+until IRQ6 arrives. The IRQ6 handler saves AX and DS so it can also
+run while guest code is using those registers.
+
+The regression programs the PIT to interrupt while DMA is still
+transferring a sector. On both solvers, the BIOS services IRQ0, waits
+for IRQ6, and returns with the correct count. Reads match the original
+sector bytes, and writes reach the disk image through channel 2.

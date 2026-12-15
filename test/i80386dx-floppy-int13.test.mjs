@@ -226,3 +226,64 @@ test('compiled: INT 13h returns a missing-sector error through the caller frame'
     assert.equal(result.isa8237.transferred, 512);
     assert.deepEqual(read(board, 0x8000, 512), new Uint8Array(512));
 });
+
+for (const backend of ['reference', 'compiled']) {
+    for (const write of [false, true]) {
+        test(`${backend}: a PIT interrupt during INT 13h ${write ? 'write' : 'read'} waits for floppy IRQ6`, () => {
+            const media = createI80386DXFloppyStage2Image({int13: true});
+            const sector = media.floppyImage.slice(512);
+            const value = write ? 0x5a : sector[0];
+            media.floppyImage.set(assembleRaw(`
+                ${write ? 'mov word ptr [8000h],0a55ah' : ''}
+                mov al,10h
+                out 43h,al
+                mov al,250
+                out 40h,al
+                mov ax,${write ? '0301h' : '0201h'}
+                mov bx,8000h
+                mov cx,2
+                xor dx,dx
+                int 13h
+                jc failed
+                cmp ax,1
+                jne failed
+                mov al,[8000h]
+                out 80h,al
+                hlt
+            failed:
+                mov al,0ffh
+                out 80h,al
+                hlt
+            `, 0x7c00));
+            const board = createI80386DXMemoryBoard({
+                enabled: true, netBackend: backend, cpuPackage: 'pga132', floppy: true, atDMA: true,
+                pic: true, interrupts: true, pit: true, floppyBIOS: true, floppyWritable: write, ...media
+            });
+            board.stepPhase({reset: true});
+            let state = board.snapshot();
+            while (state.phases < 16000 && state.cpu.lastVector !== 8) {
+                const event = board.runUntilEvent(16000 - state.phases, {stopOnBus: false});
+                state = event.state;
+                if (event.reason === 'halted') break;
+            }
+            assert.equal(state.cpu.lastVector, 8);
+            assert.equal(state.floppy.phase, 'exec');
+            assert.ok(state.isa8237.transferred >= 512 && state.isa8237.transferred < 1024);
+            const result = board.runPhases(24000);
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.postByte, value);
+            assert.equal(result.cpu.sp, 0x8000);
+            assert.equal(result.cpu.lastVector, 14);
+            assert.equal(result.cpu.interruptCount, 4);
+            assert.equal(result.isa8237.transferred, 1024);
+            assert.deepEqual(read(board, 0x46c, 4), Uint8Array.of(1, 0, 0, 0));
+            if (write) {
+                const written = board.exportFloppyImage().subarray(512);
+                assert.deepEqual(written.subarray(0, 2), Uint8Array.of(0x5a, 0xa5));
+                assert.ok(written.subarray(2).every(byte => byte === 0));
+            } else {
+                assert.deepEqual(read(board, 0x8000, 512), sector);
+            }
+        });
+    }
+}
