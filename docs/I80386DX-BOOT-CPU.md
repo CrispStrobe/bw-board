@@ -1547,3 +1547,16 @@ wired replay from the first `VINFO.COM` instruction at `22C7:0100`
 reached the unpacking loop at `22C7:1199` by phase 65,536. Starting
 from the return from `VFONT.COM /D`, the wired board ran 262,144
 phases and delivered 30 software interrupts without a circuit fault.
+
+The `/M` CPU probe uses operand-size overrides to push and pop dword
+registers and flags. These transfers use 16-bit SP addressing and
+split across the board's four-byte bus boundaries. The guest tries
+to set the alignment-check flag and reads it back as zero on the
+386 core.
+
+A replay of the original `VINFO.COM /M` started at offset `0733h`
+after unpacking and entering the processor probe. Both wired solvers
+executed the probe and reached DOS termination with AX=`4C03h`.
+The replay captured AL at the interrupt handler. In the stock setup
+script, that exit status selects `TCPU=386`. A cold boot through the
+installer remains unverified.

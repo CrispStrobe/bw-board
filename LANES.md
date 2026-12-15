@@ -1,3 +1,10 @@
+## Wired 386DX FreeDOS installer CPU detection — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-cpu-probe`. Base: `82838ffd`.
+The wired CPU supports the dword stack transfers and flag test used
+by `VINFO.COM /M`. Staged replays on both solvers reached its DOS exit
+request with status 3, which selects the 386 in `SETUP.BAT`.
+
 ## Wired 386DX FreeDOS installer utilities — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-menu`. Base: `739071e0`.

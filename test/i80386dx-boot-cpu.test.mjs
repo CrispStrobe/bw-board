@@ -3297,3 +3297,98 @@ for (const netBackend of ['reference', 'compiled']) {
             ]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: VINFO's CPU probe sees the 386 alignment-check flag stay clear`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov sp,0707h
+            stc
+            db 66h,9ch          ; PUSHFD (original FLAGS)
+            db 66h,9ch          ; PUSHFD (candidate FLAGS)
+            db 66h,58h          ; POP EAX
+            db 66h,0dh,0,0,4,0  ; OR EAX, 40000h
+            db 66h,50h          ; PUSH EAX
+            db 66h,9dh          ; POPFD
+            jnc failed
+            db 66h,9ch          ; PUSHFD (observed FLAGS)
+            db 66h,58h          ; POP EAX
+            db 66h,0a9h,0,0,4,0 ; TEST EAX, 40000h
+            jnz failed
+            db 66h,9dh          ; POPFD (restore original FLAGS)
+            jnc failed
+            cmp sp,0707h
+            jne failed
+            mov al,3
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.runUntil(() => f.completed.filter(({kind}) => kind === 'memory-write').length === 6);
+        assert.deepEqual([0x6ff, 0x700, 0x701, 0x702].map(f.readRam), [3, 0, 4, 0]);
+        f.run();
+        assert.deepEqual(f.output, [3]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [
+                [0x703, 1], [0x704, 3], [0x6ff, 1], [0x700, 3],
+                [0x6ff, 1], [0x700, 3], [0x6ff, 1], [0x700, 3]
+            ]);
+    });
+
+    test(`${netBackend}: POP ESP restores all 32 bits and PUSH ESP uses the old pointer`, () => {
+        const f = fixture({netBackend, phaseBudget: 900, program: assembleRaw(`
+            mov sp,0700h
+            db 66h,0b8h,09h,07h,0b2h,0a1h ; MOV EAX, A1B20709h
+            db 66h,50h          ; PUSH EAX
+            db 66h,5ch          ; POP ESP
+            db 66h,54h          ; PUSH ESP
+            db 66h,5bh          ; POP EBX
+            db 66h,53h          ; PUSH EBX
+            db 66h,58h          ; POP EAX
+            cmp sp,0709h
+            jne failed
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax, 0xa1b20709);
+        assert.deepEqual([0x705, 0x706, 0x707, 0x708].map(f.readRam), [0x09, 0x07, 0xb2, 0xa1]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x6fc, 4], [0x705, 3], [0x708, 1], [0x705, 3], [0x708, 1]]);
+    });
+
+    test(`${netBackend}: a split dword push retires only after both bus cycles`, () => {
+        const f = fixture({netBackend, phaseBudget: 900, program: assembleRaw(`
+            mov sp,0707h
+            db 66h,0b8h,78h,56h,34h,12h ; MOV EAX, 12345678h
+            db 66h,50h          ; PUSH EAX
+            hlt
+        `, 0x100)});
+        f.runUntil(() => f.completed.some(({kind}) => kind === 'memory-write'));
+        const before = f.snapshot();
+        assert.equal(before.eip, 0x109);
+        assert.deepEqual(f.writesByLane(), [0, 0, 0, 1]);
+        for (let i = 0; i < 12; i++) f.phase({stallRam: true});
+        assert.deepEqual(f.snapshot(), before);
+        assert.deepEqual(f.writesByLane(), [0, 0, 0, 1]);
+        f.run();
+        assert.deepEqual([0x703, 0x704, 0x705, 0x706].map(f.readRam), [0x78, 0x56, 0x34, 0x12]);
+        assert.deepEqual(f.writesByLane(), [1, 1, 1, 1]);
+        assert.equal(f.snapshot().retired, before.retired + 2);
+    });
+
+    test(`${netBackend}: a dword push that crosses the SS limit leaves the bus untouched`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov sp,2
+            db 66h,50h          ; PUSH EAX
+            hlt
+        `, 0x100)});
+        assert.throws(f.run, {code: 'DATA_LIMIT'});
+        assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
+        assert.equal(f.snapshot().eip, 0x103);
+    });
+}

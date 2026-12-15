@@ -222,6 +222,10 @@ const FORMS = new Map([
     [0x5f, {length: 1, stack: 'pop'}], // POP DI
     [0x9c, {length: 1, stack: 'push'}], // PUSHF
     [0x9d, {length: 1, stack: 'pop'}], // POPF
+    [0x669c, {length: 2, stack: 'push', stackWidth: 4}], // PUSHFD
+    [0x669d, {length: 2, stack: 'pop', stackWidth: 4}], // POPFD
+    [0x660d, {length: 6}], // OR EAX, imm32
+    [0x66a9, {length: 6}], // TEST EAX, imm32
     [0xe8, {length: 3, stack: 'push'}], // CALL rel16
     [0xc2, {length: 3, stack: 'pop'}], // RET imm16
     [0xc3, {length: 1, stack: 'pop'}], // RET
@@ -959,6 +963,12 @@ const FORMS = new Map([
     [0xf4, {length: 1}]  // HLT
 ]);
 
+// SP remains 16-bit when an operand-size override transfers four bytes.
+for (let reg = 0; reg < 8; reg++) {
+    FORMS.set(0x6650 + reg, {length: 2, stack: 'push', stackWidth: 4});
+    FORMS.set(0x6658 + reg, {length: 2, stack: 'pop', stackWidth: 4});
+}
+
 // Register CMP and MOV forms fetch two bytes and have no operand bus cycle.
 const registerOnly = {length: 2};
 for (const opcode of [0x38, 0x39, 0x3a, 0x3b, 0x88, 0x89, 0x8a, 0x8b]) {
@@ -1342,8 +1352,9 @@ export class I80386DXBootCPU {
         if (form.stack) {
             this.#realModeStack();
             const push = form.stack === 'push';
-            const offset = push ? (this.#cpu.sp - 2) & 0xffff : this.#cpu.sp;
-            this.#memory = this.#memoryOperand(push ? 'memory-write' : 'memory-read', SEG_SS, offset, 2);
+            const width = form.stackWidth ?? 2;
+            const offset = push ? (this.#cpu.sp - width) & 0xffff : this.#cpu.sp;
+            this.#memory = this.#memoryOperand(push ? 'memory-write' : 'memory-read', SEG_SS, offset, width);
             if (push && form.kind === 'memory-read') {
                 this.#writeOperand = this.#memory;
                 this.#memory = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-read');
