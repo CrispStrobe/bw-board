@@ -47,8 +47,8 @@ test('one frame request splits execution, retries the refused input suffix, and 
     assert.equal(pending, session.pump(16_000_000));
     const update = await pending;
     assert.deepEqual(pc.calls, ['resume',
-        [10_000_000, {video: false, inputs: keys}],
-        [6_000_000, {video: true, inputs: keys.slice(1)}]]);
+        [10_000_000, {video: false, registers: false, inputs: keys}],
+        [6_000_000, {video: true, registers: true, inputs: keys.slice(1)}]]);
     assert.equal(seen.length, 2);
     assert.equal(seen[1], update);
     assert.deepEqual(update.serial, Uint8Array.of(65, 66));
@@ -147,4 +147,12 @@ test('Controller can read an initial frame and serialize a single UART byte', as
     assert.equal(await serial, true);
     assert.deepEqual(pc.calls, ['snapshot', 65]);
     assert.deepEqual(seen, [{status: 'halted', frame: {width: 80}}]);
+});
+
+test('a Controller frame may omit ordinary register snapshots', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    await session.pump(16_000_000, {registers: false});
+    assert.deepEqual(pc.calls.slice(1).map(([, options]) => options.registers), [false, false]);
 });

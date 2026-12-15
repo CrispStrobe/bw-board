@@ -74,7 +74,7 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         });
     }
 
-    function pump(budgetNs = FRAME_NS, {video = true} = {}) {
+    function pump(budgetNs = FRAME_NS, {video = true, registers = true} = {}) {
         if (!Number.isSafeInteger(budgetNs) || budgetNs < 1 || budgetNs > 2 * I80386_SLICE_NS) {
             return Promise.reject(new RangeError('386 worker frame budget must be 1–20000000 ns'));
         }
@@ -89,6 +89,7 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
                 remaining -= slice;
                 update = await pc.advance(slice, {
                     video: video && remaining === 0,
+                    registers: registers && remaining === 0,
                     inputs: inputs.slice(0, I80386_INPUTS_PER_SLICE)
                 });
                 if (closed || generation !== resetEpoch) return null;

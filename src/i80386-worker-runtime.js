@@ -17,13 +17,13 @@ export function attachI80386Worker(port) {
     const serial = [];
     let droppedSerialBytes = 0;
 
-    function snapshot(video) {
+    function snapshot(video, registers = true) {
         const state = {
             status: target.state(),
-            registers: target.regs(),
             timeNs: adapter.timeNs(),
             haltReason
         };
+        if (registers || state.status === 'halted') state.registers = target.regs();
         if (serial.length) state.serial = Uint8Array.from(serial.splice(0));
         if (droppedSerialBytes) {
             state.droppedSerialBytes = droppedSerialBytes;
@@ -94,7 +94,7 @@ export function attachI80386Worker(port) {
                 if (!deliverInput(event)) break;
                 acceptedInputs++;
             }
-            return {reason: target.runFor(args.budgetNs), acceptedInputs, ...snapshot(args.video)};
+            return {reason: target.runFor(args.budgetNs), acceptedInputs, ...snapshot(args.video, args.registers !== false)};
         }
         case 'key':
         case 'serial':

@@ -131,3 +131,28 @@ The headless run on macOS reached the A: prompt, listed `KERNEL.SYS` and
 the other floppy entries, and paused with 807,936 bytes free shown on the
 screen. The probe took 95.45 s of host time and 44.56 s of guest virtual
 time, including BIOS boot, the installer dialog and directory output.
+
+### FreeDOS worker profile on macOS
+
+Run the headless floppy probe with Node's `--cpu-prof` and an explicit
+`--cpu-prof-dir`. Use the worker-thread profile and exclude its idle samples.
+In the baseline `d822f190` run, 65% of the worker's active samples were in
+the 386 interpreter and 14% in the AT machine. Individual hot spots included
+instruction dispatch (16%), segment checks (9%), physical reads (5%), and
+rollback capture (3%). Worker-side `postMessage` accounted for about 1%.
+The profiled run took 32.92 seconds of host wall time for 44.56 seconds of
+guest virtual time on this Mac. The earlier 95.45-second run used the same
+base revision and guest workload under different host conditions.
+
+The frame session skips register capture for intermediate slices. Consumers
+that only render Controller output may also request
+`session.pump(undefined, {registers: false})`. Breakpoint and other debugger
+halts still include register state. The ordinary native block dispatcher
+refuses 16-bit code, so these changes do not accelerate the core
+instruction path used by most of FreeDOS.
+
+The snapshot change reproduced the same directory listing, 44 video
+updates, and 44.56 seconds of guest time. It used 18.35 seconds of process
+CPU, within the two unchanged runs' 17.99–18.99-second range. The experiments
+that reused rollback state or specialized byte reads did not lower this
+workload's measured process CPU, so the interpreter changes were dropped.
