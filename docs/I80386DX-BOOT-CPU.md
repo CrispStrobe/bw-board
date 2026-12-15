@@ -1459,3 +1459,27 @@ reached the same sector through the wired controller and DMA. The
 compiled board ran 196,608 phases without a circuit fault, retiring
 19,326 instructions with the 512-byte block still present in SRAM.
 A full run from reset to an interactive prompt remains unverified.
+
+## FreeCOM startup environment
+
+Later batch execution uses a split far pointer, signed stack
+displacements, byte stores and DOS file-attribute masks. Both solvers
+verify the reads and writes for those forms.
+
+Starting from `1118:68BF`, the wired board ran the first `SET` command
+of the original FreeDOS 1.4 startup script. `DOSDRV=A:\` was present
+in the NUL-delimited environment at physical address `9F400h` by
+phase 155,648. A separate checkpoint at `1118:D779` finished the
+`DOSDIR=A:\FREEDOS` assignment by phase 8,192. Each entry was absent
+from its starting checkpoint.
+
+Separate wired INT 13h replays transferred image sectors 125 and 126,
+the remaining sectors of `FDAUTO.BAT`, to SRAM at `2D3Ch` and
+`4A54h`, respectively. After 24,576 phases each 512-byte block matched
+the original floppy image. The starting checkpoints lacked the
+corresponding blocks at those addresses.
+
+A later checkpoint at `1118:5FC5` ran through 196,608 phases without
+a circuit fault, retiring 17,868 instructions and handling 93
+software interrupts. Booting from reset to an interactive prompt
+remains unverified.

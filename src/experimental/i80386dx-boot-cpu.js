@@ -900,6 +900,17 @@ const FORMS = new Map([
     [0x337e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // XOR DI, [BP+disp8]
     [0x2b16, {length: 4, kind: 'memory-read', width: 2}], // SUB DX, [disp16]
     [0xd1fa, {length: 2}], // SAR DX, 1
+    // FreeCOM batch expansion and late DOS file lookups.
+    [0x83ea, {length: 3}], // SUB DX, imm8
+    [0x81c3, {length: 4}], // ADD BX, imm16
+    [0x8b9e, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2}], // MOV BX, [BP+disp16]
+    [0xc41f, {length: 2, kind: 'memory-read', width: 4, indexRegister: 'bx'}], // LES BX, [BX]
+    [0x0145, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1, writeBack: true}], // ADD [DI+disp8], AX
+    [0x890c, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'si'}], // MOV [SI], CX
+    [0x31d3, {length: 2}], // XOR BX, DX
+    [0x8827, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV [BX], AH
+    [0x83e2, {length: 3}], // AND DX, imm8
+    [0x85c2, {length: 2}], // TEST DX, AX
     [0xf4, {length: 1}]  // HLT
 ]);
 

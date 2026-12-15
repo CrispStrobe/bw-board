@@ -1,3 +1,12 @@
+## Wired 386DX FreeCOM startup batch execution — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-batch-execution`. Base: `01698561`.
+Staged runs verified the first FreeCOM environment assignments and
+the two remaining `FDAUTO.BAT` sectors through the wired controller and
+DMA. The batch expansion and late file-lookup instruction forms have
+regressions on both solvers. This branch includes the functional 386
+worker input update and current master.
+
 ## Wired 386DX FreeCOM startup batch file — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-autoexec`. Base: `8a789ec6`.

@@ -3015,3 +3015,81 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1511, 2], [0x1511, 2]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: batch expansion follows a split far pointer through ES`, () => {
+        const f = fixture({netBackend, phaseBudget: 1300, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov ax,0200h
+            mov es,ax
+            mov bp,0505h
+            mov ax,0503h
+            mov [bp-2],ax
+            mov bp,0635h
+            mov bx,[bp-0132h]
+            mov ax,0703h
+            mov es:[bx],ax
+            mov ax,0300h
+            mov es:[bx+2],ax
+            les bx,es:[bx]
+            mov ax,55ffh
+            mov es:[bx],ax
+            mov ah,22h
+            mov es:[bx],ah
+            mov di,0700h
+            mov ax,00deh
+            add es:[di+3],ax
+            mov ax,es:[di+3]
+            cmp ax,5600h
+            jne failed
+            mov al,8bh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8b]);
+        assert.deepEqual([0x2503, 0x2504, 0x2505, 0x2506, 0x3703, 0x3704].map(f.readRam),
+            [3, 7, 0, 3, 0, 0x56]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x1503, 1], [0x1504, 1], [0x2503, 1], [0x2504, 3],
+                [0x3703, 1], [0x3704, 1], [0x3703, 1], [0x3704, 1]
+            ]);
+    });
+
+    test(`${netBackend}: batch expansion adjusts destination offsets and tests DOS file attributes`, () => {
+        const f = fixture({netBackend, phaseBudget: 1000, program: assembleRaw(`
+            mov dx,39h
+            db 83h,0eah,30h      ; SUB DX, imm8
+            db 83h,0e2h,1eh      ; AND DX, imm8
+            cmp dx,8
+            jne failed
+            mov ax,8
+            db 85h,0c2h          ; TEST DX, AX
+            jz failed
+            mov bx,0508h
+            db 31h,0d3h          ; XOR BX, DX
+            db 81h,0c3h,0ffh,00h ; ADD BX, imm16
+            mov si,bx
+            mov cx,5c41h
+            mov [si],cx
+            mov al,8ch
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8c]);
+        assert.deepEqual([0x5ff, 0x600].map(f.readRam), [0x41, 0x5c]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [[0x5ff, 1], [0x600, 1]]);
+    });
+}
