@@ -1258,3 +1258,39 @@ A cold boot to a DOS prompt remains unverified.
 A third checkpoint at the menu input loop, `8F59:B744`, accepted
 the `1` key over COM1. FreeDOS left the menu and issued the clear and
 cursor-home commands again after 11,763 bus phases.
+
+## FreeDOS post-menu screen clear
+
+Selecting English on the original floppy can request an erase with a
+bottom-right column of 255. The wired BIOS accepts an ordered clear
+window with an on-screen origin and clips its right and bottom edges
+to the 80-column, 25-row text area. The ROM keeps the caller's DX and
+FLAGS intact and takes the full-screen erase path when the clipped
+window covers the whole display. The floppy bootstrap initializes the
+text column and last-row fields in the BIOS data area.
+[DOSBox Staging window clipping](https://raw.githubusercontent.com/dosbox-staging/dosbox-staging/main/src/ints/int10_char.cpp).
+[BIOS video data definitions](https://helppc.netcore2k.net/table/bios-data-area).
+
+Both solvers exercise the clipped full-screen and partial-window clears
+with verifiable COM1 output and check the BIOS data fields from reset.
+
+Starting from the original FreeDOS 1.4 menu-input checkpoint at
+`8F99:B744`, the compiled board accepted `1` through COM1 and sent
+the clear and cursor-home sequences. By 100,000 phases, the floppy
+DMA channel had completed a 512-byte transfer. At the 125,000-phase
+limit the guest was still running in the disk BIOS with no circuit
+fault. Booting from reset to the DOS prompt remains unverified.
+
+## FreeDOS command interpreter loader
+
+The wired CPU admits the real-mode forms used to find the FreeDOS 1.4
+command interpreter, advance through its FAT12 clusters and prepare its
+DOS memory arena. The reference and compiled solvers both verify carry
+propagation between words, loop counts, segment overrides and
+read-modify-write cycles across SRAM lanes.
+
+On the reference boot of the original 1.44 MiB floppy, selecting English
+reached DOS INT 21h function 4B00h with the path
+`\FREEDOS\BIN\COMMAND.COM`. The FAT12 directory lists this file at
+sector 382, with the first 13-sector payload read starting at sector 383.
+A cold boot to a DOS prompt on the wired board remains unverified.

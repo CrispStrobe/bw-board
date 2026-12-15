@@ -235,7 +235,7 @@ for (const netBackend of ['reference', 'compiled']) {
             mov sp,0705h
             mov bx,0700h
             xor cx,cx
-            mov dx,184fh
+            mov dx,18ffh
             mov ax,0600h
             stc
             int 10h
@@ -256,6 +256,13 @@ for (const netBackend of ['reference', 'compiled']) {
             mov dx,050bh
             mov ax,0600h
             int 10h
+            mov cx,1701h
+            mov dx,0ffffh
+            mov ax,0600h
+            int 10h
+            cmp dx,0ffffh
+            jne failed
+
             mov ax,0e58h
             int 10h
             mov al,0e3h
@@ -272,9 +279,12 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(result.postByte, 0xe3);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.sp, 0x0705);
-        assert.equal(result.cpu.softwareInterruptCount, 4);
+        assert.equal(result.cpu.softwareInterruptCount, 5);
+        assert.deepEqual([...readRAM(board, 0x44a, 2)], [80, 0]);
+        assert.deepEqual([...readRAM(board, 0x484, 1)], [24]);
         assert.equal(Buffer.from(board.drainSerial()).toString(),
-            '\x1b[2J\x1b[15;04H\x1b7\x1b[05;02H\x1b[11X\x1b[06;02H\x1b[11X\x1b8X');
+            '\x1b[2J\x1b[15;04H\x1b7\x1b[05;02H\x1b[11X\x1b[06;02H\x1b[11X\x1b8' +
+            '\x1b7\x1b[24;02H\x1b[79X\x1b[25;02H\x1b[79X\x1b8X');
     });
 
     test(`${netBackend}: guest INT 29h nests BIOS teletype and guest INT 21h reaches its installed handler`, () => {

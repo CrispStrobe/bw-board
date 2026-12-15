@@ -19,7 +19,7 @@ import {
 } from './i80386dx-clock-rom.js';
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
-import {assembleWiredVideo, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
+import {assembleWiredVideo, TEXT_COLUMNS, TEXT_ROWS, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
@@ -259,6 +259,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
             0xb0, 0x00, 0xa2, WIRED_KEYBOARD_PENDING & 0xff, WIRED_KEYBOARD_PENDING >>> 8,
             0xb8, COM1_BASE & 0xff, COM1_BASE >>> 8, 0xa3, 0x00, 0x04, // BDA COM1 base port
+            0xb8, TEXT_COLUMNS, 0x00, 0xa3, 0x4a, 0x04, // BDA text column count
+            0xb0, TEXT_ROWS - 1, 0xa2, 0x84, 0x04,     // BDA last text row
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [

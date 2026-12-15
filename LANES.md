@@ -1,3 +1,19 @@
+## Wired 386DX FreeDOS command interpreter loader — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-country-shell`. Base: `21efe99c`.
+Adds the instruction forms traced during the original FreeDOS 1.4
+request to launch `COMMAND.COM`. Tests on both solvers cover segment
+overrides, split word transfers, FAT12 offset arithmetic and DOS arena
+updates. This branch also integrates the post-menu BIOS clear fix.
+
+## Wired 386DX FreeDOS post-menu clear — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `21efe99c`.
+Clip oversized BIOS clear windows to the serial text area and publish
+its dimensions in the BIOS data area. The staged menu selection
+advanced through a floppy DMA transfer and reached the 125,000-phase
+limit without a circuit fault.
+
 ## Wired 386DX FreeDOS language-menu output — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-config-parse`. Base: `d54ee36b`.
