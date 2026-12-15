@@ -114,6 +114,18 @@ export function registerSensingParts() {
             const e = run.t0 === null ? 0 : dropEmf(card, (ctx.tSeconds ?? 0) - run.t0);
             ctx.theveninBetween('a', INNER_PIN, e, card.ohms);
         },
+        // A board reset is a new run from rest at t = 0, with no magnet in
+        // flight. The published fall (magnetZ, magnetV, fluxLinkage) is the
+        // old run's: kept, a reset board reported a magnet parked where the
+        // previous drop left it. The drop's start (`t0`) and `lastT` are
+        // seconds of the old clock, so they go too; a drop counted from
+        // params.drops stays counted (`seen`).
+        reset(part, state) {
+            const run = coilRun(part);
+            run.t0 = null; run.armed = false; run.lastT = 0;
+            for (const key of ['magnetZ', 'magnetV', 'fluxLinkage']) delete state[key];
+            Object.assign(state, { amps: 0, fieldT: 0, compassDeg: 0, emfV: 0 });
+        },
         control(part, state, verb) {
             if (verb !== 'drop') return false;
             coilRun(part).armed = true;
@@ -266,6 +278,14 @@ export function registerSensingParts() {
         terminals: ['a', 'b'],
         eventLocalization: false,
         init() { return { drives: {}, amps: 0, faradaicAmps: 0, chargeC: 0, hydrogenMol: 0, tasteLevel: 0, taste: 'none', _t: null }; },
+        // A board reset is a new run from rest at t = 0: the charge and gas
+        // tallies restart, and the integrator's clock (`_t`, seconds of the
+        // old run) with them. Kept, the new run began with the old run's
+        // charge and hydrogen and lost its first step to a negative dt.
+        reset(part, state) {
+            delete state._vi; delete state.polarisationV; delete state.sourAt;
+            Object.assign(state, { amps: 0, faradaicAmps: 0, chargeC: 0, hydrogenMol: 0, tasteLevel: 0, taste: 'none', _t: null });
+        },
         stamp(ctx, part) {
             const card = electrolysisCard(part);
             ctx.theveninBetween('a', INNER_PIN, 0, card.ohms);

@@ -172,6 +172,9 @@ export function registerThirtySeven() {
     registerDevice('led_7color', {
         terminals: ['a', 'k'],
         init() { return { drives: {}, colorIndex: 0, _nextNs: -1n }; },
+        // A board reset rewinds the clock to 0; _nextNs from the old run held
+        // the colour until board time caught up. Restart the cycle at red.
+        reset(part, state) { Object.assign(state, this.init(part)); },
         stamp(ctx) {
             ctx.conductance('a', 'k', 1 / 10000);   // the die's own drive circuit
         },

@@ -39,19 +39,25 @@ export function registerSensors() {
   // noticed; a 12T 8051 spends ~400 µs between its trigger and its first
   // look at ECHO, so it saw the pulse already running and read 29 cm for
   // 37. The burst delay is what gives every core time to get ready.
+  const ultrasonicInitialState = () => ({
+    drives: { echo: { vTh: 0, rTh: 50 } },
+    _trigHigh: false,
+    _echoStartNs: 0n,
+    _echoEndNs: 0n,
+    _pending: false,
+    _measuring: false,
+  });
+
   registerDevice('ultrasonic', {
     terminals: ['vcc', 'gnd', 'trig', 'echo'],
 
-    init() {
-      return {
-        drives: { echo: { vTh: 0, rTh: 50 } },
-        _trigHigh: false,
-        _echoStartNs: 0n,
-        _echoEndNs: 0n,
-        _pending: false,
-        _measuring: false,
-      };
-    },
+    init() { return ultrasonicInitialState(); },
+
+    // A board reset is a new run at t = 0. A measurement in flight belongs
+    // to the old timeline: kept, ECHO stayed high and every new trigger was
+    // ignored until board time caught up with the old _echoEndNs. The
+    // distance the module sees (externalDistance, params) is not reset.
+    reset(part, state) { Object.assign(state, ultrasonicInitialState(), { _wakeNs: 0n }); },
 
     update(part, state, read, tNs) {
       const vcc = read('vcc') || 5.0;

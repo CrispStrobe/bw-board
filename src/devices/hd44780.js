@@ -115,6 +115,14 @@ export function registerHD44780() {
       };
     },
 
+    // A board reset is a new run from rest: the supplies rise from zero, so
+    // the controller comes out of its power-on reset. busyUntilNs from the
+    // old run lay ahead of the rewound clock and every write was rejected as
+    // busy until board time caught up.
+    reset(part, state) {
+      Object.assign(state, this.init(part));
+    },
+
     stamp(ctx) {
       // Data and control pins draw nothing: they are CMOS inputs, and the
       // 1 MOhm declarations that used to claim otherwise named no second
@@ -324,6 +332,7 @@ export function registerHD44780() {
     terminals: ['rs', 'rw', 'e', 'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7',
       'vcc', 'gnd', 'vo', 'bl_a', 'bl_k'],
     init: (part) => model.init(part),
+    reset: (part, state) => model.reset(part, state),
     stamp(ctx) {
       ctx.conductance('bl_a', 'bl_k', 1 / 100);
     },

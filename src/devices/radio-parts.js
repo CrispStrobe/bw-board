@@ -23,6 +23,14 @@ export function registerRadioParts() {
             // Never changes the circuit, so it is never probed for events.
             eventLocalization: false,
             init() { return initToneTracker(); },
+            // A board reset rewinds the clock to 0; the crossing times
+            // (_edges, read by board.buzzerTone()) and the tracker's
+            // _lastNs/RMS history belong to the old run, and a tone from it
+            // played on after the reset. Start like a fresh transducer.
+            reset(part, state) {
+                for (const key of Object.keys(state)) delete state[key];
+                Object.assign(state, initToneTracker());
+            },
             update(part, state, read, tNs) {
                 const card = state._card ?? (state._card = transducerCard(part));
                 // A transducer in an acoustic path (src/acoustics.js): its coil

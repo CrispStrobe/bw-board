@@ -191,6 +191,17 @@ export function registerAnalogICs() {
       return { drives: {}, brightness: 0, _tempK: 0, _lastTNs: null, _rNow: null };
     },
 
+    // A board reset is a new run from rest: the filament starts cold (so the
+    // switch-on inrush is there again) and its thermal clock restarts with
+    // the board's. Kept, `_lastTNs` lay in the future of the new clock and a
+    // hot filament met the new run's first milliseconds with no inrush.
+    reset(part, state) {
+      state.brightness = 0;
+      state._tempK = 0;
+      state._lastTNs = null;
+      state._rNow = null;
+    },
+
     stamp(ctx, part, state) {
       // E3.6, opt-in with params.filament: a PTC filament whose
       // resistance grows with its own dissipation — cold it is

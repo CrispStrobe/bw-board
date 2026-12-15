@@ -32,6 +32,15 @@ export function registerRelay() {
       };
     },
 
+    // A board reset is a new run from rest: the coil starts unpowered, so the
+    // armature drops out, and a pending switch's deadline (an instant of the
+    // previous run's clock) goes with it. Kept, the contacts started the new
+    // run already closed, or a pending pull-in waited for the old deadline.
+    reset(part, state) {
+      state.energized = false;
+      state._pendingState = null;
+    },
+
     // Boundary B setDeviceControl (spec-updates/set-device-control.md):
     // 'state' is user intent and overrides the coil, clearing any pending
     // switch timer — like pressing the armature with a finger.

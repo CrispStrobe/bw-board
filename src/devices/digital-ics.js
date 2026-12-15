@@ -210,6 +210,13 @@ export function registerDigitalICs() {
       return { drives: {}, _lastV: 0, _lastNs: null, frequency: 0, _lo: 0, _hi: 0, _level: 0, _edges: [] };
     },
 
+    // A board reset rewinds the clock to 0; the crossing times in _edges
+    // (read by BoardImpl.buzzerTone) and the swing envelope belong to the
+    // old run. Start like a fresh element.
+    reset(part, state) {
+      Object.assign(state, this.init(part));
+    },
+
     stamp(ctx, part) {
       const leak = Number(part.params?.leakOhms ?? 1e6);
       ctx.conductance('a', 'b', 1 / (leak > 0 ? leak : 1e6));
