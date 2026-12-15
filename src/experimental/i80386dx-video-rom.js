@@ -12,7 +12,6 @@ export const TEXT_CURSOR_SHAPE = 0x0607;
 export const WIRED_TEXT_BASE = 0xb8000;
 export const WIRED_TEXT_BYTES = TEXT_COLUMNS * TEXT_ROWS * 2;
 const TEXT_SEGMENT = WIRED_TEXT_BASE >>> 4;
-const BLANK_CELL = 0x0720;
 
 export function assembleWiredVideo(com1Base) {
     return assembleRaw(`
@@ -47,11 +46,33 @@ export function assembleWiredVideo(com1Base) {
         push dx
         cmp ah,2
         je set_cursor
+        cmp al,0
+        jne scroll_window
         jmp clear_window
     set_cursor:
         mov [${WIRED_CURSOR_POSITION}],dx
         mov cx,dx
         call cursor
+        jmp done
+
+    scroll_window:
+        cmp al,${TEXT_ROWS}
+        jbe scroll_count_ready
+        mov al,${TEXT_ROWS}
+    scroll_count_ready:
+        call scroll_text_page
+        mov dl,al
+        call save_terminal
+        push bx
+        mov bl,bh
+        call text_attributes
+        pop bx
+        call csi
+        mov al,dl
+        call decimal
+        mov al,'S'
+        call serial_byte
+        call restore_terminal
         jmp done
 
     read_cursor:
@@ -112,7 +133,13 @@ export function assembleWiredVideo(com1Base) {
     line_feed:
         cmp dh,${TEXT_ROWS - 1}
         jb advance_row
+        push ax
+        push bx
+        mov al,1
+        mov bh,7
         call scroll_text_page
+        pop bx
+        pop ax
         jmp store_cursor
     advance_row:
         inc dh
@@ -159,13 +186,22 @@ export function assembleWiredVideo(com1Base) {
         pop dx
         pop di
         pop es
-        push si
         push ax
+        call save_terminal
+        call text_attributes
+        pop ax
+        push ax
+    print_cells:
+        call write_glyph
+        loop print_cells
+        call restore_terminal
+        pop ax
+        pop cx
+        jmp return_video
+
+    text_attributes:
         push cx
-        mov al,27
-        call serial_byte
-        mov al,'7'
-        call serial_byte
+        push si
         call csi
         mov al,'0'
         call serial_byte
@@ -196,20 +232,9 @@ export function assembleWiredVideo(com1Base) {
     end_attributes:
         mov al,'m'
         call serial_byte
-        pop cx
-        pop ax
-        push ax
-    print_cells:
-        call write_glyph
-        loop print_cells
-        mov al,27
-        call serial_byte
-        mov al,'8'
-        call serial_byte
-        pop ax
         pop si
         pop cx
-        jmp return_video
+        ret
 
     end_cells:
         pop dx
@@ -276,10 +301,7 @@ export function assembleWiredVideo(com1Base) {
         jmp done
 
     clear_rows:
-        mov al,27
-        call serial_byte
-        mov al,'7'
-        call serial_byte
+        call save_terminal
     next_row:
         call cursor
         call csi
@@ -290,15 +312,12 @@ export function assembleWiredVideo(com1Base) {
         mov al,'X'
         call serial_byte
         cmp ch,dh
-        je restore_cursor
+        je finish_clear
         inc ch
         jmp next_row
 
-    restore_cursor:
-        mov al,27
-        call serial_byte
-        mov al,'8'
-        call serial_byte
+    finish_clear:
+        call restore_terminal
     done:
         pop dx
         pop cx
@@ -371,28 +390,49 @@ export function assembleWiredVideo(com1Base) {
     scroll_text_page:
         push ax
         push cx
+        push dx
         push si
         push di
         push ds
         push es
+        mov dh,al
+        mov al,${TEXT_COLUMNS}
+        mul dh
+        mov dx,ax
+        mov cx,${TEXT_COLUMNS * TEXT_ROWS}
+        sub cx,ax
+        mov si,ax
+        shl si,1
         mov ax,${TEXT_SEGMENT}
         mov ds,ax
         mov es,ax
         cld
-        mov si,${TEXT_COLUMNS * 2}
         xor di,di
-        mov cx,${TEXT_COLUMNS * (TEXT_ROWS - 1)}
         rep movsw
-        mov cx,${TEXT_COLUMNS}
-        mov ax,${BLANK_CELL}
+        mov cx,dx
+        mov al,' '
+        mov ah,bh
         rep stosw
         pop es
         pop ds
         pop di
         pop si
+        pop dx
         pop cx
         pop ax
         ret
+
+    save_terminal:
+        mov al,27
+        call serial_byte
+        mov al,'7'
+        jmp serial_byte
+
+    restore_terminal:
+        mov al,27
+        call serial_byte
+        mov al,'8'
+        jmp serial_byte
 
     cursor:
         call csi

@@ -388,3 +388,72 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b[25;78H\x1b7\x1b[0;90;40m───\x1b8');
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: the BIOS scrolls the full text page and fills the exposed rows with BH`, () => {
+        const {board} = boot(backend, `
+            mov ax,0b800h
+            mov es,ax
+            xor di,di
+            mov ax,1e41h
+            mov es:[di],ax
+            mov di,0140h
+            mov ax,2f42h
+            mov es:[di],ax
+            mov di,0f9eh
+            mov ax,3a43h
+            mov es:[di],ax
+            xor bx,bx
+            mov dx,1805h
+            mov ax,0200h
+            int 10h
+            mov ax,0602h
+            mov bx,1e00h
+            xor cx,cx
+            mov dx,184fh
+            stc
+            int 10h
+            jnc failed
+            cmp ax,0602h
+            jne failed
+            cmp bx,1e00h
+            jne failed
+            cmp cx,0
+            jne failed
+            cmp dx,184fh
+            jne failed
+            xor bx,bx
+            mov ax,0300h
+            int 10h
+            cmp dx,1805h
+            jne failed
+            cli
+            mov al,5dh
+            out 80h,al
+            hlt
+        failed:
+            cli
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(58000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5d);
+        assert.equal(result.cpu.sp, 0x8000);
+        const banks = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+        const cell = (row, column) => {
+            const offset = 0x8000 + (row * 80 + column) * 2;
+            return [banks[offset & 3][offset >>> 2], banks[(offset + 1) & 3][(offset + 1) >>> 2]];
+        };
+        assert.deepEqual(cell(0, 0), [0x42, 0x2f]);
+        assert.deepEqual(cell(22, 79), [0x43, 0x3a]);
+        for (const row of [23, 24]) {
+            for (let column = 0; column < 80; column++) {
+                assert.deepEqual(cell(row, column), [0x20, 0x1e]);
+            }
+        }
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'),
+            '\x1b[25;06H\x1b7\x1b[0;93;44m\x1b[02S\x1b8');
+    });
+}

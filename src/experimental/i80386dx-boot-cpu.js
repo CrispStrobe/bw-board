@@ -976,6 +976,12 @@ const FORMS = new Map([
     [0x28df, {length: 2}], // SUB BH, BL
     [ZERO_OPCODE_TAG | 0x00ee, {length: 2}], // ADD DH, CH
     [ZERO_OPCODE_TAG | 0x00ca, {length: 2}], // ADD DL, CL
+    // VASK's translated yes/no prompt, and VECHO at the bottom of the screen.
+    [ZERO_OPCODE_TAG | 0x00f7, {length: 2}], // ADD BH, DH
+    [ZERO_OPCODE_TAG | 0x00d3, {length: 2}], // ADD BL, DL
+    [0x28d8, {length: 2}], // SUB AL, BL
+    [0x8a15, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV DL, [DI]
+    [0xfece, {length: 2}], // DEC DH
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1304,6 +1310,8 @@ export class I80386DXBootCPU {
             const top = cx >>> 8;
             const left = cx & 0xff;
             const clear = ax === 0x0600 && top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
+            const scrollPage = functionNumber === 0x06 && (ax & 0xff) !== 0 &&
+                cx === 0 && bottom >= TEXT_ROWS - 1 && right >= TEXT_COLUMNS - 1;
             const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
             const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
             const glyph = ax & 0xff;
@@ -1311,7 +1319,7 @@ export class I80386DXBootCPU {
                 (cx === 0 || (glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xc4 || glyph === 0xdb);
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x01 ||
-                cursor || readCursor || clear || readCell || writeCell || defaultFont);
+                cursor || readCursor || clear || scrollPage || readCell || writeCell || defaultFont);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;

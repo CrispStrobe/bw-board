@@ -3450,3 +3450,44 @@ for (const netBackend of ['reference', 'compiled']) {
             [0x503, 0x504, 0x503, 0x503, 0x503]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: VASK calculates prompt offsets and reads the selected byte`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov bx,03feh
+            mov dx,0503h
+            db 00h,0f7h         ; ADD BH, DH
+            db 00h,0d3h         ; ADD BL, DL
+            jnc failed
+            cmp bx,0801h
+            jne failed
+            stc
+            db 0feh,0ceh        ; DEC DH
+            jnc failed
+            cmp dx,0403h
+            jne failed
+            mov ax,0
+            db 28h,0d8h         ; SUB AL, BL
+            jnc failed
+            cmp ax,00ffh
+            jne failed
+            mov di,0503h
+            mov al,'Y'
+            mov [0503h],al
+            db 8ah,15h          ; MOV DL, [DI]
+            cmp dx,0459h
+            jne failed
+            mov al,93h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x93]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').map(({address}) => address),
+            [0x503]);
+    });
+}

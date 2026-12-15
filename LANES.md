@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS welcome prompt — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-welcome-prompt`. Base: `c6ecaf70`.
+The serial BIOS scrolls page zero and fills the exposed rows with the
+requested text attribute. Staged replays cover the English welcome
+scroll and the translated `VASK` prompt receiving serial input after
+a wired timer interrupt.
+
 ## Wired 386DX FreeDOS welcome screen — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-welcome`. Base: `1dddee9e`.

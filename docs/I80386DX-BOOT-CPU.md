@@ -1575,3 +1575,25 @@ at offset `05CBh` after the utility read the English translation file.
 At 49,152 phases, video SRAM held all 80 character and attribute pairs,
 COM1 had emitted the line, and the guest had requested DOS termination
 with AX=`4C00h`. The replay captured AL at the interrupt handler.
+
+## FreeDOS welcome scroll and confirmation prompt
+
+The serial BIOS handles nonzero INT 10h AH=06h counts for the full
+80-by-25 page. The ROM moves character and attribute pairs forward
+from the source rows, fills the exposed rows with spaces using BH,
+and preserves the cursor. Counts above 25 clear the page. COM1 emits
+the corresponding scroll-up sequence using the requested color.
+[BIOS scroll-up service](https://fd.lod.bz/rbil/interrup/video/1006.html).
+[Terminal scroll-up control](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+Staged replays start after the English text has been read from the
+FreeDOS 1.4 language file. `VECHO` starts with its cursor on the bottom
+row, scrolls the page twice, and reaches DOS termination with status 0.
+`VASK` paints `[Y,N]?` and waits with interrupts enabled. The replay
+uses the guest's idle path, a wired PIT/PIC interrupt, and bytes
+delivered through COM1 to the BIOS keyboard. Typing Y and Enter
+returns status 1. Typing N and Enter returns status 2. The replay's
+DOS interrupt handlers leave the idle request to the utility's HLT
+fallback, capture its exit status, and forward character output to
+the serial BIOS. A cold boot through the confirmation prompt
+remains unverified.
