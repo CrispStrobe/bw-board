@@ -592,6 +592,96 @@ for (const netBackend of ['reference', 'compiled']) {
             [0x1603, 0x1604, 0x1603, 0x1604]);
     });
 
+    test(`${netBackend}: DOS record stores honor ES and a split word`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov si,0603h
+            mov cx,5a34h
+            mov di,0789h
+            db 26h,89h,4ch,0
+            db 26h,8ch,44h,2
+            db 26h,88h,4ch,5
+            db 26h,0c6h,44h,6,0a1h
+            db 26h,89h,7ch,7
+            db 8dh,9ch,3,0fdh
+            db 26h,89h,1ch
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x1603, 0x1604, 0x1605, 0x1606, 0x1608, 0x1609, 0x160a, 0x160b].map(f.readRam),
+            [6, 3, 0, 1, 0x34, 0xa1, 0x89, 7]);
+        assert.equal(f.completed.some(cycle => cycle.kind === 'memory-read'), false);
+    });
+
+    test(`${netBackend}: DOS byte updates use ES and leave carry set across INC`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov bx,0603h
+            db 26h,0c6h,06h,3,6,0ffh
+            db 26h,0c6h,06h,4,6,0ffh
+            mov cl,1
+            db 26h,0,0fh
+            db 26h,0feh,47h,1
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x1603, 0x1604].map(f.readRam), [0, 0]);
+        assert.equal(f.snapshot().eflags & 0x41, 0x41);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-')).slice(2)
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x1603, 1], ['memory-write', 0x1603, 1],
+            ['memory-read', 0x1604, 1], ['memory-write', 0x1604, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS masks an ES flag byte and loads a split DS:SI record pointer`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov si,0600h
+            db 26h,0c6h,06h,1,6,0ffh
+            db 26h,80h,64h,1,0feh
+            db 26h,0c6h,06h,0,7,0a5h
+            mov ax,0700h
+            mov [0603h],ax
+            mov ax,0100h
+            mov [0605h],ax
+            mov bx,0603h
+            db 0c5h,37h
+            mov al,[0700h]
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.readRam(0x1601), 0xfe);
+        assert.deepEqual(f.output, [0xa5]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1601, 1], [0x603, 1], [0x604, 3], [0x1700, 1]]);
+    });
+
+    test(`${netBackend}: DOS loads a split ES:DI pointer before reading fields in the pointed segment`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0700h
+            mov [0603h],ax
+            mov ax,0100h
+            mov [0605h],ax
+            db 0c4h,3eh,3,6
+            db 26h,0c6h,06h,0ah,7,5ah
+            db 26h,8ah,45h,0ah
+            out 80h,al
+            mov dx,9900h
+            db 26h,8ah,16h,0ah,7
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.equal(f.snapshot().edx & 0xffff, 0x995a);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 3], [0x170a, 1], [0x170a, 1]]);
+    });
+
     test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0ffffh
