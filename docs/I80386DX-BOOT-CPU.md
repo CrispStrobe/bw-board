@@ -699,8 +699,13 @@ The built-in floppy BIOS installs a serial teletype when the board has
 to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
 and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
-The service covers the teletype call. Screen pages, video modes and
-keyboard services are outside the current firmware subset.
+The video subset covers the teletype call. The same COM1 configuration
+provides character input for INT 16h. AH=00h waits for a byte. AH=01h
+sets ZF when no byte is ready and otherwise returns the pending byte
+without consuming it. Both calls return the character in AL and zero
+in AH because COM1 carries characters. Supply bytes through the
+board's `serialIn(byte)` entry point. The raw-image CLI has bounded
+execution and reports transmitted bytes.
 
 After relocation, the wired adapter handles the loader's BP-relative
 stack locals, sector arithmetic, and far pointer loads. It uses the
@@ -728,3 +733,7 @@ the compiled raw CLI shows `.` on COM1 and 1,369 DMA bytes with the
 second directory transfer still in progress. This probe uses an
 unpacked image supplied at runtime.
 [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+
+With the earlier page-zero BIOS, FreeDOS printed `.Error!` and waited for
+keyboard input. An Enter byte supplied to COM1 advanced from that wait
+at `1FE0:7D59` to INT 19h at `1FE0:7D5B`.

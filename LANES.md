@@ -7,6 +7,16 @@ transfers, carry propagation, and retirement after READY#.
 The FreeDOS 1.4 probe has started the second root-directory sector
 with DMA page 2 still selected when the 30,000-phase budget ends.
 
+## Wired 386DX serial BIOS keyboard — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-keyboard`. Base: `dfc5eb4e`.
+The floppy BIOS routes INT 16h AH=00h and AH=01h through the wired COM1
+receiver. A single buffered byte supports repeated peeks and a later read.
+Both solvers exercise a relocated stack, status flags, and registers.
+With the earlier page-zero disk BIOS, FreeDOS 1.4 waits for keyboard input after its disk
+read error. Injecting Enter returns from INT 16h and reaches its unsupported
+INT 19h reboot call at `1FE0:7D5B`. The Brickwright pin is unchanged.
+
 ## Wired 386DX disk BIOS DMA pages — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-dma-pages`. Base: `c4a0a28b`.

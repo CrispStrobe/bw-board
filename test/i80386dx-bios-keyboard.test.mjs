@@ -1,0 +1,121 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+
+function boot(netBackend, source, com1 = true) {
+    const media = createI80386DXFloppyBootImage();
+    media.floppyImage.set(assembleRaw(source, 0x7c00));
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend, floppy: true, floppyBIOS: true, com1,
+        atDMA: true, interrupts: true, pic: true, ...media
+    });
+    board.stepPhase({reset: true});
+    return board;
+}
+
+function runToPost(board, marker) {
+    let received = 0;
+    for (let phase = 0; phase < 12000; phase++) {
+        const cycle = board.stepPhase();
+        if (cycle?.kind === 'io-read' && cycle.address === 0x3f8) received++;
+        if (cycle?.kind === 'io-write' && cycle.address === 0x80) {
+            assert.equal(board.snapshot().postByte, marker);
+            return received;
+        }
+    }
+    assert.fail(`POST marker ${marker.toString(16)} did not appear`);
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: BIOS polls, peeks and consumes a key through COM1 on a relocated stack`, () => {
+        const board = boot(backend, `
+            mov ax,0200h
+            mov ss,ax
+            mov ds,ax
+            mov sp,0605h
+            mov bp,0160h
+            mov al,0a5h
+            mov [0400h],al
+            mov dx,4567h
+            mov ax,0100h
+            stc
+            int 16h
+            jnz failed
+            jnc failed
+            mov al,1
+            out 80h,al
+            mov ax,0100h
+            int 16h
+            jz failed
+            cmp ax,41h
+            jne failed
+            mov ax,0100h
+            int 16h
+            jz failed
+            cmp ax,41h
+            jne failed
+            mov ax,0
+            stc
+            int 16h
+            jnc failed
+            cmp ax,41h
+            jne failed
+            mov ax,0100h
+            int 16h
+            jnz failed
+            mov al,[0400h]
+            cmp al,0a5h
+            jne failed
+            mov ax,dx
+            cmp ax,4567h
+            jne failed
+            mov al,0d6h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        assert.equal(runToPost(board, 1), 0);
+        assert.equal(board.serialIn(0x41), true);
+        assert.equal(runToPost(board, 0xd6), 1);
+        const {cpu} = board.runPhases(120);
+        assert.equal(cpu.status, 'halted');
+        assert.equal(cpu.sp, 0x0605);
+        assert.equal(cpu.softwareInterruptCount, 5);
+        assert.deepEqual(board.drainSerial(), []);
+    });
+}
+
+test('compiled: a blocking read waits for a new byte and accepts NUL', () => {
+    const board = boot('compiled', `
+        mov al,1
+        out 80h,al
+        mov ax,0
+        int 16h
+        cmp ax,0
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    runToPost(board, 1);
+    const waiting = board.runPhases(400);
+    assert.equal(waiting.postByte, 1);
+    assert.equal(waiting.cpu.softwareInterruptCount, 1);
+    assert.equal(waiting.cpu.cs, 0xf000);
+    assert.equal(board.serialIn(0), true);
+    assert.equal(board.runPhases(800).postByte, 0xd6);
+});
+
+test('compiled: without COM1 the machine refuses the serial keyboard interrupt', () => {
+    const board = boot('compiled', 'mov ax,0\nint 16h', false);
+    assert.throws(() => board.runPhases(12000), /UNSUPPORTED_BOOT_OPCODE: INT 16h/);
+    assert.equal(board.serialIn(0x41), false);
+});

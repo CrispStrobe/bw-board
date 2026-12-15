@@ -1,0 +1,59 @@
+import {assembleRaw} from '../i8086-asm.js';
+
+export const WIRED_KEYBOARD_ENTRY = 0xa00;
+export const WIRED_KEYBOARD_PENDING = 0x550;
+const KEYBOARD_BYTE = WIRED_KEYBOARD_PENDING + 1;
+
+// COM1 supplies characters. A pending byte allows AH=01h to peek without
+// changing what a following AH=00h returns.
+export function assembleWiredKeyboard() {
+    return assembleRaw(`
+        push bp
+        mov bp,sp
+        push dx
+        push ds
+        push ax
+        mov ax,0
+        mov ds,ax
+        pop ax
+        mov al,[${WIRED_KEYBOARD_PENDING}]
+        cmp al,0
+        jne buffered
+        mov dx,03fdh
+    wait_rx:
+        in al,dx
+        test al,1
+        jnz receive
+        cmp ah,0
+        je wait_rx
+        mov ax,[bp+6]
+        or al,40h
+        mov [bp+6],ax
+        mov ax,0
+        jmp done
+    receive:
+        mov dx,03f8h
+        in al,dx
+        mov [${KEYBOARD_BYTE}],al
+    buffered:
+        cmp ah,0
+        je consume
+        mov al,1
+        mov [${WIRED_KEYBOARD_PENDING}],al
+        mov ax,[bp+6]
+        and al,0bfh
+        mov [bp+6],ax
+        jmp return_byte
+    consume:
+        mov al,0
+        mov [${WIRED_KEYBOARD_PENDING}],al
+    return_byte:
+        mov al,[${KEYBOARD_BYTE}]
+        xor ah,ah
+    done:
+        pop ds
+        pop dx
+        pop bp
+        iret
+    `, WIRED_KEYBOARD_ENTRY);
+}
