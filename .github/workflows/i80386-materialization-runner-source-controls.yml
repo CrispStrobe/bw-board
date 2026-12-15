@@ -1,7 +1,7 @@
 name: i80386 materialization runner manufactured Python controls
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/pr-backlog-current-source.py
       - test/pr-backlog-current-source.test.py
@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   materialization-runner-source-controls:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1
+    if: "${{ (github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

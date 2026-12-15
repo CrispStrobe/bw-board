@@ -16,7 +16,7 @@ concurrency:
 jobs:
   # Distinct V3 actual route; one event still requires external admission.
   ring3-same-job-actual-v3:
-    if: ${{ false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v3' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v3' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -232,7 +232,7 @@ jobs:
             build/i80386-ring3-int-iret-runtime/controller.runtime.json
   # Distinct V2 actual route; one event still requires external admission.
   ring3-same-job-actual-v2:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v2' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v2' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -448,7 +448,7 @@ jobs:
             build/i80386-ring3-int-iret-runtime/controller.runtime.json
   # Distinct selected-only actual route: two serial services, one staged Node copy.
   ring3-same-job-actual-v1:
-    if: ${{ false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-same-job-actual-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -664,7 +664,7 @@ jobs:
             build/i80386-ring3-int-iret-runtime/controller.runtime.json
   # Distinct data-only host observation; one-shot metadata event unselected.
   host-baseline-v1:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-host-baseline-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-host-baseline-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -758,7 +758,7 @@ jobs:
           retention-days: 1
 
   setup-runtime-inventory-v9:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v9' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v9' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -867,7 +867,7 @@ jobs:
           retention-days: 1
 
   setup-runtime-inventory-v8:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v8' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v8' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -976,7 +976,7 @@ jobs:
           retention-days: 1
 
   setup-runtime-inventory-v7:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v7' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v7' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1085,7 +1085,7 @@ jobs:
           retention-days: 1
 
   setup-runtime-inventory-v6:
-    if: ${{ github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v6' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v6' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1194,7 +1194,7 @@ jobs:
           retention-days: 1
 
   controls:
-    if: github.event.action != 'labeled'
+    if: "${{ (github.event.action != 'labeled') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -1245,7 +1245,7 @@ jobs:
   # Closed V8 source path only. BOTH this literal guard and the source guard
   # require separate runtime/source/event review before one official run.
   actual:
-    if: ${{ false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-int-iret-actual' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: "${{ (false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-int-iret-actual' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1305,7 +1305,7 @@ jobs:
   # Independent candidate inventory only. No automatic runtime approval,
   # resource setup, fallback installation or guest execution.
   runtime-inventory:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-runtime-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-runtime-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1346,7 +1346,7 @@ jobs:
   # observation refuses at the unconnected full-runtime boundary. Both source
   # guards and this literal guard need separate source/event admission.
   node-stage-inventory:
-    if: ${{ false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-node-stage-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: "${{ (false && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-node-stage-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1402,7 +1402,7 @@ jobs:
   # Separately versioned metadata candidate only, never actual approval.
   # Metadata source enabled; each event still requires separate admission.
   staged-runtime-inventory:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-staged-runtime-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-staged-runtime-inventory' && github.actor == 'CrispStrobe' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1459,7 +1459,7 @@ jobs:
   # does not authorize an event without payload, policy and one-shot review.
   # Enabled metadata route still requires its distinct externally admitted event.
   setup-runtime-inventory:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1550,7 +1550,7 @@ jobs:
 
   # Explicit repaired metadata route; requires a separately admitted v5 event.
   setup-runtime-inventory-v5:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v5' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-setup-runtime-inventory-v5' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1649,7 +1649,7 @@ jobs:
 
   # Separate read-only diagnosis of the consumed v5 preflight refusal.
   image-env-diagnostic-v1:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-image-env-diagnostic-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-ring3-image-env-diagnostic-v1' && github.actor == 'CrispStrobe' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

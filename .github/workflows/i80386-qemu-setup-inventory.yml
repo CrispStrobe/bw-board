@@ -2,10 +2,13 @@ name: Selected QEMU setup-input inventory
 
 on:
   push:
+    branches: [master]
+    tags: ['**']
     paths:
       - 'scripts/i80386-qemu-setup-inventory/**'
       - '.github/workflows/i80386-qemu-setup-inventory.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/i80386-qemu-setup-inventory/**'
       - '.github/workflows/i80386-qemu-setup-inventory.yml'
@@ -34,7 +37,7 @@ concurrency:
 
 jobs:
   controls:
-    if: ${{ github.event_name != 'workflow_dispatch' }}
+    if: "${{ (github.event_name != 'workflow_dispatch') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -47,12 +50,7 @@ jobs:
         run: /usr/bin/python3 -I -S -B scripts/i80386-qemu-setup-inventory/controls.py
 
   qemu-setup-inventory:
-    if: >-
-      ${{ true && github.event_name == 'workflow_dispatch' &&
-          github.repository == 'CrispStrobe/bw-board' &&
-          github.actor == 'CrispStrobe' && github.run_attempt == 1 &&
-          github.event.repository.fork == false &&
-          inputs.expected_head == github.sha }}
+    if: "${{ (true && github.event_name == 'workflow_dispatch' && github.repository == 'CrispStrobe/bw-board' && github.actor == 'CrispStrobe' && github.run_attempt == 1 && github.event.repository.fork == false && inputs.expected_head == github.sha) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

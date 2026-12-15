@@ -2,7 +2,7 @@ name: direct V8 nursery four-case support staging correction
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       - scripts/pr-backlog-current-source.py
       - test/pr-backlog-current-source.test.py
@@ -18,10 +18,7 @@ concurrency:
 
 jobs:
   mock-controls:
-    if: >-
-      github.event.action != 'labeled' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.run_attempt == 1
+    if: "${{ (github.event.action != 'labeled' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -75,11 +72,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   nursery-support:
-    if: >-
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'xv6-js-v8-nursery-support-staging-correction' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.run_attempt == 1
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'xv6-js-v8-nursery-support-staging-correction' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
