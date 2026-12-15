@@ -63,11 +63,13 @@ const FORMS = new Map([
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31db, {length: 2}], // XOR BX, BX
     [0x31c0, {length: 2}], // XOR AX, AX
+    [0x31c8, {length: 2}], // XOR AX, CX
     [0x31c9, {length: 2}], // XOR CX, CX
     [0x31ff, {length: 2}], // XOR DI, DI
     [0x3c, {length: 2}], // CMP AL, imm8
     [0x80fa, {length: 3}], // CMP DL, imm8
     [0x80fc, {length: 3}], // CMP AH, imm8
+    [0x80f9, {length: 3}], // CMP CL, imm8
     [0x803d, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'di'}], // CMP byte [DI], imm8
     [0x46, {length: 1}], // INC SI
     [0x49, {length: 1}], // DEC CX
@@ -175,6 +177,7 @@ const FORMS = new Map([
     [0x8b2e, {length: 4, kind: 'memory-read', width: 2}], // MOV BP, [disp16]
     [0x892e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], BP
     [0x8946, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}],
+    [0x8944, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV [SI+disp8], AX
     [0x895e, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV [BP+disp8], BX
     [0x8956, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}],
     [0x8976, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}],
@@ -319,10 +322,12 @@ const FORMS = new Map([
     [0x896f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], BP
     [0x8947, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], AX
     [0x8957, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], DX
+    [0x895f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], BX
     [0x8917, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], DX
     [0x894f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], CX
     [0xc606, {length: 5, kind: 'memory-write', width: 1, immediateBytes: 1}], // MOV byte [disp16], imm8
     [0xc607, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV byte [BX], imm8
+    [0xc647, {length: 4, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV byte [BX+disp8], imm8
     [0xc687, {length: 5, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV byte [BX+disp16], imm8
     [0x8887, {length: 4, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV [BX+disp16], AL
     [0xc707, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV word [BX], imm16
@@ -367,14 +372,18 @@ const FORMS = new Map([
     [0x30c0, {length: 2}], // XOR AL, AL
     [0x8846, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], AL
     [0x8a47, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV AL, [BX+disp8]
+    [0x8ab4, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 2}], // MOV DH, [SI+disp16]
+    [0x8a94, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 2}], // MOV DL, [SI+disp16]
     [0xff76, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, stack: 'push'}], // PUSH word [BP+disp8]
     [0x2946, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SUB [BP+disp8], AX
     [0xf646, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1}], // TEST byte [BP+disp8], imm8
+    [0xf606, {length: 5, kind: 'memory-read', width: 1, immediateBytes: 1}], // TEST byte [disp16], imm8
     [0x83f9, {length: 3}], // CMP CX, imm8
     [0x85d2, {length: 2}], // TEST DX, DX
     [0x85c9, {length: 2}], // TEST CX, CX
     [0x7d, {length: 2}], // JGE rel8
     [0x39da, {length: 2}], // CMP DX, BX
+    [0x39c2, {length: 2}], // CMP DX, AX
     [0x39f7, {length: 2}], // CMP DI, SI
     [0x89d7, {length: 2}], // MOV DI, DX
     [0x89d3, {length: 2}], // MOV BX, DX
@@ -395,6 +404,7 @@ const FORMS = new Map([
     // FreeDOS BIOS equipment, device initialization and DOS interrupt dispatch.
     [0x8edb, {length: 2}], // MOV DS, BX
     [0xff64, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // JMP [SI+disp8]
+    [0xffa7, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // JMP [BX+disp16]
     [0x83e3, {length: 3}], // AND BX, imm8
     [0x8b44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // mov ax,[si+0x6]
     [0x891e, {length: 4, kind: 'memory-write', width: 2}], // mov [0x209],bx
@@ -419,6 +429,7 @@ const FORMS = new Map([
     [0xc476, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // les si,word [bp+0xa]
     [0x8844, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'si', indexDisplacement: 1}], // mov [si+0xd],al
     [0x8ed2, {length: 2}], // mov ss,dx
+    [0x8ed6, {length: 2}], // MOV SS, SI
     [0x89c4, {length: 2}], // mov sp,ax
     [0x8ec2, {length: 2}], // mov es,dx
     [0xd1e7, {length: 2}], // shl di,1
@@ -432,6 +443,7 @@ const FORMS = new Map([
     [0x8cd6, {length: 2}], // MOV SI, SS
     [0x8c16, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], SS
     [0xfe06, {length: 4, kind: 'memory-read', width: 1, writeBack: true}], // INC byte [disp16]
+    [0xfe0e, {length: 4, kind: 'memory-read', width: 1, writeBack: true}], // DEC byte [disp16]
     [0x08e4, {length: 2}], // OR AH, AH
     [0x89cc, {length: 2}], // MOV SP, CX
     [0x8e06, {length: 4, kind: 'memory-read', width: 2}], // MOV ES, [disp16]
@@ -440,6 +452,15 @@ const FORMS = new Map([
     [0x8816, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], DL
     [0x08c0, {length: 2}], // OR AL, AL
     [0x0226, {length: 4, kind: 'memory-read', width: 1}], // ADD AH, [disp16]
+    [0x30f6, {length: 2}], // XOR DH, DH
+    [0x8b0f, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx'}], // MOV CX, [BX]
+    [0x8876, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], DH
+    [0x81f9, {length: 4}], // CMP CX, imm16
+    [0x81fa, {length: 4}], // CMP DX, imm16
+    [0x01c2, {length: 2}], // ADD DX, AX
+    [0xd3f8, {length: 2}], // SAR AX, CL
+    [0x893e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DI
+    [0x837c, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // CMP word [SI+disp8], imm8
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -469,6 +490,7 @@ export class I80386DXBootCPU {
     #writeOperand = null;
     #interrupts;
     #serialTeletype;
+    #floppyBIOS;
     #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
@@ -478,9 +500,10 @@ export class I80386DXBootCPU {
     #softwareInterruptCount = 0;
     #lastVector = null;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false} = {}) {
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
+        this.#floppyBIOS = floppyBIOS;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
         this.#bus = new I80386DXBus({enabled, hold});
@@ -737,7 +760,9 @@ export class I80386DXBootCPU {
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;
             const guestInterrupt = isDOSInterrupt(vector);
-            if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !(this.#serialTeletype && (teletype || keyboard || serialInit))) {
+            const rtcQuery = this.#floppyBIOS && vector === 0x1a && (functionNumber === 0x02 || functionNumber === 0x04);
+            if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !rtcQuery &&
+                !(this.#serialTeletype && (teletype || keyboard || serialInit))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }

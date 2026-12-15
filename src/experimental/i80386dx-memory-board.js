@@ -29,6 +29,7 @@ const SRAM_BANK_BYTES = 0x20000;
 export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
 const WIRED_MEMORY_SIZE_ENTRY = 0x220;
 const WIRED_EQUIPMENT_ENTRY = 0x230;
+const WIRED_RTC_UNAVAILABLE_ENTRY = 0x240;
 const BIOS_EQUIPMENT_WORD = 0x410;
 const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
@@ -269,6 +270,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
+            0x66, 0xb8, WIRED_RTC_UNAVAILABLE_ENTRY & 0xff, WIRED_RTC_UNAVAILABLE_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah RTC queries report unavailable
             0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
             ...(diskette ? [
                 0x66, 0xb8, WIRED_DISKETTE_PARAMETERS & 0xff, WIRED_DISKETTE_PARAMETERS >>> 8, 0x00, 0xf0,
@@ -282,6 +285,11 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     if (int13) {
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
+        rom.set([
+            0x55, 0x89, 0xe5,                   // PUSH BP / MOV BP, SP
+            0x80, 0x4e, 0x06, 0x01,             // Set carry in the caller's saved FLAGS.
+            0x31, 0xc9, 0x31, 0xd2, 0x5d, 0xcf  // Clear CX and DX, restore BP and IRET.
+        ], WIRED_RTC_UNAVAILABLE_ENTRY);
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
@@ -582,7 +590,7 @@ export function createI80386DXMemoryBoard({
             ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');

@@ -1,3 +1,12 @@
+## Wired 386DX FreeDOS device setup and clock discovery — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-device`. Base: `550d9b9d`.
+The original FreeDOS 1.4 checkpoint now runs through device setup and
+uses the BIOS RTC error path for time and date. It reached the legacy
+BIOS tick-count request after 21,162 phases on the compiled board.
+Both solvers cover the newly admitted device operations and the two
+RTC queries. A DOS prompt remains unverified.
+
 ## Wired 386DX FreeDOS device-driver call — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-driver-call`. Base: `447fe27a`.

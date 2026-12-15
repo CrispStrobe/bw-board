@@ -519,6 +519,90 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.output, [0x50, 0x43, 0x4e]);
     });
 
+    test(`${netBackend}: DOS device flags are tested and decremented in the selected segment`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov al,80h
+            mov [0503h],al
+            db 26h,0c6h,06h,3,5,0
+            stc
+            db 26h,0feh,0eh,3,5
+            jnc failed
+            db 0f6h,06h,3,5,1
+            jnz failed
+            db 26h,0f6h,06h,3,5,80h
+            jz failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x503, 0x1503].map(f.readRam), [0x80, 0xff]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x1503, 0x503, 0x1503]);
+    });
+
+    test(`${netBackend}: DOS drive dispatch jumps through a CS-relative pointer`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov cl,3
+            db 80h,0f9h,3
+            jne failed
+            mov ax,3842h
+            mov dx,3842h
+            db 39h,0c2h
+            jne failed
+            mov bx,20h
+            db 2eh,0ffh,0a7h
+            dw dispatch-20h
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        handler:
+            mov al,42h
+            out 80h,al
+            hlt
+        dispatch:
+            dw handler
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x42]);
+        assert.ok(f.completed.some(cycle => cycle.kind === 'memory-read' && cycle.address >= 0xf0000));
+    });
+
+    test(`${netBackend}: DOS drive records use indexed ES fields and a relocated stack`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov si,0100h
+            db 8eh,0d6h
+            mov sp,0701h
+            mov ax,0200h
+            mov es,ax
+            mov ax,125ah
+            mov cx,1200h
+            db 31h,0c8h
+            push ax
+            mov si,0600h
+            db 26h,89h,44h,0eh
+            mov bx,0608h
+            db 26h,89h,5fh,8
+            db 26h,0c6h,47h,5,9ah
+            db 26h,8ah,0b4h,0dh,0
+            db 26h,8ah,94h,0eh,0
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x260d, 0x260e, 0x260f, 0x2610, 0x2611].map(f.readRam),
+            [0x9a, 0x5a, 0, 8, 6]);
+        assert.deepEqual([0x16ff, 0x1700].map(f.readRam), [0x5a, 0]);
+        assert.equal(f.snapshot().edx & 0xffff, 0x9a5a);
+    });
+
     test(`${netBackend}: an indexed PUSH reads DS and retires after both SS writes`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0100h

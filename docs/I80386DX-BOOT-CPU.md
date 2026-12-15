@@ -968,3 +968,22 @@ Two later checkpoints exercised the DOS driver's indirect dispatch
 and the extended keyboard poll. The compiled board returned from
 INT 16h AH=11h to the kernel and stopped at `8F59:1D9C` on an
 unsupported absolute-memory TEST instruction.
+
+## Device setup and clock discovery
+
+Device initialization now uses the wired adapter for absolute memory
+tests and byte updates, indexed drive records, and CS-relative
+dispatch tables. The adapter honors the selected segment before
+requesting a transfer. Both solvers exercise the byte tests, split
+stack access, and indirect branch used by this stage.
+
+The floppy BIOS reports an unavailable RTC through INT 1Ah AH=02h
+and AH=04h. Its ROM handler sets carry in the caller's saved flags
+and clears CX and DX, so the guest can follow its clock fallback.
+[RTC time service](https://fd.lod.bz/rbil/interrup/bios/1a02.html).
+[RTC date service](https://fd.lod.bz/rbil/interrup/bios/1a04.html).
+
+A staged checkpoint from the original FreeDOS 1.4 floppy at
+`8F59:1D9C` advanced through the device tests and both clock queries
+over 21,162 compiled board phases. It next reached INT 1Ah AH=00h
+at `8F59:A3C8`, where FreeDOS requests the BIOS time-of-day tick count.

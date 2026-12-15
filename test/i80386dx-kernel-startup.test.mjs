@@ -435,6 +435,50 @@ for (const netBackend of ['reference', 'compiled']) {
 }
 
 for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: BIOS RTC queries return carry when the board has no clock`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov ds,ax
+            mov sp,0705h
+            mov bp,0102h
+            mov cx,1234h
+            mov dx,5678h
+            mov ax,0200h
+            test ax,8000h
+            int 1ah
+            jnc failed
+            cmp ax,0200h
+            jne failed
+            db 81h,0f9h,0,0
+            jne failed
+            db 81h,0fah,0,0
+            jne failed
+            mov ax,0400h
+            test ax,8000h
+            int 1ah
+            jnc failed
+            db 89h,46h,0
+            mov ax,[0102h]
+            cmp ax,0400h
+            jne failed
+            mov al,0e1h
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `, {ramKiB: 64});
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe1);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.cpu.softwareInterruptCount, 2);
+    });
+
     test(`${netBackend}: INT 14h programs the wired UART and refuses an absent port`, () => {
         const board = bootFloppy(netBackend, `
             xor dx,dx
