@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
-import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 function readRAM(board, start, length) {
     const chips = new Map();
@@ -228,7 +228,7 @@ for (const netBackend of ['reference', 'compiled']) {
 }
 
 for (const netBackend of ['reference', 'compiled']) {
-    test(`${netBackend}: guest-installed INT 29h nests the BIOS teletype over wired vectors`, () => {
+    test(`${netBackend}: guest INT 29h nests BIOS teletype and guest INT 21h reaches its installed handler`, () => {
         const board = bootFloppy(netBackend, `
             mov ax,0140h
             mov ss,ax
@@ -254,6 +254,17 @@ for (const netBackend of ['reference', 'compiled']) {
             jnc failed
             cmp al,41h
             jne failed
+            mov bx,0084h
+            db 26h,0c7h,07h        ; MOV word ES:[BX], dosHandler
+            dw dosHandler
+            db 26h,0c7h,47h,02h   ; MOV word ES:[BX+2], 0
+            dw 0
+            mov ax,5000h
+            mov bx,1234h
+            int 21h
+            mov ax,[0700h]
+            cmp ax,1234h
+            jne failed
             mov al,0dbh
             out 80h,al
             hlt
@@ -267,11 +278,14 @@ for (const netBackend of ['reference', 'compiled']) {
             int 10h
             pop ax
             iret
+        dosHandler:
+            db 89h,1eh,00h,07h    ; MOV [0700h], BX
+            iret
         `, {com1: true});
         const result = board.runPhases(24000);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.sp, 0x0705);
-        assert.equal(result.cpu.softwareInterruptCount, 2);
+        assert.equal(result.cpu.softwareInterruptCount, 3);
         assert.equal(result.postByte, 0xdb);
         assert.deepEqual(board.drainSerial(), [0x41]);
         assert.equal(readRAM(board, 0x603, 1)[0], 0x41);
@@ -326,5 +340,161 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(board.snapshot().cpu.sp, 0x0705);
         assert.equal(board.snapshot().cpu.softwareInterruptCount, undefined);
         assert.deepEqual([...readRAM(board, 0x1aff, 6)], [0, 0, 0, 0, 0, 0]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    for (const com1 of [false, true]) {
+        test(`${netBackend}: INT 11h reports the wired floppy and UART equipment, COM1=${com1}`, () => {
+            const board = bootFloppy(netBackend, `
+                mov ax,0140h
+                mov ss,ax
+                mov sp,0705h
+                mov ds,ax
+                mov al,5ah
+                mov [0410h],al
+                stc
+                int 11h
+                jnc failed
+                cmp ax,${com1 ? 0x201 : 1}
+                jne failed
+                mov al,[0410h]
+                cmp al,5ah
+                jne failed
+
+                xor ax,ax
+                mov ds,ax
+                mov ax,0a501h
+                mov [0410h],ax
+                int 11h
+                cmp ax,0a501h
+                jne failed
+                mov ax,[0400h]
+                cmp ax,${com1 ? 0x3f8 : 0}
+                jne failed
+                mov al,0dch
+                out 80h,al
+                hlt
+            failed:
+                mov al,0ffh
+                out 80h,al
+                hlt
+            `, {com1});
+            const result = board.runPhases(24000);
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.cpu.sp, 0x0705);
+            assert.equal(result.cpu.softwareInterruptCount, 2);
+            assert.equal(result.postByte, 0xdc);
+        });
+    }
+
+    test(`${netBackend}: BIOS wrapper can move split memory operands through the stack and retire RET imm16`, () => {
+        const rom = createI80386DXBootROM();
+        rom.set(assembleRaw(`
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            mov ax,0200h
+            mov ds,ax
+            mov bx,0001h
+            mov ax,0a55ah
+            push ax
+            db 8fh,47h,02h        ; POP word [BX+2] from SS into DS
+            mov ax,[0003h]
+            cmp ax,0a55ah
+            jne failed
+            db 0ffh,77h,02h       ; PUSH word [BX+2] from DS to SS
+            xor ax,ax
+            pop ax
+            cmp ax,0a55ah
+            jne failed
+            mov ax,1234h
+            push ax
+            push ax
+            call clean
+            mov al,0ddh
+            out 80h,al
+            hlt
+        clean:
+            db 0c2h,04h,00h       ; RET 4
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100), 0x100);
+        const board = createI80386DXMemoryBoard({
+            enabled: true, cpuPackage: 'pga132', netBackend, rom, pic: true, interrupts: true
+        });
+        board.stepPhase({reset: true});
+        const result = board.runPhases(1600);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.postByte, 0xdd);
+        assert.deepEqual([...readRAM(board, 0x2003, 2)], [0x5a, 0xa5]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: INT 14h programs the wired UART and refuses an absent port`, () => {
+        const board = bootFloppy(netBackend, `
+            xor dx,dx
+            mov ax,00a3h
+            int 14h
+            test ax,8000h
+            jne failed
+            mov dx,03fbh
+            in al,dx
+            cmp al,03h
+            jne failed
+            mov al,83h
+            out dx,al
+            mov dx,03f8h
+            in al,dx
+            cmp al,48
+            jne failed
+            inc dx
+            in al,dx
+            cmp al,0
+            jne failed
+
+            xor dx,dx
+            mov ax,001ah
+            int 14h
+            test ax,8000h
+            jne failed
+            mov dx,1
+            mov ax,00e3h
+            int 14h
+            cmp ax,8000h
+            jne failed
+            mov dx,03fbh
+            in al,dx
+            cmp al,1ah
+            jne failed
+            mov al,9ah
+            out dx,al
+            mov dx,03f8h
+            in al,dx
+            cmp al,17h
+            jne failed
+            inc dx
+            in al,dx
+            cmp al,04h
+            jne failed
+            mov dx,03fbh
+            mov al,1ah
+            out dx,al
+            mov al,0deh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, {com1: true});
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.softwareInterruptCount, 3);
+        assert.equal(result.postByte, 0xde);
     });
 }

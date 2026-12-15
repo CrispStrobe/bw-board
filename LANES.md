@@ -1,3 +1,12 @@
+## Wired 386DX FreeDOS equipment and serial initialization — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-query`. Base: `48516f2e`.
+The disk BIOS reports the wired equipment through INT 11h. INT 14h
+initializes COM1 over its I/O pins, and the boot adapter dispatches DOS
+software vectors from the wired IVT. FreeDOS reached the indirect far
+CALL to an initial device driver from its equipment-probe checkpoint.
+The DOS prompt and Brickwright integration remain open.
+
 ## Wired 386DX FreeDOS BIOS register thunk — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-inventory`. Base: `22fd72ce`.

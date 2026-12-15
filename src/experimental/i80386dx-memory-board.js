@@ -15,6 +15,7 @@ import {
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
+import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
@@ -27,6 +28,9 @@ const ROM_SIZE = 0x10000;
 const SRAM_BANK_BYTES = 0x20000;
 export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
 const WIRED_MEMORY_SIZE_ENTRY = 0x220;
+const WIRED_EQUIPMENT_ENTRY = 0x230;
+const BIOS_EQUIPMENT_WORD = 0x410;
+const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
 const WIRED_TELETYPE_ENTRY = 0x740;
 const COM1_9600_8N1 = [
@@ -224,13 +228,21 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
+function biosDataWordInterrupt(address) {
+    return [
+        0x1e, 0xb8, 0x00, 0x00, 0x8e, 0xd8, // Save DS and select the BIOS data area.
+        0xa1, address & 0xff, address >>> 8, 0x1f, 0xcf
+    ];
+}
+
 export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
     const memoryKiB = sramBytes >>> 10;
-    const bootstrap = serialTeletype ? 0x800 : 0x100;
-    if (serialTeletype) {
+    const equipment = 0x0001 | (serialTeletype ? 0x0200 : 0); // One floppy drive and optionally one UART.
+    const bootstrap = int13 || serialTeletype ? 0x800 : 0x100;
+    if (bootstrap !== 0x100) {
         const displacement = bootstrap - 0x103;
         rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
     }
@@ -238,16 +250,23 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...(serialTeletype ? [
             0x66, 0xb8, WIRED_TELETYPE_ENTRY & 0xff, WIRED_TELETYPE_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial teletype service
+            0x66, 0xb8, WIRED_SERIAL_INIT_ENTRY & 0xff, WIRED_SERIAL_INIT_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x50, 0x00, // Vector 14h points to the serial initialization service
             0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
             0xb0, 0x00, 0xa2, WIRED_KEYBOARD_PENDING & 0xff, WIRED_KEYBOARD_PENDING >>> 8,
+            0xb8, COM1_BASE & 0xff, COM1_BASE >>> 8, 0xa3, 0x00, 0x04, // BDA COM1 base port
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [
+            0x66, 0xb8, WIRED_EQUIPMENT_ENTRY & 0xff, WIRED_EQUIPMENT_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x44, 0x00,                          // INT 11h equipment query
+            0xb8, equipment & 0xff, equipment >>> 8,
+            0xa3, BIOS_EQUIPMENT_WORD & 0xff, BIOS_EQUIPMENT_WORD >>> 8,
             0x66, 0xb8, WIRED_MEMORY_SIZE_ENTRY & 0xff, WIRED_MEMORY_SIZE_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x48, 0x00,                          // INT 12h reports the BIOS data area value
             0xb8, memoryKiB & 0xff, memoryKiB >>> 8,
-            0xa3, 0x13, 0x04,                                // 0040:0013 conventional memory KiB
+            0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
             0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
@@ -261,10 +280,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     ], bootstrap);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     if (int13) {
-        rom.set([
-            0x1e, 0xb8, 0x00, 0x00, 0x8e, 0xd8, // Save DS and select the BIOS data area
-            0xa1, 0x13, 0x04, 0x1f, 0xcf        // Read the memory word, restore DS, and IRET
-        ], WIRED_MEMORY_SIZE_ENTRY);
+        rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
+        rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
@@ -275,7 +292,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         0x58, 0xba, 0xf8, 0x03, 0xee, // Restore the character and write THR
         0x5a, 0xcf                    // Restore DX and return with the caller's flags
     ], WIRED_TELETYPE_ENTRY);
-    if (serialTeletype) rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
+    if (serialTeletype) {
+        rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
+        rom.set(assembleWiredSerialInit(COM1_BASE), WIRED_SERIAL_INIT_ENTRY);
+    }
     return rom;
 }
 

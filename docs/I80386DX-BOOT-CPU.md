@@ -910,3 +910,31 @@ normal boot. With that checkpoint staged in SRAM, the compiled board
 executed INT 12h through its BIOS ROM, returned through the guest thunk,
 and progressed through early drive setup. It stopped at `8F59:1490`
 after 5,402 phases on the still unsupported `MOV AX, [SI+6]`.
+
+## BIOS equipment and COM1 initialization
+
+INT 11h reads the equipment word at `0040:0010` through wired SRAM.
+The disk BIOS sets the single-floppy bit and includes one serial port
+when COM1 is present. It also records the COM1 base port in the BIOS
+data area. INT 12h uses the same word-reading routine for its separate
+memory-size field. [BIOS equipment word](https://fd.lod.bz/rbil/interrup/bios/11.html).
+
+INT 14h AH=00h accepts a baud and format byte for COM1. Its ROM routine
+sets the UART divisor, line format, interrupt enable and modem control
+registers through I/O cycles, then returns the UART line and modem
+status in AH and AL. Requests for an absent port return AH=80h without
+programming COM1. [Serial initialization service](https://fd.lod.bz/rbil/interrup/io_serial/1400.html).
+
+The FreeDOS BIOS-call wrapper also uses a memory-destination POP and a
+near RET with caller-argument cleanup. The wired adapter checks both
+operands of the POP before issuing reads, then retrieves the stack word
+over SS before writing the resolved destination. Split words still use
+separate physical bus transfers.
+
+For the startup checkpoint beginning at `8F99:AFC9`, the released
+kernel read the equipment, initialized COM1 at 2400 baud, and dispatched
+its own DOS interrupts through the installed vectors. The adapter
+accepts the DOS software interrupt range 20h–3Fh and faults before
+writing a frame if the selected vector is zero. The compiled run
+stopped at the next device-driver handoff, an indirect far CALL at
+`8F99:1498`.
