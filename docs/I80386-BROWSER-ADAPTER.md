@@ -110,3 +110,24 @@ This is a forward-execution API. Existing consumers of
 The worker uses the same interpreter and optional native-block
 dispatcher as the direct functional target. The wired breadboard
 continues to use its phase-level solver.
+
+### Frame-driven sessions
+
+`bw-board/i80386-worker-session.js` combines worker slices for a host frame
+and publishes one update. A 60 Hz host can call `session.pump()` each frame
+without piling up execution requests. The session owns the worker, queues
+keyboard and mouse input in order, and sends only the admitted prefix each
+slice. A queued Pause takes effect after the current slice. Reset drops
+the previous guest's input and display. `stepInstruction()` uses the real
+debugger's one-instruction stop and reports its registers and halt reason.
+
+`node scripts/run-i80386-worker-freedos.mjs /path/to/x86BOOT.img` exercises
+this session with the official FreeDOS 1.4 1440 KiB floppy, the bundled Bochs
+BIOS and VGA BIOS, and a real Node worker. The probe checks the input
+hashes, declines the installer, types `DIR` through the emulated keyboard,
+and requires a directory listing before pausing the guest.
+
+The headless run on macOS reached the A: prompt, listed `KERNEL.SYS` and
+the other floppy entries, and paused with 807,936 bytes free shown on the
+screen. The probe took 95.45 s of host time and 44.56 s of guest virtual
+time, including BIOS boot, the installer dialog and directory output.

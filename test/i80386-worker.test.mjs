@@ -1,29 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MessageChannel, Worker} from 'node:worker_threads';
+import {createNodeI80386Worker} from '../scripts/lib/i80386-worker-node.mjs';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386Target} from '../src/i80386-target.js';
 import {PCAT80386_EXPERIMENTAL} from '../src/experimental/i80386-at-machine.js';
-
-function transport() {
-    const runtime = new URL('../src/i80386-worker-runtime.js', import.meta.url);
-    const {port1, port2} = new MessageChannel();
-    const code = `
-        import {workerData} from 'node:worker_threads';
-        import {attachI80386Worker} from '${runtime}';
-        attachI80386Worker(workerData);
-    `;
-    const thread = new Worker(new URL('data:text/javascript,' + encodeURIComponent(code)), {
-        workerData: port2,
-        transferList: [port2]
-    });
-    const worker = new EventTarget();
-    port1.on('message', data => worker.dispatchEvent(new MessageEvent('message', {data})));
-    thread.on('error', error => worker.dispatchEvent(Object.assign(new Event('error'), {error})));
-    worker.postMessage = data => port1.postMessage(data);
-    worker.terminate = () => { port1.close(); return thread.terminate(); };
-    return worker;
-}
 
 function program() {
     const rom = new Uint8Array(0x10000);
@@ -44,7 +24,7 @@ test('worker owns persistent CPU and RAM, with the same breakpoint and reset sta
     const {target, adapter} = await createI80386Target({});
     adapter.loadBiosRom(rom);
     adapter.machine.reset();
-    const pc = await createI80386Worker(options, {worker: transport()});
+    const pc = await createI80386Worker(options, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     const initial = await pc.snapshot();
     assert.deepEqual(initial.registers, target.regs());
@@ -76,6 +56,13 @@ test('worker owns persistent CPU and RAM, with the same breakpoint and reset sta
     const reset = await pc.reset();
     assert.equal(reset.registers.pc, initial.registers.pc);
     assert.equal(reset.registers.halted, false);
+    await pc.resume();
+    const stepped = await pc.stepInstruction();
+    assert.equal(stepped.status, 'halted');
+    assert.equal(stepped.haltReason.cause, 'step');
+    assert.equal(stepped.registers.pc, 0xf0100);
+    assert.equal(stepped.registers.cpuCycles, reset.registers.cpuCycles + 1);
+
     await assert.rejects(pc.readMemory(0, 4097), /4096/);
     await assert.rejects(pc.advance(10000001), /budget/);
     const pending = pc.snapshot();
@@ -93,7 +80,7 @@ test('worker loads BIOS and floppy media, receives keyboard input and publishes 
     floppy[0] = 0x55;
     const pc = await createI80386Worker({
         nativeBlocks: true, media: {bios, floppy}
-    }, {worker: transport()});
+    }, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.deepEqual([...await pc.readMemory(0xf0100, 7)], [...bios.subarray(0x100, 0x107)]);
     const captured = await pc.captureFloppy();
@@ -111,7 +98,7 @@ test('worker loads BIOS and floppy media, receives keyboard input and publishes 
     assert.ok(!Object.hasOwn(await pc.snapshot(), 'serial'));
     await assert.rejects(createI80386Worker({
         media: {bios, floppy: new Uint8Array(1)}
-    }, {worker: transport()}), /floppy image must be/);
+    }, {worker: createNodeI80386Worker()}), /floppy image must be/);
 });
 
 test('worker validates a batch before injecting and returns the accepted keyboard prefix', async t => {
@@ -121,7 +108,7 @@ test('worker validates a batch before injecting and returns the accepted keyboar
     // then read one more byte after the host retries the remainder.
     bios.set([0xfa, 0xfc, 0xbf, 0x00, 0x05, 0xb9, 0x10, 0x00, 0xe4, 0x60,
         0xaa, 0xe2, 0xfb, 0xe4, 0x60, 0xaa, 0xf4], 0x100);
-    const pc = await createI80386Worker({media: {bios}}, {worker: transport()});
+    const pc = await createI80386Worker({media: {bios}}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.equal(pc.inputCapabilities.keyboard, true);
     const inputs = Array.from({length: 17}, (_, byte) => ({kind: 'key', byte: byte + 1}));
@@ -148,7 +135,7 @@ test('worker delivers a PS/2 pointer packet after the guest enables reporting', 
         0xf4], 0x100);
     const config = {...PCAT80386_EXPERIMENTAL,
         a20: {...PCAT80386_EXPERIMENTAL.a20, mouse: true, inputBusyCycles: 0}};
-    const pc = await createI80386Worker({config, media: {bios}}, {worker: transport()});
+    const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.equal(pc.inputCapabilities.mouse, true);
     assert.equal(await pc.mouseIn({dx: 2, dy: 3, buttons: 1}), false);
@@ -164,12 +151,12 @@ test('worker delivers a PS/2 pointer packet after the guest enables reporting', 
 
 test('aborting worker ownership cancels initialization and an in-flight slice', async () => {
     const start = new AbortController();
-    const initializing = createI80386Worker({}, {worker: transport(), signal: start.signal});
+    const initializing = createI80386Worker({}, {worker: createNodeI80386Worker(), signal: start.signal});
     start.abort(new Error('project changed'));
     await assert.rejects(initializing, /project changed/);
 
     const lifetime = new AbortController();
-    const pc = await createI80386Worker({}, {worker: transport(), signal: lifetime.signal});
+    const pc = await createI80386Worker({}, {worker: createNodeI80386Worker(), signal: lifetime.signal});
     await pc.resume();
     const slicing = pc.advance(10000);
     lifetime.abort(new Error('controller closed'));

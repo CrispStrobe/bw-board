@@ -1,9 +1,8 @@
 import {createI80386Target} from './i80386-target.js';
 import {applyMedia} from './machine-media.js';
+import {I80386_SLICE_NS, I80386_INPUTS_PER_SLICE} from './i80386-worker-protocol.js';
 
-const MAX_BATCH_NS = 10_000_000;
 const MAX_SERIAL_BYTES = 4096;
-const MAX_INPUTS = 64;
 const isByte = byte => Number.isInteger(byte) && byte >= 0 && byte <= 255;
 
 function validInput(event) {
@@ -82,11 +81,11 @@ export function attachI80386Worker(port) {
             droppedSerialBytes = 0;
             break;
         case 'advance': {
-            if (!Number.isSafeInteger(args.budgetNs) || args.budgetNs < 1 || args.budgetNs > MAX_BATCH_NS) {
+            if (!Number.isSafeInteger(args.budgetNs) || args.budgetNs < 1 || args.budgetNs > I80386_SLICE_NS) {
                 throw new RangeError('386 worker requires a simulated budget of 1–10000000 ns');
             }
             const inputs = args.inputs ?? [];
-            if (!Array.isArray(inputs) || inputs.length > MAX_INPUTS ||
+            if (!Array.isArray(inputs) || inputs.length > I80386_INPUTS_PER_SLICE ||
                 Array.from(inputs).some(event => !validInput(event))) {
                 throw new RangeError('386 worker accepts up to 64 valid keyboard or mouse events per slice');
             }
@@ -108,6 +107,15 @@ export function attachI80386Worker(port) {
             return deliverInput(args);
         case 'captureFloppy':
             return adapter.captureFloppy();
+        case 'stepInstruction': {
+            haltReason = null;
+            target.step('insn');
+            // A positive fractional-budget request starts the instruction. A
+            // second call consumes the armed step stop before another retires.
+            target.runFor(1);
+            if (target.state() === 'running') target.runFor(1);
+            break;
+        }
         case 'readMemory':
             if (!Number.isSafeInteger(args.length) || args.length < 1 || args.length > 4096) {
                 throw new RangeError('386 worker reads require 1–4096 bytes');
