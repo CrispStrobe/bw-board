@@ -2317,3 +2317,158 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual([0x15ff, 0x1600, 0x1601, 0x1602].map(f.readRam), [0, 0x40, 0xe0, 7]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS EXEC relocates a word and loads the environment pointer through ES`, () => {
+        const f = fixture({netBackend, phaseBudget: 1400, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov di,0503h
+            mov ax,0fff0h
+            mov es:[di],ax
+            mov ax,20h
+            add es:[di],ax
+            jnc failed
+            mov bx,di
+            inc word ptr es:[bx]
+            jnc failed
+            mov dx,11h
+            db 26h,3bh,57h,00h   ; CMP DX, ES:[BX+disp8]
+            jne failed
+
+            mov ax,0701h
+            mov es:[di+1],ax
+            mov ax,0200h
+            mov es:[di+3],ax
+            les cx,es:[di+1]
+            cmp cx,0701h
+            jne failed
+
+            mov si,0483h
+            mov byte ptr es:[si+80h],2fh
+            mov bx,0502h
+            mov bl,es:[bx]
+            test bl,bl
+            jnz failed
+            mov bx,0503h
+            mov bl,es:[bx]
+            cmp bl,2fh
+            jne failed
+            mov byte ptr es:[di+1],0
+            mov al,7bh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7b]);
+        assert.deepEqual([0x1503, 0x1504, 0x1505, 0x1506, 0x1507, 0x2503, 0x2504].map(f.readRam),
+            [0x11, 1, 7, 0, 2, 0x2f, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1],
+                [0x1504, 4], [0x2502, 1], [0x2503, 1]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM saves its startup frame across the stack and data segments`, () => {
+        const f = fixture({netBackend, phaseBudget: 1500, program: assembleRaw(`
+            mov cx,0100h
+            mov ss,cx
+            mov sp,0705h
+            mov si,0500h
+            mov ax,1042h
+            push ax
+            pop word ptr [si+3]
+            mov [si+7],sp
+            mov [si+9],cs
+            mov [si+11],ss
+            mov bp,0707h
+            mov [si+13],bp
+            db 0b8h
+            dw handler
+            mov [bp-2],ax
+            call word ptr [bp-2]
+            jnc failed
+            mov ax,1050h
+            mov [si+1],ax
+            mov si,[si+1]
+            cmp si,1050h
+            jne failed
+            mov al,7ch
+            out 80h,al
+            hlt
+        handler:
+            mov ah,3
+            sahf
+            ret
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7c]);
+        assert.deepEqual([0x503, 0x504, 0x507, 0x508, 0x509, 0x50a, 0x50b, 0x50c, 0x50d, 0x50e].map(f.readRam),
+            [0x42, 0x10, 5, 7, 0, 0xf0, 0, 1, 7, 7]);
+        assert.deepEqual(f.completed.filter(({kind, address}) => kind === 'memory-read' && address >= 0x1700)
+            .map(({address, width}) => [address, width]), [
+                [0x1703, 1], [0x1704, 1], [0x1705, 2], [0x1703, 1], [0x1704, 1]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM aligns its stack and initializes the startup flags and fields`, () => {
+        const f = fixture({netBackend, phaseBudget: 1550, program: assembleRaw(`
+            mov ax,0f0f0h
+            mov [0501h],ax
+            mov ax,0f00h
+            and [0501h],ah
+            mov dh,[0502h]
+            db 30h,0d2h          ; XOR DL, DL
+            cmp dx,0f000h
+            jne failed
+            mov ax,4040h
+            or ax,2020h
+            cmp ax,6060h
+            jne failed
+            mov [0503h],cs
+            mov di,[0503h]
+            cmp di,0f000h
+            jne failed
+            mov bx,0503h
+            and bl,0f0h
+            cmp bx,0500h
+            jne failed
+            mov cx,0100h
+            mov ss,cx
+            mov sp,0705h
+            db 03h,0dch          ; ADD BX, SP
+            mov ax,005h
+            db 2bh,0d8h          ; SUB BX, AX
+            cmp bx,0c00h
+            jne failed
+            mov si,0503h
+            mov es,[si]
+            mov ax,es
+            cmp ax,0f000h
+            jne failed
+            or cx,-1
+            not cx
+            db 09h,0c9h          ; OR CX, CX
+            jnz failed
+            mov al,7dh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7d]);
+        assert.deepEqual([0x501, 0x502, 0x503, 0x504].map(f.readRam), [0, 0xf0, 0, 0xf0]);
+    });
+}

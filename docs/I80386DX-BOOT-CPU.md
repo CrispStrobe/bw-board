@@ -1315,3 +1315,16 @@ through 395 of the original image. At 114,688 phases all 6,656 bytes
 matched SRAM at physical address `11290h`, where the full block was
 absent from the checkpoint. The next DMA read was in progress.
 Booting from reset to a DOS prompt remains unverified.
+
+## FreeCOM executable handoff
+
+The wired CPU admits the forms used by DOS to relocate the executable
+and transfer control to FreeCOM. It also handles the shell's startup
+stack, segment fields and early DOS allocation calls. The reference
+and compiled solvers verify the split operand and stack transfers,
+register results and flags.
+
+A checkpoint captured at `06B3:14C9` on the original FreeDOS 1.4
+floppy resumes inside the DOS EXEC handoff. The compiled board
+finishes the transition through the kernel's interrupt return and
+reaches FreeCOM code at `1118:8943` by phase 2,048.

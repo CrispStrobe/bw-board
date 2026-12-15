@@ -1,3 +1,10 @@
+## Wired 386DX FreeCOM startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom`. Base: `3eefebf6`.
+The original FreeDOS EXEC handoff now transfers control to FreeCOM in a
+staged wired replay. Tests on both solvers cover executable relocation,
+environment pointers, stack setup and saved startup state.
+
 ## Wired 386DX FreeDOS command interpreter loader — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-country-shell`. Base: `21efe99c`.
