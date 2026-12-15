@@ -2,6 +2,9 @@ import {CircuitFault} from './digital-circuit.js';
 import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 
+// Keep leading-zero opcode pairs distinct from one-byte opcodes.
+const ZERO_OPCODE_TAG = 0x10000;
+
 // Admit only the instruction forms whose external accesses this adapter can
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
@@ -18,7 +21,7 @@ const FORMS = new Map([
     [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
     [0x88c8, {length: 2}], // MOV AL, CL
     [0xfec8, {length: 2}], // DEC AL
-    [0x00c8, {length: 2}], // ADD AL, CL
+    [ZERO_OPCODE_TAG | 0x00c8, {length: 2}], // ADD AL, CL
     [0x01d8, {length: 2}], // ADD AX, BX
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31c0, {length: 2}], // XOR AX, AX
@@ -116,7 +119,7 @@ const FORMS = new Map([
 ]);
 
 const MODRM_OPCODES = new Set([...FORMS.keys()].filter(opcode => opcode >= 0x100 &&
-    ![0x66, 0xf3].includes(opcode >>> 8)).map(opcode => opcode >>> 8));
+    ![0x66, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -380,7 +383,7 @@ export class I80386DXBootCPU {
             if (this.#bytes.length === opcodeIndex + 1) return;
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
-        const form = FORMS.get(opcode);
+        const form = FORMS.get(this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode);
         if (!form || (stackOverride && !form.kind)) {
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}${stackOverride ? ' with SS override' : ''}`);

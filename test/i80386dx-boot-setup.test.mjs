@@ -162,6 +162,14 @@ test('compiled: the boot adapter rejects the reserved C7 extension before writin
     assert.deepEqual(read(board, 0x5ff, 2), [0, 0]);
 });
 
+test('compiled: opcode 00 consumes ModR/M and stays distinct from ENTER', () => {
+    const board = boot('compiled', 'mov al,1\nmov cl,2\ndb 0,0c8h\nout 80h,al\nhlt');
+    assert.equal(board.runPhases(2400).postByte, 3);
+
+    const unsupported = boot('compiled', 'db 0c8h,0,0,0');
+    assert.throws(() => unsupported.runPhases(2400), /UNSUPPORTED_BOOT_OPCODE: opcode 0xc8/);
+});
+
 test('compiled: an unsupported software interrupt reports its vector and leaves the stack intact', () => {
     const board = boot('compiled', 'mov sp,0701h\nmov ah,0eh\nint 10h');
     assert.throws(() => board.runPhases(2400), /UNSUPPORTED_BOOT_OPCODE: INT 10h/);
