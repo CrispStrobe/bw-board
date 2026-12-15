@@ -115,7 +115,10 @@ export async function createDebugTarget(kind, opts) {
     // faults). A distinct kind so it surfaces in the picker on its own.
     return createI8086Target({ ...opts, variant: '80286' });
   }
-  if (kind === 'i80386') return createI80386Target(opts);
+  if (kind === 'i80386') {
+    const {createI80386Target} = await import('./i80386-target.js');
+    return createI80386Target(opts);
+  }
   if (kind === 'rp2040js') {
     return createRp2040jsTarget(opts);
   }
@@ -578,35 +581,6 @@ async function createI8086Target(opts) {
       target = mod.createI8086DebugTarget(adapter);
     }
   } catch { /* adapter-only mode */ }
-  return { target, adapter };
-}
-
-async function createI80386Target(opts) {
-  const { createI80386Adapter } = await import('./i80386-adapter.js');
-  const { createI80386DebugTarget } = await import('./i80386-debug.js');
-  const { renderI80386VgaFrame } = await import('./experimental/i80386-vga-frame.js');
-  const adapter = createI80386Adapter(opts);
-  if (opts.nativeBlocks) {
-    await adapter.enableNativeBlocks(opts.nativeBlocks === true ? {} : opts.nativeBlocks);
-  }
-  adapter.attachBoard(opts.board);
-  const target = createI80386DebugTarget(adapter);
-  const fallbackVideo = target.video.bind(target);
-  let cachedKey = null, cachedFrame = null;
-  target.video = () => {
-    const machine = adapter.machine;
-    const r = machine.vgaMemory?.registerSource?.getVideoState?.();
-    if (!r?.misc) return fallbackVideo();
-    // All VGA aperture and 3B0h-3DFh port writes advance displayRevision;
-    // include the mode registers for reset/direct-state users as well.
-    const key = `${machine.displayRevision >>> 0}:${r.misc}:${r.gc[5]}:${r.gc[6]}:`
-      + `${r.seq[1]}:${r.seq[4]}:${r.crtc[1]}:${r.crtc[7]}:${r.crtc[9]}:`
-      + `${r.crtc[0x0c]}:${r.crtc[0x0d]}:${r.crtc[0x12]}:${r.crtc[0x13]}:${r.attr[0x10]}:${r.dacMask}`;
-    if (key === cachedKey && cachedFrame) return cachedFrame;
-    cachedKey = key;
-    cachedFrame = renderI80386VgaFrame(machine);
-    return cachedFrame;
-  };
   return { target, adapter };
 }
 

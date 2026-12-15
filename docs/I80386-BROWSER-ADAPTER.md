@@ -56,3 +56,57 @@ DOSBox configs are handled declaratively by `parseDosboxConfig()` and
 browser never executes `autoexec` commands. Primary HDD `imgmount 2` is
 resolved as drive C; `boot -l c` selects that drive rather than naming another
 image. Conflicting mounts for the same drive are refused.
+
+## Persistent functional PC worker
+
+The opt-in `bw-board/i80386-worker.js` entry owns a functional 386
+machine in one module worker. The caller supplies structured-cloneable
+adapter options and may supply the standard media slot bytes. The
+worker keeps CPU, RAM, ATA/floppy, and video device state between slices.
+
+```js
+import {createI80386Worker} from 'bw-board/i80386-worker.js';
+
+const pc = await createI80386Worker({
+  profile: 'freedos-vga',
+  media: {bios, 'vga-rom': vgaRom, floppy}
+});
+try {
+  await pc.resume();
+  const update = await pc.advance(5_000_000);
+  // update.registers and update.status describe this slice's stop point.
+  // update.frame is present on the first video read and when video changes.
+  await pc.pause();
+} finally {
+  pc.close();
+}
+```
+
+Await one command before sending another. Each advance is capped at
+10 ms of simulated time, which is independent of host wall time.
+Keyboard and serial inputs, code breakpoints, and reset run between
+slices. RAM stays in the worker and passive debugger reads are capped
+at 4 KiB per request. A reply can include up to 4 KiB of new serial
+output plus a count of any bytes dropped. Pass `{video: false}` to
+skip video work for a slice.
+
+Pass an `AbortSignal` as the second argument's `signal` option to tie the
+worker to a project or Controller lifetime. Aborting closes the worker
+and rejects an outstanding command, including initialization.
+
+Read `inputCapabilities` before offering keyboard or PS/2 controls. A
+slice can take up to 64 ordered `{kind: 'key', byte}` or
+`{kind: 'mouse', dx, dy, buttons}` events via `advance(ns, {inputs})`.
+It reports `acceptedInputs` for the prefix delivered to the guest. Keep
+the suffix in order and retry it after the guest drains the controller
+queue. `sendSerial(byte)` remains a separate byte-level UART command.
+
+Snapshots include the guest's `timeNs` and the debugger's last halt
+reason. `captureFloppy()` exports a copy when the FDC is idle. It
+preserves the mounted disk's worker-owned bytes.
+
+This is a forward-execution API. Existing consumers of
+`createDebugTarget` keep their synchronous API until they opt in.
+The worker uses the same interpreter and optional native-block
+dispatcher as the direct functional target. The wired breadboard
+continues to use its phase-level solver.
