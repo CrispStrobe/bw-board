@@ -156,3 +156,34 @@ updates, and 44.56 seconds of guest time. It used 18.35 seconds of process
 CPU, within the two unchanged runs' 17.99–18.99-second range. The experiments
 that reused rollback state or specialized byte reads did not lower this
 workload's measured process CPU, so the interpreter changes were dropped.
+
+### Opt-in cached 16-bit decode
+
+`cachedDecode16: true` enables the experiment on the functional AT adapter
+and the worker. It keeps a bounded cache of common prefix-free register and
+branch instructions in directly mapped conventional RAM and BIOS ROM. The
+signature is checked against current memory before each hit, so CPU, DMA,
+and host edits are seen without relying on write notifications. Protected
+mode, paging, trace traps, device fetches, page crossings and unsupported
+instructions use the ordinary interpreter. The machine and debugger still
+arbitrate interrupts and observe stops after each retired instruction.
+
+- `node scripts/bench-i80386-decode16.mjs` alternates the same register loop
+  with caching off and on and compares final registers. Four runs per mode
+  on macOS used a median 0.292 s of process CPU with caching off and 0.193 s
+  with it on, about 34% less CPU for 1,450,000 guest instructions.
+- `node scripts/run-i80386-worker-freedos.mjs /path/to/x86BOOT.img --cached-decode16`
+  compares against the same command without the flag. Both runs booted to
+  `A:\>`, listed the same files, and produced 44 video updates over 44.56 s
+  of guest time. Process CPU was 19.20 s with caching and 19.18 s without.
+  The cache remains opt-in.
+
+Tiny386 predecodes hot blocks and Bochs caches decoded instructions and
+traces. QEMU translates blocks and ties invalidation to guest code pages.
+The experimental cache demonstrates the benefit on covered instructions.
+A bigger gain needs more instruction coverage and fewer per-instruction
+lookups while keeping the existing stop boundaries.
+
+- [Tiny386 build options](https://github.com/hchunhui/tiny386#build)
+- [Bochs instruction cache](https://sources.debian.org/src/bochs/3.0%2Bdfsg-1/cpu/icache.cc)
+- [QEMU translator internals](https://www.qemu.org/docs/master/devel/tcg.html)

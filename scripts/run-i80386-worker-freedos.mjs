@@ -6,7 +6,8 @@ import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {createNodeI80386Worker} from './lib/i80386-worker-node.mjs';
 
-const [floppyPath] = process.argv.slice(2);
+const [floppyPath, mode] = process.argv.slice(2);
+if (mode && mode !== '--cached-decode16') throw new Error('unknown execution mode: ' + mode);
 if (!floppyPath) throw new Error('Pass the FreeDOS 1.4 1440 KiB x86BOOT.img as the sole argument');
 
 function readVerified(path, sha256) {
@@ -28,7 +29,9 @@ function screenText(bytes) {
 }
 
 const started = performance.now();
-const pc = await createI80386Worker({profile: 'freedos-vga', media: {bios, 'vga-rom': vga, floppy}},
+const cpuStart = process.cpuUsage();
+const pc = await createI80386Worker({profile: 'freedos-vga',
+    cachedDecode16: mode === '--cached-decode16', media: {bios, 'vga-rom': vga, floppy}},
     {worker: createNodeI80386Worker()});
 let frames = 0;
 const session = createI80386WorkerSession(pc, {onUpdate: update => { if (update.frame?.rgba) frames++; }});
@@ -74,7 +77,8 @@ try {
     assert.ok(frames > 0);
     const halt = await session.pause();
     assert.equal(halt.status, 'halted');
-    console.log('PASS', {wallSeconds: (performance.now() - started) / 1000, frames,
+    const cpu = process.cpuUsage(cpuStart);
+    console.log('PASS', {hostCpuSeconds: (cpu.user + cpu.system) / 1e6, wallSeconds: (performance.now() - started) / 1000, frames,
         guestMs: Number(halt.timeNs) / 1e6, text: screen.split('\n').slice(-8)});
 } finally {
     session.close();

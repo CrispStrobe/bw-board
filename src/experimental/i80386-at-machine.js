@@ -59,6 +59,7 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
       read32: address => this._read386Ram32(address),
       fetch: address => this._read386(address),
       fetchRam32: address => this._fetch386Ram32(address),
+      ...(hooks.cachedDecode16 ? {peekCode16: address => this._peekCode16(address)} : {}),
       write: (address, value) => this._write386(address, value),
       inPort: (port, width) => this._in386(port, width),
       outPort: (port, value, width) => this._out386(port, value, width),
@@ -187,6 +188,18 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
     return (this._read386(address) | (this._read386((address + 1) >>> 0) << 8) |
       (this._read386((address + 2) >>> 0) << 16) |
       (this._read386((address + 3) >>> 0) << 24)) >>> 0;
+  }
+
+  _peekCode16(address) {
+    // Only the directly mapped conventional RAM and BIOS ROM windows.
+    // A20, the high reset alias, MP tables, VGA, and mixed device pages stay
+    // on the regular bus. Four bytes are read only inside one admitted page.
+    if ((address & 0xfff) > 0xffc) return undefined;
+    const page = this._page[address >>> 12];
+    if (!(address <= MP_FLOAT_BASE - 4 && page === 1 ||
+          address >= 0xf0000 && address <= 0xffffc && page === 2)) return undefined;
+    const mem = this.mem;
+    return mem[address] | (mem[address + 1] << 8) | (mem[address + 2] << 16) | (mem[address + 3] << 24);
   }
 
   _fetch386Ram32(address) {

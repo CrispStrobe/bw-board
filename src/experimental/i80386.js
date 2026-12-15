@@ -1,3 +1,4 @@
+import {createI80386Decode16Cache} from './i80386-decode16-cache.js';
 /**
  * Bounded, opt-in 80386 executor.  This is a fresh 32-bit state model rather
  * than a widened view of the 16-bit production core.
@@ -841,6 +842,8 @@ function maskFor(width) {
 }
 
 export class ExperimentalI80386 {
+  #decode16 = null;
+  #originalFetch = null;
   #owned0501PostPfActive = false;
   #owned0501PostPfAdmissionBusy = false;
   #owned0501PostPfAdmissionReentered = false;
@@ -869,6 +872,10 @@ export class ExperimentalI80386 {
     this.read32 = bus.read32 ?? null;
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
+    if (bus.peekCode16) {
+      this.#decode16 = createI80386Decode16Cache(bus.peekCode16);
+      this.#originalFetch = this.fetch;
+    }
     this._rawWrite = bus.write ?? (() => {});
     this._translationCacheEnabled = !!options.translationCache;
     this.write = this._translationCacheEnabled && !options.translationCacheWritesTrackedExternally
@@ -5024,8 +5031,76 @@ export class ExperimentalI80386 {
     }
   }
 
+  #runDecoded16() {
+    // All admitted operations are non-faulting after a validated code fetch.
+    // The full path handles mode changes, trace traps and custom fetch hooks.
+    if ((this.cr0 & 0x80000001) || (this.eflags & TF) || this.fetch !== this.#originalFetch)
+      return false;
+    const cs = this.segmentCaches[SEG_CS], ip = this.eip;
+    if (!cs?.present || cs.null || cs.default32 || cs.expandDown || ip < 0 || ip > 0xffff)
+      return false;
+    const insn = this.#decode16((cs.base + ip) >>> 0);
+    if (!insn) return false;
+    const next = ip + insn.length;
+    if (next - 1 > cs.limit) return false;
+    switch (insn.kind) {
+      case 'branch': {
+        if (insn.condition < 0 || this._condition(insn.condition)) {
+          const target = (next + insn.offset) & 0xffff;
+          if (target > cs.limit) return false;
+          this.eip = target;
+        } else this.eip = next;
+        break;
+      }
+      case 'incdec': {
+        const cf = this.eflags & CF;
+        this._setReg(insn.reg, 16, this._add(this._reg(insn.reg, 16), 1, 16, insn.subtract));
+        this.eflags = (this.eflags & ~CF) | cf;
+        this.eip = next;
+        break;
+      }
+      case 'movImm':
+        if (insn.length === 2) this._setReg8(insn.reg, insn.imm & 255);
+        else this._setReg(insn.reg, 16, insn.imm);
+        this.eip = next;
+        break;
+      case 'movReg':
+        if (insn.byte) this._setReg8(insn.dst, this._reg8(insn.src));
+        else this._setReg(insn.dst, 16, this._reg(insn.src, 16));
+        this.eip = next;
+        break;
+      case 'xor':
+        this._setReg(insn.dst, 16, this._setLogic(this._reg(insn.dst, 16) ^ this._reg(insn.src, 16), 16));
+        this.eip = next;
+        break;
+      case 'test':
+      case 'cmp': {
+        const width = insn.length === 2 ? 8 : 16;
+        const value = width === 8 ? this.al : this.ax;
+        const immediate = width === 8 ? insn.imm & 255 : insn.imm;
+        if (insn.kind === 'test') this._setLogic(value & immediate, width);
+        else this._alu(0x38, value, immediate, width);
+        this.eip = next;
+        break;
+      }
+      case 'nop':
+        this.eip = next;
+        break;
+    }
+    this._instructionBytes = insn.length;
+    this._suppressTrace = false;
+    this._preserveRf = false;
+    if (this._interruptShadow) this._interruptShadow--;
+    if (this._nmiShadow) this._nmiShadow--;
+    if (this._debugShadow) this._debugShadow--;
+    this.eflags &= ~RF;
+    this.cycles++;
+    return true;
+  }
+
   #stepUnobserved() {
     if (this.halted || this.shutdown) return 0;
+    if (this.#decode16 && this.#runDecoded16()) return 1;
     const state = this._snapshotInstruction(), restartEip = this.eip >>> 0;
     const trace = !!(this.eflags & TF), debugInhibited = this._debugShadow > 0;
     this._suppressTrace = false;
