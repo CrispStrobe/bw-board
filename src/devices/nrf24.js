@@ -22,8 +22,9 @@
  * low, honoring the mask bits).
  *
  * The ideal air path supports empty ACKs and scheduled SETUP_RETR retries.
- * Delivery is instantaneous within each attempt. ACK payloads, dynamic
- * payload widths, range, and interference are outside this model.
+ * Delivery is instantaneous within each attempt. Dynamic payload width
+ * follows FEATURE and DYNPD. ACK payloads, range and interference are
+ * outside this model.
  *
  * @module
  */
@@ -44,6 +45,7 @@ const REG = {
     CONFIG: 0x00, EN_AA: 0x01, EN_RXADDR: 0x02, SETUP_AW: 0x03,
     SETUP_RETR: 0x04, RF_CH: 0x05, RF_SETUP: 0x06, STATUS: 0x07, OBSERVE_TX: 0x08,
     RX_ADDR_P0: 0x0a, TX_ADDR: 0x10, RX_PW_P0: 0x11, FIFO_STATUS: 0x17,
+    DYNPD: 0x1c, FEATURE: 0x1d,
 };
 const ACK_WAIT_NS = 250_000n;
 const receivedPayloads = new WeakMap();
@@ -169,6 +171,8 @@ export function registerNrf24() {
                 state._cmd = b; state._byteIdx = 0; state._multi = [];
                 if ((b & 0xe0) === 0x00) {              // R_REGISTER
                     state._outByte = readReg(state, b & 0x1f, 0);
+                } else if (b === 0x60) {                // R_RX_PL_WID
+                    state._outByte = state.rxFifo[0]?.bytes.length ?? 0;
                 } else if (b === 0x61) {                // R_RX_PAYLOAD
                     const pkt = state.rxFifo[0];
                     state._outByte = pkt ? (pkt.bytes[0] ?? 0) : 0;
@@ -192,10 +196,11 @@ export function registerNrf24() {
                 state._outByte = pkt ? (pkt.bytes[state._byteIdx] ?? 0) : 0;
                 // Datasheet: payload is removed once fully read; model:
                 // remove when the last expected byte has shifted out.
-                if (pkt) {
-                    const width = state.regs[REG.RX_PW_P0 + pkt.pipe] || pkt.bytes.length;
-                    // RX_DR remains until written clear.
-                    if (state._byteIdx >= width) state.rxFifo.shift();
+                if (pkt && state._byteIdx >= pkt.bytes.length) {
+                    // RX_DR remains until written clear. Further clocks in
+                    // this frame cannot consume the next FIFO entry.
+                    state.rxFifo.shift();
+                    state._cmd = 0xff;
                 }
             }
         },
@@ -203,7 +208,7 @@ export function registerNrf24() {
 }
 
 function powerOnRegs() {
-    const r = new Array(0x18).fill(0);
+    const r = new Array(REG.FEATURE + 1).fill(0);
     r[REG.CONFIG] = 0x08;
     r[REG.EN_AA] = 0x3f;
     r[REG.EN_RXADDR] = 0x03;
@@ -249,7 +254,10 @@ function writeReg(state, reg, idx, b) {
         state.addrs[`p${reg - REG.RX_ADDR_P0}`] = b; return;
     }
     if (reg === REG.TX_ADDR) { if (idx < 5) state.addrs.tx[idx] = b; return; }
-    if (idx !== 0 || reg >= 0x18 || reg === REG.OBSERVE_TX) return;
+    if (idx !== 0 || reg === REG.OBSERVE_TX ||
+        (reg > REG.FIFO_STATUS && reg !== REG.DYNPD && reg !== REG.FEATURE)) return;
+    if (reg === REG.DYNPD) b &= 0x3f;
+    if (reg === REG.FEATURE) b &= 0x04; // EN_DPL
     if (reg === REG.RF_CH) {
         state._lost = 0;
         if (state.regs[reg] !== b) cancelRetry(state);
@@ -274,6 +282,12 @@ function pipeAddr(state, pipe) {
     return [...state.addrs.p1.slice(0, 4), state.addrs[`p${pipe}`]];
 }
 
+function dynamicPayload(state, pipe) {
+    const mask = 1 << pipe;
+    return Boolean((state.regs[REG.FEATURE] & 0x04) &&
+        (state.regs[REG.DYNPD] & mask) && (state.regs[REG.EN_AA] & mask));
+}
+
 function receive(state, pkt) {
     const cfg = state.regs[REG.CONFIG];
     if (!(cfg & 0x02) || !(cfg & 0x01) || !state._ce) return;   // not listening
@@ -282,6 +296,8 @@ function receive(state, pkt) {
         if (!(en & (1 << pipe))) continue;
         const a = pipeAddr(state, pipe);
         if (a.join(',') !== pkt.to.join(',')) continue;
+        const dynamic = dynamicPayload(state, pipe);
+        if (pkt.dynamic !== dynamic || (!dynamic && state.regs[REG.RX_PW_P0 + pipe] !== pkt.bytes.length)) return;
         if (!pkt.received.has(state) && state.rxFifo.length < 3) {
             state.rxFifo.push({ pipe, bytes: pkt.bytes });
             state._stFlags = (state._stFlags || 0) | 0x40;      // RX_DR
@@ -300,7 +316,10 @@ function cancelRetry(state) {
 function transmit(state, now) {
     const payload = state.txFifo[0];
     if (!receivedPayloads.has(payload)) receivedPayloads.set(payload, new WeakSet());
-    const pkt = {to: state.addrs.tx, bytes: payload.bytes, received: receivedPayloads.get(payload), acknowledged: false};
+    const pkt = {
+        to: state.addrs.tx, bytes: payload.bytes, dynamic: dynamicPayload(state, 0),
+        received: receivedPayloads.get(payload), acknowledged: false,
+    };
     airSend(state._member, pkt);
     const expectsAck = state.regs[REG.EN_AA] & 1;
     if (!expectsAck || (pkt.acknowledged && state.addrs.p0.join(',') === pkt.to.join(','))) {
