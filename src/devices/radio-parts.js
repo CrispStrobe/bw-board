@@ -22,8 +22,19 @@ export function registerRadioParts() {
             terminals: ['a', 'b'],
             // Never changes the circuit, so it is never probed for events.
             eventLocalization: false,
+            // The cone follows the coil current, which only the transient
+            // integrator knows. An instantaneous (event) solve is a DC
+            // operating point: it shorts the coil inductance, so at every pin
+            // edge it reported the FINAL current at once, and the next
+            // accepted step (current continuous through Le) put it back near
+            // zero. That one bogus sample made a rising, falling, rising
+            // triplet of crossings inside a microsecond, so a 440 Hz square
+            // read as 1759 Hz and noise (bw-board#885). Only accepted
+            // transient steps are points on the waveform; the rest are skipped.
+            transientUpdateContext: true,
             init() { return initToneTracker(); },
             update(part, state, read, tNs) {
+                if (read.transient !== true) return false;
                 const card = state._card ?? (state._card = transducerCard(part));
                 // A transducer in an acoustic path (src/acoustics.js): its coil
                 // carries the sound EMF, which is not cone drive; and when it
