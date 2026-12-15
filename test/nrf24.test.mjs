@@ -170,4 +170,41 @@ describe('nRF24L01+', () => {
             r.xfer(0, [0x27, 0x20]);
         }
     });
+
+    it('reports the width of each queued dynamic packet and preserves the next packet', () => {
+        const r = rig(['NTX', 'NRX']);
+        for (const radio of [0, 1]) {
+            r.xfer(radio, [0x2a, ...ADDR]);
+            r.xfer(radio, [0x3c, 1]);              // DYNPD pipe 0
+            r.xfer(radio, [0x3d, 4]);              // FEATURE.EN_DPL
+        }
+        r.xfer(0, [0x30, ...ADDR]);
+        r.xfer(0, [0x20, 0x0e]);
+        r.xfer(1, [0x20, 0x0f]);
+        r.pin(1, 'ce', true);
+        const long = Array.from({length: 32}, (_, i) => i + 71);
+        for (const packet of [[14], long]) {
+            r.xfer(0, [0xa0, ...packet]);
+            r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+            assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0x20);
+            r.xfer(0, [0x27, 0x20]);
+        }
+        assert.equal(r.xfer(1, [0x60, 0])[1], 1);
+        assert.equal(r.xfer(1, [0x60, 0])[1], 1, 'a width read leaves the head queued');
+        assert.deepEqual(r.xfer(1, [0x61, 0, 0]).slice(1), [14, 0]);
+        assert.equal(r.xfer(1, [0x60, 0])[1], 32);
+        assert.deepEqual(r.xfer(1, [0x61, ...Array(32).fill(0)]).slice(1), long);
+        assert.equal(r.xfer(1, [0x60, 0])[1], 0);
+        assert.equal(r.xfer(1, [0x17, 0])[1] & 1, 1);
+        r.pin(1, 'ce', false);
+        r.xfer(1, [0x3c, 0]);
+        r.xfer(1, [0x31, 1]);              // static one-byte receiver
+        r.pin(1, 'ce', true);
+        r.xfer(0, [0x24, 0]);              // no retransmissions
+        r.xfer(0, [0xa0, 14]);
+        r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        r.advance(300);
+        assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0x10, 'static and dynamic peers cannot ACK the packet');
+        assert.equal(r.xfer(1, [0x17, 0])[1] & 1, 1);
+    });
 });
