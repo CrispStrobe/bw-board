@@ -763,3 +763,26 @@ being set up.
 With the earlier page-zero BIOS, FreeDOS printed `.Error!` and waited for
 keyboard input. An Enter byte supplied to COM1 advanced from that wait
 at `1FE0:7D59` to INT 19h at `1FE0:7D5B`.
+
+## FAT12 loader and string operations
+
+The FAT12 boot path reads packed cluster entries with LODSW and writes
+its cluster list with STOSW. The far jump through the loader's stack
+reads the complete offset and segment before transferring control.
+Both indirect `JMP FAR [mem]` and `CALL FAR [mem]` assemble to the far
+memory forms. A named far code target continues to use its relocation.
+
+LODS uses DS:SI. STOS and SCAS use ES:DI. REP LODS and REP STOS
+step one element at a time, and REPE/REPNE SCAS use the core's CX and
+ZF handling. A zero repeat count leaves memory untouched. The adapter
+splits a word across lanes when required and publishes a pending store
+only after the wired write completes.
+
+A reduced diagnostic volume used the FreeDOS 1.4 boot sector with a
+16-entry root directory, two one-sector FATs, and a synthetic `KERNEL.SYS`
+that starts in cluster 2 and continues in cluster 5. The first directory
+entry has a different name. The wired CLI read five sectors, entered the
+loaded program at `0060:0000`, and halted at `0060:000C` after the program
+reported the byte from the second cluster. This exercises the directory
+search, the odd and even FAT12 entries, and the final handoff. The
+unmodified FreeDOS kernel remains a separate qualification target.

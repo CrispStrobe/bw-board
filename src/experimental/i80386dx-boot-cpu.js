@@ -158,15 +158,26 @@ const FORMS = new Map([
     [0xa5, {length: 1, moveString: 2}], // MOVSW
     [0xa6, {length: 1, compareString: 1}], // CMPSB
     [0xa7, {length: 1, compareString: 2}], // CMPSW
+    [0xaa, {length: 1, storeString: 1}], // STOSB
     [0xab, {length: 1, storeString: 2}], // STOSW
     [0xac, {length: 1, loadString: 1}], // LODSB
     [0xad, {length: 1, loadString: 2}], // LODSW
+    [0xae, {length: 1, scanString: 1}], // SCASB
+    [0xaf, {length: 1, scanString: 2}], // SCASW
     [0xf3a4, {length: 2, moveString: 1, repeat: true}], // REP MOVSB
     [0xf3a5, {length: 2, moveString: 2, repeat: true}], // REP MOVSW
     [0xf3a6, {length: 2, compareString: 1, repeat: true}], // REPE CMPSB
     [0xf3a7, {length: 2, compareString: 2, repeat: true}], // REPE CMPSW
     [0xf2a6, {length: 2, compareString: 1, repeat: true}], // REPNE CMPSB
     [0xf2a7, {length: 2, compareString: 2, repeat: true}], // REPNE CMPSW
+    [0xf3aa, {length: 2, storeString: 1, repeat: true}], // REP STOSB
+    [0xf3ab, {length: 2, storeString: 2, repeat: true}], // REP STOSW
+    [0xf3ac, {length: 2, loadString: 1, repeat: true}], // REP LODSB
+    [0xf3ad, {length: 2, loadString: 2, repeat: true}], // REP LODSW
+    [0xf3ae, {length: 2, scanString: 1, repeat: true}], // REPE SCASB
+    [0xf3af, {length: 2, scanString: 2, repeat: true}], // REPE SCASW
+    [0xf2ae, {length: 2, scanString: 1, repeat: true}], // REPNE SCASB
+    [0xf2af, {length: 2, scanString: 2, repeat: true}], // REPNE SCASW
     [0x66a1, {length: 4, kind: 'memory-read', width: 4}],
     [0x66a3, {length: 4, kind: 'memory-write', width: 4}],
     [0xe4, {length: 2, inputPort: 'immediate'}], // IN AL, imm8
@@ -496,12 +507,17 @@ export class I80386DXBootCPU {
             return;
         }
 
-        if (form.loadString) {
+        if (form.loadString && (!form.repeat || this.#cpu.cx !== 0)) {
             this.#memory = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, form.loadString);
             return;
         }
 
-        if (form.storeString) {
+        if (form.scanString && (!form.repeat || this.#cpu.cx !== 0)) {
+            this.#memory = this.#memoryOperand('memory-read', SEG_ES, this.#cpu.di, form.scanString);
+            return;
+        }
+
+        if (form.storeString && (!form.repeat || this.#cpu.cx !== 0)) {
             this.#memory = this.#memoryOperand('memory-write', SEG_ES, this.#cpu.di, form.storeString);
         }
 

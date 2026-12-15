@@ -1,3 +1,15 @@
+## Wired 386DX loader string operations and far assembly — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-loader-string-forms`. Base: `1aa378c7`.
+The adapter adds repeated LODS and STOS and the SCAS forms to the wired
+operand scheduler. The 8086 assembler encodes explicit FAR memory JMP
+and CALL as indirect segment:offset branches. A reduced floppy using
+the FreeDOS 1.4 boot sector loaded a synthetic file from clusters 2 and 5,
+then ran the loaded payload, which emitted the byte from cluster 5.
+The final focused suite passed 199 cases with seven external-corpus or
+tool-dependent cases skipped. The full FreeDOS kernel and Brickwright
+integration remain open.
+
 ## Wired 386DX FreeDOS FAT12 loader — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-fat`. Base:
