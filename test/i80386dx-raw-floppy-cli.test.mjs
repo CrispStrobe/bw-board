@@ -5,6 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {assembleRaw} from '../src/i8086-asm.js';
 import {GEOMETRIES, imageSize} from '../src/upd765.js';
 import {createI80386DXFloppyBootImage} from '../src/experimental/i80386dx-memory-board.js';
 
@@ -50,5 +51,20 @@ test('raw floppy CLI reports an unsupported guest opcode at the boot entry point
     assert.equal(report.fault.code, 'UNSUPPORTED_BOOT_OPCODE');
     assert.equal(report.cpu.cs, 0);
     assert.equal(report.cpu.eip, 0x7c00);
+    assert.equal(report.isa8237.transferred, 512);
+});
+
+test('raw floppy CLI keeps BIOS teletype output when guest execution later faults', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e2eh
+        int 10h
+        db 0cch
+    `, 0x7c00)));
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'fault');
+    assert.equal(report.serial, '.');
+    assert.equal(report.fault.code, 'UNSUPPORTED_BOOT_OPCODE');
+    assert.equal(report.cpu.softwareInterruptCount, 1);
+    assert.equal(report.cpu.eip, 0x7c05);
     assert.equal(report.isa8237.transferred, 512);
 });

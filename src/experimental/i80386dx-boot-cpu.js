@@ -16,6 +16,9 @@ const FORMS = new Map([
     [0x31d2, {length: 2}], // XOR DX, DX
     [0x98, {length: 1}], // CBW
     [0xf766, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MUL word [BP+disp8]
+    [0xf666, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MUL byte [BP+disp8]
+    [0xf676, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // DIV byte [BP+disp8]
+    [0xf7f1, {length: 2}], // DIV CX
     [0xf7f3, {length: 2}], // DIV BX
     [0xd3eb, {length: 2}], // SHR BX, CL
     [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
@@ -59,6 +62,15 @@ const FORMS = new Map([
     [0x88e0, {length: 2}], // MOV AL, AH
     [0x88c4, {length: 2}], // MOV AH, AL
     [0x88f0, {length: 2}], // MOV AL, DH
+    [0x88c6, {length: 2}], // MOV DH, AL
+    [0x89d1, {length: 2}], // MOV CX, DX
+    [0x86e9, {length: 2}], // XCHG CH, CL
+    [0x91, {length: 1}], // XCHG AX, CX
+    [0x92, {length: 1}], // XCHG AX, DX
+    [0xd0c9, {length: 2}], // ROR CL, 1
+    [0x08e1, {length: 2}], // OR CL, AH
+    [0x41, {length: 1}], // INC CX
+    [0x84d2, {length: 2}], // TEST DL, DL
     [0x89c8, {length: 2}], // MOV AX, CX
     [0x89d0, {length: 2}], // MOV AX, DX
     [0x89d8, {length: 2}], // MOV AX, BX
@@ -69,6 +81,8 @@ const FORMS = new Map([
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV AL, [BP+disp8]
+    [0x8a56, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV DL, [BP+disp8]
+    [0x8b4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV CX, [BP+disp8]
     [0x8b46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
     [0x8b56, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
     [0x8b5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
@@ -88,7 +102,11 @@ const FORMS = new Map([
     [0xc746, {length: 5, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV word [BP+disp8], imm16
     [0xc45e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES BX, [BP+disp8]
     [0x50, {length: 1, stack: 'push'}], // PUSH AX
+    [0x52, {length: 1, stack: 'push'}], // PUSH DX
+    [0x55, {length: 1, stack: 'push'}], // PUSH BP
     [0x56, {length: 1, stack: 'push'}], // PUSH SI
+    [0x58, {length: 1, stack: 'pop'}], // POP AX
+    [0x5a, {length: 1, stack: 'pop'}], // POP DX
     [0x5e, {length: 1, stack: 'pop'}], // POP SI
     [0x5f, {length: 1, stack: 'pop'}], // POP DI
     [0xe8, {length: 3, stack: 'push'}], // CALL rel16
@@ -142,6 +160,7 @@ export class I80386DXBootCPU {
     #memory = null;
     #moveDestination = null;
     #interrupts;
+    #serialTeletype;
     #holdEnabled;
     #hasNMI;
     #nmiLevel = 0;
@@ -151,8 +170,9 @@ export class I80386DXBootCPU {
     #softwareInterruptCount = 0;
     #lastVector = null;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false} = {}) {
         this.#interrupts = interrupts;
+        this.#serialTeletype = serialTeletype;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
         this.#bus = new I80386DXBus({enabled, hold});
@@ -397,7 +417,8 @@ export class I80386DXBootCPU {
 
         if (form.softwareInt) {
             const vector = this.#bytes[1];
-            if (vector !== 0x13) {
+            const teletype = this.#serialTeletype && vector === 0x10 && (this.#cpu.eax >>> 8 & 0xff) === 0x0e;
+            if (vector !== 0x13 && !teletype) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }

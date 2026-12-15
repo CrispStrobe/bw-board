@@ -690,6 +690,14 @@ A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
 halt instruction in guest code.
 
+The built-in floppy BIOS installs a serial teletype when the board has
+`com1: true`, as it does in the raw-image CLI. INT 10h AH=0Eh sends AL
+to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
+and preserves the caller's registers and flags. The CLI includes bytes
+already transmitted in its `serial` field even if execution later faults.
+The service covers the teletype call. Screen pages, video modes and
+keyboard services are outside the current firmware subset.
+
 After relocation, the wired adapter handles the loader's BP-relative
 stack locals, sector arithmetic, and far pointer loads. It uses the
 wired SRAM bus for near calls, returns, word stack transfers and LODSB.
@@ -700,6 +708,9 @@ before issuing an operand transfer.
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations
-and reaches its first BIOS teletype call at `1FE0:7D41`. The wired BIOS
-needs INT 10h AH=0Eh support to run past that call. This probe uses an
-unpacked image supplied at runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+and sends its progress dot through COM1. Its first directory read
+requests a buffer at `1FE0:63A0` (physical `261A0h`). The disk BIOS
+returns AH=09h because its transfer buffer is limited to DMA page zero.
+The loader prints `.Error!` and reaches its keyboard wait at
+`1FE0:7D59`. This probe uses an unpacked image supplied at runtime.
+[FreeDOS 1.4 release downloads](https://www.freedos.org/download/).

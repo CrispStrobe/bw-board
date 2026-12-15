@@ -24,6 +24,13 @@ const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
 const COM1_BASE = 0x3f8;
+const WIRED_TELETYPE_ENTRY = 0x740;
+const COM1_9600_8N1 = [
+    0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
+    0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
+    0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
+    0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee  // LCR: 8 data bits, one stop bit, no parity
+];
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
@@ -213,10 +220,20 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false} = {}) {
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
+    const bootstrap = serialTeletype ? 0x800 : 0x100;
+    if (serialTeletype) {
+        const displacement = bootstrap - 0x103;
+        rom.set([0xe9, displacement & 0xff, displacement >>> 8], 0x100);
+    }
     rom.set([
+        ...(serialTeletype ? [
+            0x66, 0xb8, WIRED_TELETYPE_ENTRY & 0xff, WIRED_TELETYPE_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial teletype service
+            ...COM1_9600_8N1
+        ] : []),
         ...(int13 ? [
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
@@ -228,10 +245,17 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
-    ], 0x100);
+    ], bootstrap);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     if (int13) rom.set(assembleWiredInt13(diskette), WIRED_INT13_ENTRY);
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
+    if (serialTeletype) rom.set([
+        0x52, 0x50,                   // Preserve DX and AX on the caller's stack
+        0xba, 0xfd, 0x03,             // LSR
+        0xec, 0xa8, 0x20, 0x74, 0xfb, // Wait for THR empty
+        0x58, 0xba, 0xf8, 0x03, 0xee, // Restore the character and write THR
+        0x5a, 0xcf                    // Restore DX and return with the caller's flags
+    ], WIRED_TELETYPE_ENTRY);
     return rom;
 }
 
@@ -300,10 +324,7 @@ export function createI80386DXFloppyBIOSWriteImage() {
 export function createI80386DXCOM1EchoROM() {
     const rom = createI80386DXBootROM();
     rom.set([
-        0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
-        0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
-        0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
-        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee, // LCR: 8 data bits, one stop bit, no parity
+        ...COM1_9600_8N1,
         0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO
         0xba, 0xfd, 0x03,                   // poll: MOV DX, COM1 + 5
         0xec,                               // check: IN AL, DX
@@ -346,10 +367,7 @@ export function createI80386DXCOM1InterruptROM() {
         0xb0, 0x08, 0xe6, 0x21,             // PIC ICW2: vector base 8
         0xb0, 0x01, 0xe6, 0x21,             // PIC ICW4: explicit EOI
         0xb0, 0xef, 0xe6, 0x21,             // Unmask IRQ4 only
-        0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
-        0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
-        0xba, 0xf9, 0x03, 0xb0, 0x00, 0xee, // DLM: divisor high byte
-        0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee, // LCR: 8 data bits, one stop bit
+        ...COM1_9600_8N1,
         0xba, 0xfa, 0x03, 0xb0, 0x01, 0xee, // FCR: enable FIFO, trigger at one byte
         0xba, 0xfc, 0x03, 0xb0, 0x08, 0xee, // MCR: OUT2 gates the board's IRQ line
         0xba, 0xf9, 0x03, 0xb0, 0x01, 0xee, // IER: enable receive-data IRQ
@@ -517,13 +535,14 @@ export function createI80386DXMemoryBoard({
         throw new RangeError('floppyBIOS requires mounted media, the wired PIC and interrupts, and the low ROM alias');
     }
     if (floppyBIOS && rom !== undefined) throw new RangeError('floppyBIOS supplies the ROM');
+    const serialTeletype = floppyBIOS && com1 === true;
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype})
             : createI80386DXBootROM();
     }
-    const cpuOptions = {enabled, interrupts, nmi, hold};
+    const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype};
     const cpu = pga ? new I80386DXPGA(cpuOptions) : new I80386DXBootCPU(cpuOptions);
     if (!(rom instanceof Uint8Array) || rom.length !== ROM_SIZE) throw new RangeError('ROM must be a 64 KiB Uint8Array');
     if (typeof com1 !== 'boolean') throw new TypeError('com1');

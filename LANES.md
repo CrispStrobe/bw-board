@@ -1,3 +1,14 @@
+## Wired 386DX boot teletype and floppy CHS conversion — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console`. Base: `9351c273`.
+The built-in floppy BIOS can deliver INT 10h AH=0Eh to the wired COM1
+UART with the guest's registers and flags preserved. The loader's CHS
+conversion now reaches the first directory read from the original
+FreeDOS 1.4 image. The trace shows AH=09h at the INT 13h return for
+buffer `1FE0:63A0`. The serial output is `.Error!`, followed by the
+unsupported INT 16h keyboard wait. DMA buffers above page zero remain
+the first disk BIOS blocker.
+
 ## Wired 386DX FreeDOS boot setup — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-setup`. Base: `43af73c6`.
