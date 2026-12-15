@@ -1505,3 +1505,96 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS path lookup compares and updates a split stack local through SS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0519h
+            mov ax,1234h
+            mov [bp-22],ax
+            mov dx,1234h
+            cmp dx,[bp-22]
+            jne failed
+            cmp ax,[bp-22]
+            jne failed
+
+            and byte ptr [bp-22],0fh
+            stc
+            inc word ptr [bp-22]
+            jnc failed
+            mov dx,1205h
+            cmp dx,[bp-22]
+            jne failed
+            mov al,6eh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x6e]);
+        assert.deepEqual([0x1503, 0x1504].map(f.readRam), [5, 0x12]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1],
+            [0x1503, 1], [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS path lookup checks an ES record and copies a character through DS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1150, program: assembleRaw(`
+            mov ax,0200h
+            mov es,ax
+            mov cx,es
+            cmp cx,0200h
+            jne failed
+            mov ax,0ffffh
+            mov es:[0503h],ax
+            mov bx,04fdh
+            lea si,[bx+6]
+            db 26h,83h,3ch,0ffh ; CMP word ES:[SI],-1
+            jne failed
+
+            mov ax,0100h
+            mov ds,ax
+            mov di,0507h
+            mov [di],ax
+            mov dx,ds
+            cmp dx,0100h
+            jne failed
+
+            mov cx,0500h
+            db 89h,0ceh      ; MOV SI,CX
+            lea bx,[si-1]
+            lea ax,[si+0100h]
+            db 39h,0c3h      ; CMP BX,AX
+            jae failed
+
+            mov dl,41h
+            mov [si],dl
+            mov di,0500h
+            mov cl,41h
+            mov al,41h
+            db 38h,0c8h      ; CMP AL,CL
+            jne failed
+            cmp al,[di]
+            jne failed
+            mov al,6fh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x6f]);
+        assert.deepEqual([0x1500, 0x1507, 0x1508].map(f.readRam), [0x41, 0, 1]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x2503, 1], [0x2504, 1], [0x1500, 1]]);
+    });
+}
