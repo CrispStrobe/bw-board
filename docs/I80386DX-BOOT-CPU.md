@@ -721,6 +721,14 @@ writes the result back to the same address. An unaligned word can
 take two read cycles and two write cycles. The updated instruction
 pointer and flags become visible after the final write is acknowledged.
 
+For CMPSB and CMPSW, the adapter reads DS:SI and ES:DI in that order.
+The CPU core advances the pointers and, for REPE, stops when a pair
+differs or CX reaches zero. The initial comparison runs with any
+incoming ZF when CX is positive. Each completed comparison is an
+instruction boundary. A zero repeat count issues no data cycle.
+The directory scanner can then use ES-relative reads for the entry
+fields and its end-of-directory marker.
+
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations

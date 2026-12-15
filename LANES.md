@@ -1,3 +1,15 @@
+## Wired 386DX FreeDOS directory scan — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-directory`. Base:
+`1ecab5fd` and the serial keyboard candidate `a218c51a`.
+The phase adapter admits CMPSB and CMPSW, their REPE forms, and the
+loader's ES-relative directory entry operands. It stages both physical
+reads and leaves compare flags and repeat decisions to the core.
+Both solvers cover mismatches, complete matches, backward unaligned
+words, zero counts, operand limits and ES-relative entry reads.
+The AT DMA tests check the fault code for unsupported MOV DS operands,
+repairing the two failing assertions from hosted run 49462970345.
+
 ## Wired 386DX boot loader read-modify-write — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-rmw`. Base: wired BIOS

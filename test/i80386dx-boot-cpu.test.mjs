@@ -231,6 +231,93 @@ test('a BP-relative read-modify-write past the segment limit issues no data cycl
     assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
 });
 
+for (const netBackend of ['reference', 'compiled']) {
+    for (const [description, word, count, destination, zf, carry, remaining, addresses] of [
+        ['stops at a mismatch', false, 3, 0x1234, 0, 0, 1, [0x603, 0x1603, 0x604, 0x1604]],
+        ['finishes on a match', false, 2, 0x5634, 0x40, 0, 0, [0x603, 0x1603, 0x604, 0x1604]],
+        ['compares backward across a lane boundary', true, 2, 0x5634, 0x40, 0, 0,
+            [0x605, 0x1605, 0x603, 0x604, 0x1603, 0x1604]]
+    ]) {
+        test(`${netBackend}: repeated comparison ${description}`, () => {
+            const offset = word ? 0x605 : 0x603;
+            const f = fixture({netBackend, program: assembleRaw(`
+                mov ax,5634h
+                mov [0603h],ax
+                mov ax,7878h
+                mov [0605h],ax
+                mov ax,0100h
+                mov es,ax
+                mov ds,ax
+                mov ax,${destination}
+                mov [0603h],ax
+                mov ax,7878h
+                mov [0605h],ax
+                xor ax,ax
+                mov ds,ax
+                mov si,${offset}
+                mov di,${offset}
+                mov cx,${count}
+                cmp ax,1
+                ${word ? 'std\ndb 0f3h,0a7h' : 'cld\ndb 0f3h,0a6h'}
+                mov ax,cx
+                out 80h,al
+                hlt
+            `, 0x100)});
+            f.run();
+            assert.deepEqual(f.output, [remaining]);
+            assert.equal(f.snapshot().eflags & 0x41, zf | carry);
+            assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address), addresses);
+        });
+    }
+
+    test(`${netBackend}: zero-count REPE CMPSB leaves unmapped pointers and flags untouched`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0ffffh
+            mov ds,ax
+            mov es,ax
+            mov si,0ffffh
+            mov di,0ffffh
+            mov cx,0
+            stc
+            db 0f3h,0a6h
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+    });
+
+    test(`${netBackend}: a word compare preflights both segments before reading either operand`, () => {
+        const f = fixture({netBackend, program: assembleRaw('mov si,0600h\nmov di,0ffffh\ndb 0a7h\nhlt', 0x100)});
+        assert.throws(() => f.run(), {code: 'DATA_LIMIT'});
+        assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+    });
+
+    test(`${netBackend}: directory entry loads and sentinel checks use the ES override`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ds,ax
+            mov es,ax
+            mov ax,0
+            mov [0620h],ax
+            mov ax,1234h
+            mov [061ah],ax
+            mov ax,0ffffh
+            mov ds,ax
+            mov di,0600h
+            db 26h,8bh,45h,1ah
+            out 80h,al
+            db 83h,0c7h,20h
+            db 26h,80h,3dh,0
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x34]);
+        assert.equal(f.snapshot().eflags & 0x40, 0x40);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address), [0x161a, 0x1620]);
+    });
+}
+
 test('a disconnected SRAM write lane cannot commit the store or advance the visible CPU', () => {
     const f = fixture({program: SRAM_PROGRAM, disconnectRam: 'd24'});
     assert.throws(() => f.run(), /FLOATING: ram3\.d0/);

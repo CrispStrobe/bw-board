@@ -133,7 +133,10 @@ for (const backend of ['reference', 'compiled']) {
         const rom = createI80386DXBootROM();
         rom.set([0x8e, 0x1e, 0x00, 0x00], 0x100);
         const board = boot(backend, {rom});
-        assert.throws(() => board.runPhases(240), /only MOV DS or ES, AX/);
+        assert.throws(() => board.runPhases(240), {
+            code: 'UNSUPPORTED_BOOT_OPCODE',
+            message: /opcode 0x8e/
+        });
         assert.equal(board.snapshot().cpu.retired, 1);
     });
 }
