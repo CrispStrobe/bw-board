@@ -19,6 +19,15 @@ transfers, carry propagation, and retirement after READY#.
 The FreeDOS 1.4 probe has started the second root-directory sector
 with DMA page 2 still selected when the 30,000-phase budget ends.
 
+## Wired 386DX string comparison — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-string-compare`. Base: `a218c51a`.
+CMPSB and CMPSW schedule one physical source read and one destination
+read before executing each iteration. REPE and REPNE share the existing
+386 repeat semantics. All 25 focused tests passed, including repeated
+comparisons, aliased operands, split words, and segment limits. The
+candidate also includes the published FreeDOS read-modify-write forms.
+
 ## Wired 386DX serial BIOS keyboard — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-keyboard`. Base: `dfc5eb4e`.

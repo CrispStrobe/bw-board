@@ -714,6 +714,11 @@ Words and far pointers that cross a data-lane boundary use the same
 physical split as direct operands. The adapter checks segment limits
 before issuing an operand transfer.
 
+CMPSB and CMPSW use two physical reads per iteration, first from DS:SI
+and then from ES:DI. REPE and REPNE leave the repeat count, indexes,
+and flags to the instruction engine. Zero-count compares skip both
+operand cycles, and a word spanning data lanes is split on the bus.
+
 The loader updates its sector and segment counters with word ADD and
 ADC against BP-relative operands. The adapter reads the operand over
 the wired bus, lets the CPU core compute the result and flags, and

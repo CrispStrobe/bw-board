@@ -147,6 +147,8 @@ const FORMS = new Map([
     [0xf3a5, {length: 2, moveString: 2, repeat: true}], // REP MOVSW
     [0xf3a6, {length: 2, compareString: 1, repeat: true}], // REPE CMPSB
     [0xf3a7, {length: 2, compareString: 2, repeat: true}], // REPE CMPSW
+    [0xf2a6, {length: 2, compareString: 1, repeat: true}], // REPNE CMPSB
+    [0xf2a7, {length: 2, compareString: 2, repeat: true}], // REPNE CMPSW
     [0x66a1, {length: 4, kind: 'memory-read', width: 4}],
     [0x66a3, {length: 4, kind: 'memory-write', width: 4}],
     [0xe4, {length: 2, inputPort: 'immediate'}], // IN AL, imm8
@@ -160,7 +162,7 @@ const FORMS = new Map([
 ]);
 
 const MODRM_OPCODES = new Set([...FORMS.keys()].filter(opcode => opcode >= 0x100 &&
-    ![0x66, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
+    ![0x66, 0xf2, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -425,7 +427,7 @@ export class I80386DXBootCPU {
         const opcodeIndex = override === null ? 0 : 1;
         if (this.#bytes.length <= opcodeIndex) return;
         let opcode = this.#bytes[opcodeIndex];
-        if (opcode === 0x66 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
+        if (opcode === 0x66 || opcode === 0xf2 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
             if (this.#bytes.length === opcodeIndex + 1) return;
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
