@@ -156,3 +156,22 @@ test('a Controller frame may omit ordinary register snapshots', async () => {
     await session.pump(16_000_000, {registers: false});
     assert.deepEqual(pc.calls.slice(1).map(([, options]) => options.registers), [false, false]);
 });
+
+test('enhanced keyboard sequences enter the queue atomically and retain byte order', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    assert.equal(session.keySequence([0xe0, 256]), false);
+    assert.equal(session.keySequence(new Array(2)), false);
+    assert.equal(session.state().pendingInputs, 0);
+    for (let i = 0; i < 255; i++) assert.ok(session.keyIn(0x1e));
+    assert.equal(session.keySequence([0xe0, 0x48]), false);
+    assert.equal(session.state().pendingInputs, 255);
+    await session.pump(10_000_000);
+    assert.ok(session.keySequence([0xe0, 0x48, 0xe0, 0xc8]));
+    while (session.state().pendingInputs) await session.pump(10_000_000);
+    const received = pc.calls.slice(1).flatMap(([, options]) => options.inputs.map(({byte}) => byte));
+    assert.deepEqual(received, [...Array(255).fill(0x1e), 0xe0, 0x48, 0xe0, 0xc8]);
+    session.close();
+    assert.equal(session.keySequence([0xe0, 0x48]), false);
+});

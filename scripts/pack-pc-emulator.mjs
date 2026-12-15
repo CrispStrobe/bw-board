@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 
@@ -20,6 +20,7 @@ try {
     for (const file of ['package.json', 'index.d.ts', 'node.d.ts', 'README.md', 'NOTICE.md']) {
         copyFileSync(new URL(file, metadata), join(staging, file));
     }
+    cpSync(new URL('player/', metadata), join(staging, 'player'), {recursive: true});
     for (const file of ['LICENSE', ...sources]) {
         const target = join(staging, file);
         mkdirSync(dirname(target), {recursive: true});

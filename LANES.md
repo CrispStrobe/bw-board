@@ -1,3 +1,19 @@
+## Standalone functional 386 browser player — DONE, 2026-12-15
+
+Owner: Codex. Base: `21717f13`. Scope: add a static browser player
+to the existing independent 386 package, with local media, screen and
+keyboard, serial output, floppy download and bounded Worker controls.
+Own `packages/pc-emulator/`, its pack script, the shared Worker
+session's keyboard queue and its regression test, the installed tests
+and the portable PC operator note. App code and pins, worker protocol, firmware and CPU
+semantics stay outside this lane.
+
+Verification: 16 focused Worker/CLI checks and three isolated install
+checks passed on Node 22. Windowless macOS WebKit, using a timer for
+display refresh, passed invalid-media recovery, guest framebuffer,
+base and extended keyboard delivery, blur release, pause, resume,
+reset, expanded display, floppy copy and Worker cleanup.
+
 ## Independent functional 386 PC package — DONE, 2026-12-15
 
 Owner: Codex. Base: `76bc444c`. Scope: package the existing functional

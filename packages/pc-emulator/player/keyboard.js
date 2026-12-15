@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+
+const make = new Map([
+    ['Escape', 0x01], ['Minus', 0x0c], ['Equal', 0x0d], ['Backspace', 0x0e], ['Tab', 0x0f],
+    ['BracketLeft', 0x1a], ['BracketRight', 0x1b], ['Enter', 0x1c], ['ControlLeft', 0x1d],
+    ['Semicolon', 0x27], ['Quote', 0x28], ['Backquote', 0x29], ['ShiftLeft', 0x2a], ['Backslash', 0x2b],
+    ['Comma', 0x33], ['Period', 0x34], ['Slash', 0x35], ['ShiftRight', 0x36],
+    ['AltLeft', 0x38], ['Space', 0x39], ['CapsLock', 0x3a], ['F11', 0x57], ['F12', 0x58]
+]);
+
+for (const [first, row] of [[0x10, 'QWERTYUIOP'], [0x1e, 'ASDFGHJKL'], [0x2c, 'ZXCVBNM']]) {
+    [...row].forEach((letter, index) => make.set(`Key${letter}`, first + index));
+}
+for (const [index, digit] of [...'1234567890'].entries()) make.set(`Digit${digit}`, 0x02 + index);
+for (let key = 1; key <= 10; key++) make.set(`F${key}`, 0x3a + key);
+
+const extended = new Map([
+    ['ControlRight', 0x1d], ['AltRight', 0x38], ['NumpadEnter', 0x1c],
+    ['Home', 0x47], ['ArrowUp', 0x48], ['PageUp', 0x49], ['ArrowLeft', 0x4b],
+    ['ArrowRight', 0x4d], ['End', 0x4f], ['ArrowDown', 0x50], ['PageDown', 0x51],
+    ['Insert', 0x52], ['Delete', 0x53]
+]);
+
+export function pcKeyBytes(code, released = false) {
+    const mask = released ? 0x80 : 0;
+    if (extended.has(code)) return [0xe0, extended.get(code) | mask];
+    return make.has(code) ? [make.get(code) | mask] : null;
+}
