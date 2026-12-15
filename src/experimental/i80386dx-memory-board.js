@@ -220,7 +220,8 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000} = {}) {
+    if (![0x10000, 0x20000, 0x40000].includes(sramBytes)) throw new RangeError('SRAM must be 64, 128 or 256 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
     const bootstrap = serialTeletype ? 0x800 : 0x100;
@@ -247,7 +248,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
-    if (int13) rom.set(assembleWiredInt13(diskette), WIRED_INT13_ENTRY);
+    if (int13) rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     if (serialTeletype) rom.set([
         0x52, 0x50,                   // Preserve DX and AX on the caller's stack
@@ -539,7 +540,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype};

@@ -12,6 +12,7 @@ const FORMS = new Map([
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
     [0x01c6, {length: 2}], // ADD SI, AX
     [0x11d7, {length: 2}], // ADC DI, DX
+    [0x14, {length: 2}], // ADC AL, imm8
     [0x83d7, {length: 3}], // ADC DI, imm8
     [0x31d2, {length: 2}], // XOR DX, DX
     [0x98, {length: 1}], // CBW
@@ -21,6 +22,7 @@ const FORMS = new Map([
     [0xf7f1, {length: 2}], // DIV CX
     [0xf7f3, {length: 2}], // DIV BX
     [0xd3eb, {length: 2}], // SHR BX, CL
+    [0xd3e8, {length: 2}], // SHR AX, CL
     [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
     [0x88c8, {length: 2}], // MOV AL, CL
     [0xfec8, {length: 2}], // DEC AL
@@ -32,6 +34,7 @@ const FORMS = new Map([
     [0x48, {length: 1}], // DEC AX
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
+    [0xd1e8, {length: 2}], // SHR AX, 1
     [0x72, {length: 2}], // JB rel8
     [0x73, {length: 2}], // JAE rel8
     [0x76, {length: 2}], // JBE rel8
@@ -64,6 +67,7 @@ const FORMS = new Map([
     [0x88f0, {length: 2}], // MOV AL, DH
     [0x88c6, {length: 2}], // MOV DH, AL
     [0x89d1, {length: 2}], // MOV CX, DX
+    [0x89c1, {length: 2}], // MOV CX, AX
     [0x86e9, {length: 2}], // XCHG CH, CL
     [0x91, {length: 1}], // XCHG AX, CX
     [0x92, {length: 1}], // XCHG AX, DX
@@ -101,10 +105,14 @@ const FORMS = new Map([
     [0x8c86, {length: 4, kind: 'memory-write', width: 2, bpDisplacement: 2}], // MOV [BP+disp16], ES
     [0xc746, {length: 5, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV word [BP+disp8], imm16
     [0xc45e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES BX, [BP+disp8]
+    [0xc4be, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES DI, [BP+disp16]
+    [0x1e, {length: 1, stack: 'push'}], // PUSH DS
+    [0x1f, {length: 1, stack: 'pop'}], // POP DS
     [0x50, {length: 1, stack: 'push'}], // PUSH AX
     [0x52, {length: 1, stack: 'push'}], // PUSH DX
     [0x55, {length: 1, stack: 'push'}], // PUSH BP
     [0x56, {length: 1, stack: 'push'}], // PUSH SI
+    [0x57, {length: 1, stack: 'push'}], // PUSH DI
     [0x58, {length: 1, stack: 'pop'}], // POP AX
     [0x5a, {length: 1, stack: 'pop'}], // POP DX
     [0x5e, {length: 1, stack: 'pop'}], // POP SI

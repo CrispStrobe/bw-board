@@ -1,3 +1,13 @@
+## Wired 386DX disk BIOS DMA pages — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-dma-pages`. Base: `c4a0a28b`.
+The built-in BIOS sizes its DMA range from installed SRAM and programs
+the page latch from the caller's physical ES:BX address. It rejects
+cross-page and out-of-SRAM requests before the seek, keeps BIOS status
+at physical 441h with nonzero guest SS, and restores caller DS.
+FreeDOS 1.4 reads and copies its first directory sector via page 2.
+The next unsupported instruction is a stack-local ADD at `1FE0:7DD7`.
+
 ## Wired 386DX boot teletype and floppy CHS conversion — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-console`. Base: `9351c273`.

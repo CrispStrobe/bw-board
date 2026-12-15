@@ -25,9 +25,10 @@ export function wiredDisketteParameters(spec) {
     };
 }
 
-// The bootstrap has initialized drive A, the DMA cascade, IRQ6 and SS=0.
-// Scratch belongs to the BIOS even when the caller uses a different DS.
-export function assembleWiredInt13(diskette = null) {
+// The bootstrap has initialized drive A, the DMA cascade and IRQ6.
+// Use segment zero for BIOS data and keep the interrupt frame on the guest stack.
+export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
+    const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
     // A controller reset queues one SENSE INTERRUPT reply per drive.
     const drainResetCompletions = Array(4).fill(`
@@ -37,8 +38,13 @@ export function assembleWiredInt13(diskette = null) {
         in al,dx
     `).join('');
     return assembleRaw(`
-        mov ss:[0534h],dx
-        mov ss:[0536h],bp
+        push ds
+        push ax
+        xor ax,ax
+        mov ds,ax
+        pop ax
+        mov [0534h],dx
+        mov [0536h],bp
         cmp ax,0100h
         jae check_status_function
         jmp reset_disk
@@ -53,7 +59,7 @@ export function assembleWiredInt13(diskette = null) {
         ja check_transfer
         jmp get_geometry
     check_transfer:
-        mov ss:[0538h],al
+        mov [0538h],al
         cmp ax,0201h
         jb invalid_function
         cmp ax,023fh
@@ -69,7 +75,7 @@ export function assembleWiredInt13(diskette = null) {
     read_command:
         mov ax,4646h                ; AH is READ DATA, AL is channel 2 FDC-to-memory
     check_drive:
-        mov ss:[0546h],ax
+        mov [0546h],ax
         mov ax,dx
         cmp ax,0
         jz check_sector
@@ -83,7 +89,7 @@ export function assembleWiredInt13(diskette = null) {
         jbe valid_head
         jmp bad_sector
     valid_head:` : ''}
-        mov ss:[0539h],al
+        mov [0539h],al
         mov ax,cx
         mov al,ah
         ${diskette ? `
@@ -91,7 +97,7 @@ export function assembleWiredInt13(diskette = null) {
         jbe valid_cylinder
         jmp bad_seek
     valid_cylinder:` : ''}
-        mov ss:[053eh],al
+        mov [053eh],al
         mov al,cl
         cmp al,1
         jae check_start
@@ -101,36 +107,42 @@ export function assembleWiredInt13(diskette = null) {
         jbe check_track
         jmp bad_sector
     check_track:
-        mov ss:[0530h],al
-        mov al,ss:[0538h]
+        mov [0530h],al
+        mov al,[0538h]
         add al,cl
         dec al
         cmp al,${lastSector}
         jbe check_buffer
         jmp bad_sector
     check_buffer:
-        mov ss:[053ah],al
+        mov [053ah],al
         mov ax,es
-        cmp ax,0fffh
-        jbe check_offset
-        jmp bad_buffer
-    check_offset:
+        shr ax,12
+        mov [0548h],al
+        mov ax,es
         shl ax,4
         add ax,bx
-        jnc check_low
+        mov [0544h],ax
+        mov al,[0548h]
+        adc al,0
+        cmp al,${dmaPages}
+        jb valid_page
         jmp bad_buffer
-    check_low:
+    valid_page:
+        mov [0548h],al
+        cmp al,0
+        jne check_end
+        mov ax,[0544h]
         cmp ax,8000h
         jae check_end
         jmp bad_buffer
     check_end:
-        mov ss:[0544h],ax
-        mov al,ss:[0538h]
+        mov al,[0538h]
         xor ah,ah
         shl ax,9
         dec ax
-        mov ss:[053ch],ax
-        add ax,ss:[0544h]
+        mov [053ch],ax
+        add ax,[0544h]
         jnc seek_cylinder
         jmp bad_buffer
 
@@ -138,10 +150,10 @@ export function assembleWiredInt13(diskette = null) {
         mov dx,03f5h
         mov al,0fh
         out dx,al
-        mov al,ss:[0539h]
+        mov al,[0539h]
         shl al,2
         out dx,al
-        mov al,ss:[053eh]
+        mov al,[053eh]
         out dx,al
         sti
         hlt
@@ -149,55 +161,55 @@ export function assembleWiredInt13(diskette = null) {
         mov al,8
         out dx,al
         in al,dx
-        mov ss:[0542h],al
+        mov [0542h],al
         cmp al,80h
         jne read_pcn
         jmp bad_seek
     read_pcn:
         in al,dx
-        mov ss:[0543h],al
-        cmp al,ss:[053eh]
+        mov [0543h],al
+        cmp al,[053eh]
         je check_seek_status
         jmp bad_seek
     check_seek_status:
-        mov al,ss:[0542h]
+        mov al,[0542h]
         and al,0fbh
         cmp al,20h
         je transfer_sectors
         jmp bad_seek
 
     transfer_sectors:
-        mov al,0
+        mov al,[0548h]
         out 81h,al
         out 0ch,al
-        mov ax,ss:[0544h]
+        mov ax,[0544h]
         out 04h,al
         mov al,ah
         out 04h,al
-        mov ax,ss:[053ch]
+        mov ax,[053ch]
         out 05h,al
         mov al,ah
         out 05h,al
-        mov al,ss:[0546h]
+        mov al,[0546h]
         out 0bh,al
         mov al,2
         out 0ah,al
 
         mov dx,03f5h
-        mov al,ss:[0547h]
+        mov al,[0547h]
         out dx,al
-        mov al,ss:[0539h]
+        mov al,[0539h]
         shl al,2
         out dx,al
-        mov al,ss:[053eh]
+        mov al,[053eh]
         out dx,al
-        mov al,ss:[0539h]
+        mov al,[0539h]
         out dx,al
-        mov al,ss:[0530h]
+        mov al,[0530h]
         out dx,al
         mov al,2
         out dx,al
-        mov al,ss:[053ah]
+        mov al,[053ah]
         out dx,al
         mov al,1bh
         out dx,al
@@ -208,23 +220,23 @@ export function assembleWiredInt13(diskette = null) {
         cli
 
         in al,dx
-        mov ss:[0520h],al
+        mov [0520h],al
         in al,dx
-        mov ss:[0521h],al
+        mov [0521h],al
         in al,dx
-        mov ss:[0522h],al
+        mov [0522h],al
         in al,dx
-        mov ss:[0523h],al
+        mov [0523h],al
         in al,dx
-        mov ss:[0524h],al
+        mov [0524h],al
         in al,dx
-        mov ss:[0525h],al
+        mov [0525h],al
         in al,dx
-        mov ss:[0526h],al
-        mov al,ss:[0520h]
+        mov [0526h],al
+        mov al,[0520h]
         test al,0c0h
         jz check_terminal_count
-        mov al,ss:[0521h]
+        mov al,[0521h]
         test al,2                   ; ST1.NW
         jnz write_protected
         jmp bad_sector
@@ -232,12 +244,12 @@ export function assembleWiredInt13(diskette = null) {
         in al,08h
         test al,4
         jz bad_buffer
-        mov al,ss:[0538h]
+        mov al,[0538h]
     success:
         xor ah,ah
-        mov ss:[0532h],ax
+        mov [0532h],ax
         mov al,0
-        mov ss:[0441h],al
+        mov [0441h],al
         jmp clear_carry
 
     get_geometry:
@@ -248,7 +260,7 @@ export function assembleWiredInt13(diskette = null) {
         mov bx,${diskette.type}
         mov cx,${diskette.cx}
         mov ax,${diskette.dx}
-        mov ss:[0534h],ax
+        mov [0534h],ax
         mov ax,0f000h
         mov es,ax
         mov di,${WIRED_DISKETTE_PARAMETERS}
@@ -262,17 +274,17 @@ export function assembleWiredInt13(diskette = null) {
         mov ax,dx
         cmp al,0
         jne bad_function
-        mov al,ss:[0441h]
+        mov al,[0441h]
         mov ah,al
         mov al,0
-        mov ss:[0532h],ax
+        mov [0532h],ax
         cmp ax,0
         jnz set_carry
     clear_carry:
         mov bp,sp
-        mov ax,[bp+4]
+        mov ax,[bp+6]
         and al,0feh
-        mov [bp+4],ax
+        mov [bp+6],ax
         jmp done
 
     bad_function:
@@ -290,18 +302,19 @@ export function assembleWiredInt13(diskette = null) {
     bad_seek:
         mov ax,4000h
     fail:
-        mov ss:[0532h],ax
+        mov [0532h],ax
         mov al,ah
-        mov ss:[0441h],al
+        mov [0441h],al
     set_carry:
         mov bp,sp
-        mov ax,[bp+4]
+        mov ax,[bp+6]
         or al,1
-        mov [bp+4],ax
+        mov [bp+6],ax
     done:
-        mov ax,ss:[0532h]
-        mov dx,ss:[0534h]
-        mov bp,ss:[0536h]
+        mov ax,[0532h]
+        mov dx,[0534h]
+        mov bp,[0536h]
+        pop ds
         iret
 
     reset_disk:
@@ -329,7 +342,7 @@ export function assembleWiredInt13(diskette = null) {
         mov al,2
         out dx,al
         mov al,4                   ; Up to four recalibrations of 77 steps
-        mov ss:[0538h],al
+        mov [0538h],al
     recalibrate:
         mov al,7
         out dx,al
@@ -343,21 +356,21 @@ export function assembleWiredInt13(diskette = null) {
         in al,dx
         cmp al,80h
         je reset_failed
-        mov ss:[0542h],al
+        mov [0542h],al
         in al,dx
-        mov ss:[0543h],al
-        mov al,ss:[0542h]
+        mov [0543h],al
+        mov al,[0542h]
         cmp al,70h                 ; Abnormal seek end with equipment check
         jne check_recalibrated
-        mov al,ss:[0538h]
+        mov al,[0538h]
         dec al
-        mov ss:[0538h],al
+        mov [0538h],al
         jnz recalibrate
         jmp reset_failed
     check_recalibrated:
         cmp al,20h
         jne reset_failed
-        mov al,ss:[0543h]
+        mov al,[0543h]
         cmp al,0
         jne reset_failed
         jmp success

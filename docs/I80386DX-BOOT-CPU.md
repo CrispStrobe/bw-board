@@ -546,11 +546,13 @@ ST0 and the reported cylinder before programming DMA. The requested
 range must stay within the addressed track.
 [Floppy controller SEEK and SENSE commands](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
 
-The service uses the bootstrap's zero SS for its scratch area and leaves
-the caller's DS and data intact. The physical range computed from ES:BX
-must fit entirely within `8000h–FFFFh`.
-The last byte may be at FFFFh, including for different segment:offset
-pairs representing the same address. On success it returns the sector
+The service saves the guest's DS and uses segment zero for its scratch
+area and BIOS status. The interrupt frame stays on the guest's stack,
+including when the boot loader changes SS after relocating.
+The physical range computed from ES:BX must start at or above `8000h`,
+fit in installed SRAM, and stay within one 64 KiB DMA page. The last byte
+may sit at the end of that page. Equivalent segment:offset pairs select
+the same page and offset. On success the service returns the sector
 count in AL with AH and carry clear. Errors set carry and leave AL
 zero. AH reports 01h for an invalid function or count, 03h for write
 protection, 04h for a sector error, 09h for an invalid DMA buffer, or
@@ -613,8 +615,9 @@ path. On-disk export from the Brickwright app remains separate work.
 The ROM records the result in the BIOS data area at `0040:0041`.
 AH=01h returns that status in AH and sets carry when the saved
 status indicates failure. A successful read, write or reset clears the
-saved error. The handler uses SS-relative scratch storage, so callers
-keep their DS value. See [Ralf Brown's INT 13h status entry](https://fd.lod.bz/rbil/interrup/bios/1301.html).
+saved error. The handler restores the caller's DS and uses the same
+status byte regardless of where the caller's stack resides.
+See [Ralf Brown's INT 13h status entry](https://fd.lod.bz/rbil/interrup/bios/1301.html).
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-bios-write
@@ -649,7 +652,8 @@ be inferred from image length. The board configures the ROM from the
 controller's resolved geometry, as the INT 13h CLI does.
 
 To build a ROM separately, pass the mounted disk's geometry to
-`createI80386DXFloppyBootROM({int13: true, floppyGeometry})`. The BIOS
+`createI80386DXFloppyBootROM({int13: true, floppyGeometry, sramBytes})`.
+Use the board's SRAM size when building the ROM separately. The BIOS
 supports one-based layouts with 512-byte sectors and up to 256 cylinders,
 two heads, and 63 sectors per track.
 
@@ -709,8 +713,11 @@ The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations
 and sends its progress dot through COM1. Its first directory read
-requests a buffer at `1FE0:63A0` (physical `261A0h`). The disk BIOS
-returns AH=09h because its transfer buffer is limited to DMA page zero.
-The loader prints `.Error!` and reaches its keyboard wait at
-`1FE0:7D59`. This probe uses an unpacked image supplied at runtime.
+requests a buffer at `1FE0:63A0` (physical `261A0h`). The BIOS selects
+DMA page 2 and reads the sector into that buffer. The loader copies
+the sector with REP MOVSB and reaches a memory-destination ADD at
+`1FE0:7DD7`. The raw CLI shows `.` on COM1 and 1,024 DMA bytes, which
+include the boot and first directory sectors. The next instruction
+needs a wired read-modify-write operand. This probe uses an unpacked
+image supplied at runtime.
 [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
