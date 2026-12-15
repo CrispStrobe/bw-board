@@ -864,3 +864,25 @@ subsequent LDS and LES pointer loads and the drive-table writes
 through ES. It reached the kernel's next `CMP BX, imm16` at
 `8F99:A96A`, which is outside the current wired instruction subset.
 Both startup probes stage memory at their stated checkpoints.
+
+## Kernel vector setup and startup output
+
+The kernel saves selected BIOS vectors, installs its own vectors, and
+uses its INT 29h handler to send startup text to BIOS INT 10h. These
+operations now run through the wired IVT, RAM and stack. INT 29h reads
+the handler that the guest installed. If the vector is still zero, the
+adapter reports `UNINITIALIZED_BOOT_VECTOR` before writing the stack
+frame. The existing BIOS teletype handler delivers each byte through
+the COM1 UART.
+
+Setup also uses indexed 16-bit displacements and absolute addresses
+that precede an immediate value. The adapter computes these addresses
+before requesting a memory transfer and honors segment overrides.
+Both solvers exercise a guest-installed INT 29h, its nested BIOS
+interrupt, and the zero-vector case.
+
+A compiled-board probe resumed the original unpacked FreeDOS 1.4
+kernel at `8F99:A96A`. Over the next 83,194 phases it printed the
+kernel 2043 banner and the complete compatibility line, including
+`7.10 - WATCOMC - FAT32 support`. The probe then stopped at
+`8F99:D2E0`, a BP-relative word store outside the wired subset.

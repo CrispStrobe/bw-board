@@ -19,13 +19,16 @@ const FORMS = new Map([
     [0x11c9, {length: 2}], // ADC CX, CX
     [0x28fc, {length: 2}], // SUB AH, BH
     [0x29e8, {length: 2}], // SUB AX, BP
-    [0x806c, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: true, writeBack: true}], // SUB byte [SI+disp8], imm8
+    [0x806c, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // SUB byte [SI+disp8], imm8
     [0x83d9, {length: 3}], // SBB CX, imm8
     [0x05, {length: 3}], // ADD AX, imm16
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
     [0x0346, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD AX, [BP+disp8]
     [0x1356, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADC DX, [BP+disp8]
     [0x01c6, {length: 2}], // ADD SI, AX
+    [0x01c7, {length: 2}], // ADD DI, AX
+    [0x89d9, {length: 2}], // MOV CX, BX
+    [0x8d5e, {length: 3}], // LEA BX, [BP+disp8]
     [0x01f6, {length: 2}], // ADD SI, SI
     [0x0186, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2, writeBack: true}], // ADD [BP+disp16], AX
     [0x8346, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], imm8
@@ -154,7 +157,7 @@ const FORMS = new Map([
     [0x8bf7, {length: 2}], // MOV SI, DI
     [0x8a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV AL, [BP+disp8]
     [0x8a17, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'bx'}], // MOV DL, [BX]
-    [0x8a57, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: true}], // MOV DL, [BX+disp8]
+    [0x8a57, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV DL, [BX+disp8]
     [0x8a56, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV DL, [BP+disp8]
     [0x8b4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV CX, [BP+disp8]
     [0x8b46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
@@ -162,10 +165,10 @@ const FORMS = new Map([
     [0x8b5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
     [0x8b76, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
     [0x8b7e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}],
-    [0x8b45, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: true}], // MOV AX, [DI+disp8]
+    [0x8b45, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV AX, [DI+disp8]
     [0x8b16, {length: 4, kind: 'memory-read', width: 2}], // MOV DX, [disp16]
     [0x8807, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV [BX], AL
-    [0x8857, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: true}], // MOV [BX+disp8], DL
+    [0x8857, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], DL
     [0x881e, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], BL
     [0x8916, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DX
     [0x8b2e, {length: 4, kind: 'memory-read', width: 2}], // MOV BP, [disp16]
@@ -175,7 +178,7 @@ const FORMS = new Map([
     [0x8976, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}],
     [0x897e, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}],
     [0x899e, {length: 4, kind: 'memory-write', width: 2, bpDisplacement: 2}],
-    [0x8c47, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: true}], // MOV [BX+disp8], ES
+    [0x8c47, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], ES
     [0x8c5e, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV [BP+disp8], DS
     [0x8c86, {length: 4, kind: 'memory-write', width: 2, bpDisplacement: 2}], // MOV [BP+disp16], ES
     [0xc746, {length: 5, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV word [BP+disp8], imm16
@@ -259,6 +262,88 @@ const FORMS = new Map([
     [0xfb, {length: 1}], // STI
     [0xcb, {length: 1, returnWords: 2}], // RETF
     [0xcf, {length: 1, returnWords: 3}], // IRET
+
+    // FreeDOS vector setup and startup output.
+    [0x81fb, {length: 4}], // CMP BX, imm16
+    [0x81fe, {length: 4}], // CMP SI, imm16
+    [0x83fa, {length: 3}], // CMP DX, imm8
+    [0x83fb, {length: 3}], // CMP BX, imm8
+    [0x88c3, {length: 2}], // MOV BL, AL
+    [0x30ff, {length: 2}], // XOR BH, BH
+    [0xd1e3, {length: 2}], // SHL BX, 1
+    [0xd1e1, {length: 2}], // SHL CX, 1
+    [0x83c3, {length: 3}], // ADD BX, imm8
+    [0x83c6, {length: 3}], // ADD SI, imm8
+    [0x83c4, {length: 3}], // ADD SP, imm8
+    [0x83ec, {length: 3}], // SUB SP, imm8
+    [0x89da, {length: 2}], // MOV DX, BX
+    [0x89c2, {length: 2}], // MOV DX, AX
+    [0x89cf, {length: 2}], // MOV DI, CX
+    [0x89fe, {length: 2}], // MOV SI, DI
+    [0x42, {length: 1}], // INC DX
+    [0x43, {length: 1}], // INC BX
+    [0x7e, {length: 2}], // JLE rel8
+    [0x84c0, {length: 2}], // TEST AL, AL
+    [0x8d56, {length: 3}], // LEA DX, [BP+disp8]
+    [0x8d57, {length: 3}], // LEA DX, [BX+disp8]
+    [0x8d7c, {length: 3}], // LEA DI, [SI+disp8]
+    [0x8a07, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'bx'}], // MOV AL, [BX]
+    [0x8a04, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'si'}], // MOV AL, [SI]
+    [0x8b07, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx'}], // MOV AX, [BX]
+    [0x8b57, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV DX, [BX+disp8]
+    [0x8b5c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV BX, [SI+disp8]
+    [0x8b9f, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // MOV BX, [BX+disp16]
+    [0x8b1e, {length: 4, kind: 'memory-read', width: 2}], // MOV BX, [disp16]
+    [0x8947, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], AX
+    [0x8957, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], DX
+    [0x8917, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], DX
+    [0x894f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], CX
+    [0xc606, {length: 5, kind: 'memory-write', width: 1, immediateBytes: 1}], // MOV byte [disp16], imm8
+    [0xc607, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV byte [BX], imm8
+    [0xc707, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV word [BX], imm16
+    [0xc747, {length: 5, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV word [BX+disp8], imm16
+    [0x803e, {length: 5, kind: 'memory-read', width: 1, immediateBytes: 1}], // CMP byte [disp16], imm8
+    [0x833e, {length: 5, kind: 'memory-read', width: 2, immediateBytes: 1}], // CMP word [disp16], imm8
+    [0x40, {length: 1}], // INC AX
+    [0x7c, {length: 2}], // JL rel8
+    [0x99, {length: 1}], // CWD
+    [0x85db, {length: 2}], // TEST BX, BX
+    [0x8cd9, {length: 2}], // MOV CX, DS
+    [0xd1f2, {length: 2}], // SAL DX, 1
+    [0x8ec1, {length: 2}], // MOV ES, CX
+    [0x89df, {length: 2}], // MOV DI, BX
+    [0xc646, {length: 4, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV byte [BP+disp8], imm8
+    [0x883e, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], BH
+    [0x803c, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'si'}], // CMP byte [SI], imm8
+    [0x80eb, {length: 3}], // SUB BL, imm8
+    [0x804e, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // OR byte [BP+disp8], imm8
+    [0x8b85, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2}], // MOV AX, [DI+disp16]
+    [0x8b5f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV BX, [BX+disp8]
+    [0x8b4d, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV CX, [DI+disp8]
+    [0x837e, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP word [BP+disp8], imm8
+    [0x2946, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SUB [BP+disp8], AX
+    [0xf646, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1}], // TEST byte [BP+disp8], imm8
+    [0x83f9, {length: 3}], // CMP CX, imm8
+    [0x85d2, {length: 2}], // TEST DX, DX
+    [0x85c9, {length: 2}], // TEST CX, CX
+    [0x7d, {length: 2}], // JGE rel8
+    [0x39da, {length: 2}], // CMP DX, BX
+    [0x39f7, {length: 2}], // CMP DI, SI
+    [0x89d7, {length: 2}], // MOV DI, DX
+    [0x89d3, {length: 2}], // MOV BX, DX
+    [0x89ca, {length: 2}], // MOV DX, CX
+    [0x89fa, {length: 2}], // MOV DX, DI
+    [0x09d0, {length: 2}], // OR AX, DX
+    [0x4e, {length: 1}], // DEC SI
+    [0x8cd1, {length: 2}], // MOV CX, SS
+    [0x8a87, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV AL, [BX+disp16]
+    [0x8804, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'si'}], // MOV [SI], AL
+    [0xc604, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'si'}], // MOV byte [SI], imm8
+    [0x8a05, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV AL, [DI]
+    [0x8a24, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'si'}], // MOV AH, [SI]
+    [0x47, {length: 1}], // INC DI
+    [0x8825, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'di'}], // MOV [DI], AH
+    [0x8b47, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV AX, [BX+disp8]
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -475,6 +560,9 @@ export class I80386DXBootCPU {
         }
         if (frame.transfers.length) return;
         if (frame.stage === 'entry') {
+            if (frame.software && frame.vector === 0x29 && frame.reads.every(({value}) => value === 0)) {
+                throw new CircuitFault('UNINITIALIZED_BOOT_VECTOR', 'INT 29h requires a guest-installed handler');
+            }
             const delivered = frame.software ? this.#execute() : this.#cpu.interrupt(frame.vector, {nmi: frame.nmi});
             if (!delivered || frame.accessed !== 4 || frame.writes.length !== 6) {
                 throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
@@ -546,7 +634,8 @@ export class I80386DXBootCPU {
             const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
             const teletype = vector === 0x10 && functionNumber === 0x0e;
             const keyboard = vector === 0x16 && functionNumber <= 0x01;
-            if (vector !== 0x12 && vector !== 0x13 && !(this.#serialTeletype && (teletype || keyboard))) {
+            const guestConsole = vector === 0x29;
+            if (vector !== 0x12 && vector !== 0x13 && !guestConsole && !(this.#serialTeletype && (teletype || keyboard))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }
@@ -602,18 +691,18 @@ export class I80386DXBootCPU {
         }
 
         if (form.kind) {
-            const lastByte = this.#bytes[instructionLength - 1];
-            let offset = this.#bytes[instructionLength - 2] | (lastByte << 8);
-            if (form.bpDisplacement) {
-                const index = opcodeIndex + 2;
-                const displacement = form.bpDisplacement === 1
-                    ? this.#bytes[index] << 24 >> 24
-                    : this.#bytes[index] | (this.#bytes[index + 1] << 8);
-                offset = (this.#cpu.bp + displacement) & 0xffff;
-            }
-            if (form.indexRegister) {
-                const displacement = form.indexDisplacement ? this.#bytes[opcodeIndex + 2] << 24 >> 24 : 0;
-                offset = (this.#cpu[form.indexRegister] + displacement) & 0xffff;
+            const indexRegister = form.bpDisplacement ? 'bp' : form.indexRegister;
+            const displacementBytes = form.bpDisplacement ?? form.indexDisplacement ?? 0;
+            const displacementIndex = opcodeIndex + 2;
+            const addressEnd = instructionLength - (form.immediateBytes ?? 0);
+            let offset = this.#bytes[addressEnd - 2] | (this.#bytes[addressEnd - 1] << 8);
+            if (indexRegister) {
+                let displacement = 0;
+                if (displacementBytes === 1) displacement = this.#bytes[displacementIndex] << 24 >> 24;
+                else if (displacementBytes === 2) {
+                    displacement = this.#bytes[displacementIndex] | (this.#bytes[displacementIndex + 1] << 8);
+                }
+                offset = (this.#cpu[indexRegister] + displacement) & 0xffff;
             }
             const segment = override ?? (form.bpDisplacement ? SEG_SS : SEG_DS);
             this.#memory = this.#memoryOperand(form.kind, segment, offset, form.width);

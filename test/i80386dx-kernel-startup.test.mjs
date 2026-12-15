@@ -13,14 +13,14 @@ function readRAM(board, start, length) {
     });
 }
 
-function bootFloppy(netBackend, program, {ramKiB = 256, payload} = {}) {
+function bootFloppy(netBackend, program, {ramKiB = 256, payload, com1 = false} = {}) {
     const floppyImage = new Uint8Array(512);
     floppyImage.set(assembleRaw(program, 0x7c00));
     if (payload) floppyImage.set(payload, 0x100);
     floppyImage.set([0x55, 0xaa], 0x1fe);
     const board = createI80386DXMemoryBoard({
         enabled: true, cpuPackage: 'pga132', netBackend, sramBytes: ramKiB * 1024,
-        floppy: true, floppyBIOS: true, atDMA: true, pic: true, interrupts: true, floppyImage,
+        floppy: true, floppyBIOS: true, atDMA: true, pic: true, interrupts: true, floppyImage, com1,
         floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512}
     });
     board.stepPhase({reset: true});
@@ -224,5 +224,70 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(result.postByte, 0xda);
         assert.deepEqual([...readRAM(board, 0x4040, 5)], [0x55, 0, 0, 4, 0x7a]);
         assert.equal(result.cpu.sp, 0x0705);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: guest-installed INT 29h nests the BIOS teletype over wired vectors`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            mov ds,ax
+            xor ax,ax
+            mov es,ax
+            mov bx,00a4h
+            db 26h,0c7h,07h        ; MOV word ES:[BX], handler
+            dw handler
+            db 26h,0c7h,47h,02h   ; MOV word ES:[BX+2], 0
+            dw 0
+            db 26h,0c6h,06h,03h,06h,41h   ; MOV byte ES:[0603h], 41h
+            db 26h,80h,3eh,03h,06h,41h   ; CMP byte ES:[0603h], 41h
+            jne failed
+            mov bx,0900h
+            db 26h,8bh,9fh,03h,0fdh   ; MOV BX, ES:[BX-02FDh]
+            cmp bx,41h
+            jne failed
+            mov al,41h
+            stc
+            int 29h
+            jnc failed
+            cmp al,41h
+            jne failed
+            mov al,0dbh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        handler:
+            push ax
+            mov ah,0eh
+            int 10h
+            pop ax
+            iret
+        `, {com1: true});
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.cpu.softwareInterruptCount, 2);
+        assert.equal(result.postByte, 0xdb);
+        assert.deepEqual(board.drainSerial(), [0x41]);
+        assert.equal(readRAM(board, 0x603, 1)[0], 0x41);
+    });
+
+    test(`${netBackend}: an uninitialized INT 29h faults before writing its stack frame`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            int 29h
+            hlt
+        `);
+        assert.throws(() => board.runPhases(24000), {code: 'UNINITIALIZED_BOOT_VECTOR'});
+        assert.equal(board.snapshot().cpu.sp, 0x0705);
+        assert.equal(board.snapshot().cpu.softwareInterruptCount, undefined);
+        assert.deepEqual([...readRAM(board, 0x1aff, 6)], [0, 0, 0, 0, 0, 0]);
     });
 }

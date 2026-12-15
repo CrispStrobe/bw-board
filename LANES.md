@@ -1,3 +1,14 @@
+## Wired 386DX FreeDOS vector setup and banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drives`. Base: `d460cae3`.
+The wired phase adapter handles the kernel's vector setup and startup
+output. FreeDOS installs its own INT 29h handler and sends its startup
+banner through a nested BIOS INT 10h and the wired COM1 UART. Both
+solvers cover guest vector installation and dispatch, a zero vector,
+and indexed and absolute operand forms used in startup. The original
+kernel was tested from staging checkpoints. A DOS prompt and
+Brickwright integration remain open.
+
 ## Wired 386DX FreeDOS high-memory startup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-startup`. Base: `7d52eeab`.
