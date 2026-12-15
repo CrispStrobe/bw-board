@@ -1,3 +1,12 @@
+## Standalone functional 386 PC runner — CLAIMED, 2026-12-15
+
+Owner: Codex. Base: `e327fb1c`. Scope: a bounded Node CLI over the
+existing 386 worker, local media, scheduled input, serial and display
+output, floppy capture and focused executable checks. Own
+`scripts/pc-run.mjs`, its test, the invocation in package.json and
+the corresponding operator note. CPU, worker protocol, wired models,
+and app integration stay in their existing lanes.
+
 ## Wired 386DX BIOS INT 13h disk writes — CLAIMED, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-int13-write`. Base: caller-DS
