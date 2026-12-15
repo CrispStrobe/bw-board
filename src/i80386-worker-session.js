@@ -3,6 +3,7 @@ import {I80386_SLICE_NS, I80386_INPUTS_PER_SLICE} from './i80386-worker-protocol
 const FRAME_NS = Math.round(1e9 / 60);
 const INPUT_CAPACITY = 256;
 const SERIAL_CAPACITY = 8192;
+const isKeyByte = byte => Number.isInteger(byte) && byte >= 0 && byte <= 255;
 
 /**
  * Drive a functional PC worker on a host's frame clock. Owns the client until
@@ -140,8 +141,13 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         stepInstruction: () => change('paused', pc.stepInstruction),
         pump,
         keyIn(byte) {
-            return pc.inputCapabilities.keyboard && Number.isInteger(byte) &&
-                byte >= 0 && byte <= 255 && enqueue({kind: 'key', byte});
+            return pc.inputCapabilities.keyboard && isKeyByte(byte) && enqueue({kind: 'key', byte});
+        },
+        keySequence(bytes) {
+            if (closed || !pc.inputCapabilities.keyboard || !Array.isArray(bytes) ||
+                inputs.length + bytes.length > INPUT_CAPACITY || !Array.from(bytes).every(isKeyByte)) return false;
+            inputs.push(...bytes.map(byte => ({kind: 'key', byte})));
+            return true;
         },
         mouseIn({dx, dy, buttons}) {
             return pc.inputCapabilities.mouse && Number.isSafeInteger(dx) && Number.isSafeInteger(dy) &&

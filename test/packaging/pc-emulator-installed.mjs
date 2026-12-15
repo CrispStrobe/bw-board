@@ -18,7 +18,7 @@ bios.set([
 test('the installed package contains only the reviewed runtime and notices', () => {
     assert.equal(typeof createI80386Worker, 'function');
     assert.deepEqual(readdirSync(packageRoot).sort(), [
-        'LICENSE', 'NOTICE.md', 'README.md', 'index.d.ts', 'node.d.ts', 'package.json', 'scripts', 'src', 'wasm'
+        'LICENSE', 'NOTICE.md', 'README.md', 'index.d.ts', 'node.d.ts', 'package.json', 'player', 'scripts', 'src', 'wasm'
     ]);
     const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
     assert.equal(manifest.dependencies, undefined);

@@ -48,5 +48,7 @@ No firmware or disk images are included. Run
 `npm run test:pc-emulator-package` to verify an offline installation in a
 separate project.
 
-Version 0.1 covers the functional 386. Interactive terminal, other PC
-generations, graphical player and registry publishing remain open.
+Version 0.2 adds a static player at `player/` in the installed package. It
+runs the same Worker with local BIOS and disk files, a canvas display, keyboard
+input, COM1 output and floppy export. Interactive serial input, support for
+other PC generations, native installers and registry publishing remain open.

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>386 PC player</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./player.js"></script>
+</head>
+<body>
+  <main>
+    <h1>386 PC player</h1>
+    <form id="media">
+      <fieldset id="media-fields">
+        <label>Machine
+          <select name="profile" id="profile">
+            <option value="at">386 AT · CGA</option>
+            <option value="freedos-vga">386 AT · VGA</option>
+          </select>
+        </label>
+        <label>BIOS ROM <input type="file" name="bios" required></label>
+        <label id="vga-slot" hidden>VGA ROM <input type="file" name="vga-rom" disabled></label>
+        <label>Floppy <input type="file" name="floppy"></label>
+        <label>ATA disk <input type="file" name="hdd"></label>
+      </fieldset>
+      <button id="boot" type="submit" disabled>Boot</button>
+    </form>
+    <div id="screen-panel">
+      <div class="toolbar">
+        <button id="run" disabled>Resume</button>
+        <button id="pause" disabled>Pause</button>
+        <button id="reset" disabled>Reset</button>
+        <button id="save" disabled>Save floppy</button>
+        <button id="expand" aria-pressed="false">Full screen</button>
+        <span id="status" role="status">Choose a BIOS ROM</span>
+      </div>
+      <canvas id="screen" width="640" height="400" tabindex="0"
+        aria-label="386 display and keyboard" aria-describedby="keyboard-hint"></canvas>
+      <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.</p>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <details id="serial-panel" hidden>
+      <summary>COM1 output</summary>
+      <pre id="serial"></pre>
+    </details>
+  </main>
+</body>
+</html>

@@ -37,6 +37,7 @@ src/i80386-target.js
 src/i80386-worker-entry.js
 src/i80386-worker-protocol.js
 src/i80386-worker-runtime.js
+src/i80386-worker-session.js
 src/i80386-worker.js
 src/i8086-cga.js
 src/i8086-debug.js
