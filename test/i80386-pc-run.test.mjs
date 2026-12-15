@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+
+const cli = fileURLToPath(new URL('../scripts/pc-run.mjs', import.meta.url));
+const run = args => spawnSync(process.execPath, [cli, ...args], {timeout: 20000});
+
+test('headless 386 schedules real keyboard and UART input, saves the framebuffer and copies the floppy', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-run-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const path = name => join(dir, name);
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0); // Reset vector to F000:0100.
+    bios.set([
+        0xfa, 0xba, 0xfd, 0x03, 0xec, 0xa8, 0x01, 0x74, 0xfb, // Wait for UART RX.
+        0xba, 0xf8, 0x03, 0xec, 0xee, 0xe4, 0x60, 0xee,       // Echo UART and keyboard via COM1.
+        0xba, 0xd8, 0x03, 0xb0, 0x09, 0xee,                   // Enable CGA text.
+        0xba, 0x00, 0xb8, 0x8e, 0xc2,                         // MOV ES,B800h.
+        0x26, 0xc7, 0x06, 0x00, 0x00, 0x41, 0x07, 0xf4       // Write 'A' and halt.
+    ], 0x100);
+    const floppy = Buffer.alloc(360 * 1024);
+    floppy.write('Brickwright PC runner');
+    await writeFile(path('bios.bin'), bios);
+    await writeFile(path('floppy.img'), floppy);
+    await writeFile(path('disk.img'), Buffer.alloc(4 * 17 * 512));
+
+    const result = run(['--bios', path('bios.bin'), '--floppy', path('floppy.img'), '--hdd', path('disk.img'),
+        '--guest-ms', '5', '--key', '2:0x1e', '--serial-in', '2:65',
+        '--screen', path('screen.ppm'), '--save-floppy', path('saved.img'), '--report', path('state.json')]);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.deepEqual([...result.stdout], [65, 0x1e]);
+    assert.deepEqual(await readFile(path('saved.img')), floppy);
+    const frame = await readFile(path('screen.ppm'));
+    const header = /^P6\n(\d+) (\d+)\n255\n/.exec(frame.toString('ascii', 0, 32));
+    assert.ok(header);
+    assert.equal(frame.length, header[0].length + Number(header[1]) * Number(header[2]) * 3);
+    const pixels = frame.subarray(header[0].length);
+    assert.ok(pixels.some(byte => byte !== pixels[0]), 'the guest drew a visible glyph');
+    const state = JSON.parse(await readFile(path('state.json'), 'utf8'));
+    assert.equal(state.schema, 'bw.pc-run.v1');
+    assert.equal(state.inputsDelivered, 2);
+    assert.equal(state.droppedSerialBytes, 0);
+    assert.equal(state.registers.halted, true);
+    assert.ok(BigInt(state.timeNs) >= 5000000n);
+    const overwrite = run(['--bios', path('bios.bin'), '--guest-ms', '1', '--report', path('state.json')]);
+    assert.ifError(overwrite.error);
+    assert.equal(overwrite.status, 1);
+    assert.match(overwrite.stderr.toString(), /EEXIST/);
+    assert.deepEqual(JSON.parse(await readFile(path('state.json'), 'utf8')), state);
+});
+
+test('headless 386 rejects out-of-window input, floppy capture without a disk and invalid media', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-run-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const bios = join(dir, 'bios.bin');
+    const floppy = join(dir, 'floppy.img');
+    await writeFile(bios, new Uint8Array(65536));
+    await writeFile(floppy, Uint8Array.of(0));
+    for (const [arguments_, expected] of [
+        [['--guest-ms', '5', '--key', '5:0x1e'], /MS below --guest-ms/],
+        [['--serial-in', '0:256'], /BYTE in 0–255/],
+        [['--save-floppy', join(dir, 'out.img')], /requires --floppy/],
+        [['--floppy', floppy], /floppy image must be/],
+        [['--hdd', floppy], /ATA image size is not divisible/]
+    ]) {
+        const result = run(['--bios', bios, ...arguments_]);
+        assert.ifError(result.error);
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout.length, 0);
+        assert.match(result.stderr.toString(), expected);
+    }
+});
