@@ -1923,3 +1923,128 @@ for (const netBackend of ['reference', 'compiled']) {
         ]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: register MOV handles either encoding and preserves flags and untouched bytes`, () => {
+        const f = fixture({netBackend, phaseBudget: 830, program: assembleRaw(`
+            xor cx,cx
+            stc
+            mov ax,8001h
+            mov bx,4412h
+            db 88h,0fch          ; MOV AH,BH
+            db 8ah,0ebh          ; MOV CH,BL
+            db 8bh,0f3h          ; MOV SI,BX
+            db 89h,0f7h          ; MOV DI,SI
+            jnz failed
+            jnc failed
+            cmp ax,4401h
+            jne failed
+            mov ax,cx
+            cmp ax,1200h
+            jne failed
+            db 8bh,0c7h          ; MOV AX,DI
+            cmp ax,4412h
+            jne failed
+            mov al,75h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x75]);
+        assert.ok(f.completed.every(({kind}) => !kind.startsWith('memory-')));
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS configuration dispatches an indexed handler through a split return frame`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov bx,0500h
+            mov ax,4401h
+            mov [0500h],ax
+            mov si,[bx]
+            cmp si,4401h
+            jne failed
+            db 0b8h
+            dw handler
+            mov [0503h],ax
+            mov ax,0ffffh
+            mov [0507h],ax
+            mov sp,0705h
+            call word ptr [bx+3]
+            jnz failed
+            jnc failed
+            mov al,76h
+            out 80h,al
+            hlt
+        handler:
+            stc
+            inc word ptr [0507h]
+            ret
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x76]);
+        assert.deepEqual([0x507, 0x508].map(f.readRam), [0, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x500, 2], [0x503, 1], [0x504, 1],
+            [0x507, 1], [0x508, 1], [0x703, 1], [0x704, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS configuration evaluates signed products and byte fields from SS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0505h
+            mov ax,0fffeh
+            mov [bp-2],ax
+            mov ax,3
+            imul word ptr [bp-2]
+            jc failed
+            cmp ax,0fffah
+            jne failed
+            cmp dx,0ffffh
+            jne failed
+
+            mov di,0fffeh
+            mov ax,3
+            imul di
+            cmp ax,0fffah
+            jne failed
+            mov ax,1000h
+            mov bx,1
+            db 29h,0d8h          ; SUB AX,BX
+            cmp ax,0fffh
+            jne failed
+
+            mov cx,0274h
+            sub cx,0271h
+            mov al,5
+            mov [bp-1],al
+            mov ax,0103h
+            shl al,cl
+            or al,[bp-1]
+            cmp ax,011dh
+            jne failed
+            mov al,77h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x77]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1], [0x1504, 1]]);
+    });
+}

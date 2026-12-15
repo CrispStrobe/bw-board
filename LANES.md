@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS configuration parsing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d54ee36b`.
+Replayed the original configuration-sector transfer through wired
+DMA and exercised a later parser checkpoint. Register-only MOV and
+the indexed handler and arithmetic forms have tests on both solvers.
+The last bounded replay was still running at `8F99:56C9`.
+
 ## Wired 386DX FreeDOS configuration-file lookup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-config-file`.
