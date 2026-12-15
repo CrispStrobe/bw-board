@@ -714,6 +714,11 @@ Words and far pointers that cross a data-lane boundary use the same
 physical split as direct operands. The adapter checks segment limits
 before issuing an operand transfer.
 
+CMPSB and CMPSW use two physical reads per iteration, first from DS:SI
+and then from ES:DI. REPE and REPNE leave the repeat count, indexes,
+and flags to the instruction engine. Zero-count compares skip both
+operand cycles, and a word spanning data lanes is split on the bus.
+
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations

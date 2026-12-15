@@ -131,9 +131,15 @@ const FORMS = new Map([
     [0xa3, {length: 3, kind: 'memory-write', width: 2}],
     [0xa4, {length: 1, moveString: 1}], // MOVSB
     [0xa5, {length: 1, moveString: 2}], // MOVSW
+    [0xa6, {length: 1, compareString: 1}], // CMPSB
+    [0xa7, {length: 1, compareString: 2}], // CMPSW
     [0xac, {length: 1, loadString: true}], // LODSB
     [0xf3a4, {length: 2, moveString: 1, repeat: true}], // REP MOVSB
     [0xf3a5, {length: 2, moveString: 2, repeat: true}], // REP MOVSW
+    [0xf3a6, {length: 2, compareString: 1, repeat: true}], // REPE CMPSB
+    [0xf3a7, {length: 2, compareString: 2, repeat: true}], // REPE CMPSW
+    [0xf2a6, {length: 2, compareString: 1, repeat: true}], // REPNE CMPSB
+    [0xf2a7, {length: 2, compareString: 2, repeat: true}], // REPNE CMPSW
     [0x66a1, {length: 4, kind: 'memory-read', width: 4}],
     [0x66a3, {length: 4, kind: 'memory-write', width: 4}],
     [0xe4, {length: 2, inputPort: 'immediate'}], // IN AL, imm8
@@ -147,7 +153,7 @@ const FORMS = new Map([
 ]);
 
 const MODRM_OPCODES = new Set([...FORMS.keys()].filter(opcode => opcode >= 0x100 &&
-    ![0x66, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
+    ![0x66, 0xf2, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -169,6 +175,7 @@ export class I80386DXBootCPU {
     #pendingInput = null;
     #memory = null;
     #moveDestination = null;
+    #comparison = null;
     #interrupts;
     #serialTeletype;
     #holdEnabled;
@@ -193,8 +200,10 @@ export class I80386DXBootCPU {
             fetch: address => this.#takeByte(address),
             read: address => {
                 if (this.#frame) return this.#readFrameByte(address);
-                const index = this.#operandByte('memory-read', address);
-                return this.#memory.bytes[index];
+                const source = this.#comparison?.source;
+                const memory = source && source.accessed < source.width ? source : this.#memory;
+                const index = this.#operandByte('memory-read', address, memory);
+                return memory.bytes[index];
             },
             write: (address, value) => {
                 if (this.#frame) {
@@ -409,7 +418,7 @@ export class I80386DXBootCPU {
         const opcodeIndex = stackOverride ? 1 : 0;
         if (this.#bytes.length <= opcodeIndex) return;
         let opcode = this.#bytes[opcodeIndex];
-        if (opcode === 0x66 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
+        if (opcode === 0x66 || opcode === 0xf2 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
             if (this.#bytes.length === opcodeIndex + 1) return;
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
@@ -446,6 +455,14 @@ export class I80386DXBootCPU {
         if (form.inputPort) {
             const address = form.inputPort === 'dx' ? this.#cpu.dx : this.#bytes[1];
             this.#pendingInput = {address};
+            return;
+        }
+
+        if (form.compareString && (!form.repeat || this.#cpu.cx !== 0)) {
+            const source = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, form.compareString);
+            const destination = this.#memoryOperand('memory-read', SEG_ES, this.#cpu.di, form.compareString);
+            this.#comparison = {source, destination};
+            this.#memory = source;
             return;
         }
 
@@ -500,7 +517,9 @@ export class I80386DXBootCPU {
         }
         memory.completed += width;
         if (memory.completed !== memory.width) return;
-        if (kind === 'memory-read') this.#execute();
+        if (this.#comparison?.source === memory) {
+            this.#memory = this.#comparison.destination;
+        } else if (kind === 'memory-read') this.#execute();
         else {
             this.#memory = null;
             this.#publish();
@@ -524,6 +543,13 @@ export class I80386DXBootCPU {
         }
         if (this.#memory && this.#memory.accessed !== this.#memory.width) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired operand');
+        }
+        if (this.#comparison) {
+            const {source} = this.#comparison;
+            if (source.accessed !== source.width) {
+                throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired string source');
+            }
+            this.#comparison = null;
         }
         if (this.#moveDestination) {
             if (this.#moveDestination.accessed !== this.#moveDestination.width) {
@@ -577,6 +603,7 @@ export class I80386DXBootCPU {
         this.#pendingInput = null;
         this.#memory = null;
         this.#moveDestination = null;
+        this.#comparison = null;
         this.#frame = null;
         this.#interruptCount = 0;
         this.#softwareInterruptCount = 0;
