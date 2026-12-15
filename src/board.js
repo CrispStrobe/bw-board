@@ -1889,11 +1889,17 @@ export class BoardImpl {
           };
           const previousPort = f.part.kind === 'pcf8574' ? state.outputReg : undefined;
           const previousSdaDrive = state._i2c?.driveLow;
+          const previousDout = f.part.kind === 'max7219' ? state.drives.dout : undefined;
           model.update(f.part, state, read, this.timeNs);
           // A fast SCL edge can change ACK or data on a slow SDA net.
           // Settle that electrical drive before the master samples SDA.
           const sda = f.terminalNets.get('sda');
           if (sda !== undefined && previousSdaDrive !== state._i2c?.driveLow && !this._fastNets.has(sda))
+            needsSolve = true;
+          // A cascaded MAX7219 reads DOUT on the next clock rise, even
+          // though the inter-chip net has no MCU pin to trigger a solve.
+          const dout = f.terminalNets.get('dout');
+          if (previousDout && previousDout !== state.drives.dout && dout !== undefined && !this._fastNets.has(dout))
             needsSolve = true;
           // Keep the expander’s pulse visible on downstream nets, for example
           // when its E output clocks a separate parallel HD44780.
