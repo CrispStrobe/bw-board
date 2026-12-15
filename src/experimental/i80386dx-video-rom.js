@@ -5,7 +5,14 @@ export const TEXT_ROWS = 25;
 export const TEXT_COLUMNS = 80;
 export const WIRED_CURSOR_POSITION = 0x450;
 export const WIRED_CURSOR_SHAPE = 0x460;
+export const WIRED_TEXT_MODE = 0x449;
+export const WIRED_TEXT_FONT_HEIGHT = 0x485;
+export const TEXT_FONT_HEIGHT = 16;
 export const TEXT_CURSOR_SHAPE = 0x0607;
+export const WIRED_TEXT_BASE = 0xb8000;
+export const WIRED_TEXT_BYTES = TEXT_COLUMNS * TEXT_ROWS * 2;
+const TEXT_SEGMENT = WIRED_TEXT_BASE >>> 4;
+const BLANK_CELL = 0x0720;
 
 export function assembleWiredVideo(com1Base) {
     return assembleRaw(`
@@ -15,12 +22,26 @@ export function assembleWiredVideo(com1Base) {
         mov ds,ax
         pop ax
         cmp ah,0eh
-        je teletype
+        jne check_cursor_shape
+        jmp teletype
+    check_cursor_shape:
+        cmp ax,1104h
+        jne check_shape_function
+        ; The terminal uses the default glyphs for this fixed text mode.
+        mov word ptr [${WIRED_TEXT_FONT_HEIGHT}],${TEXT_FONT_HEIGHT}
+        jmp return_video
+    check_shape_function:
+        cmp ah,1
+        je set_cursor_shape
         cmp ah,3
         je read_cursor
+        cmp ah,8
+        je read_cell
         cmp ah,9
-        je write_cell
+        jne window_control
+        jmp write_cell
 
+    window_control:
         push ax
         push cx
         push dx
@@ -38,6 +59,34 @@ export function assembleWiredVideo(com1Base) {
         mov dx,[${WIRED_CURSOR_POSITION}]
         jmp return_video
 
+    set_cursor_shape:
+        mov [${WIRED_CURSOR_SHAPE}],cx
+        push ax
+        call csi
+        mov al,'?'
+        call serial_byte
+        mov al,'2'
+        call serial_byte
+        mov al,'5'
+        call serial_byte
+        mov al,'h'
+        test ch,60h
+        jz cursor_visibility
+        mov al,'l'
+    cursor_visibility:
+        call serial_byte
+        pop ax
+        jmp return_video
+
+    read_cell:
+        push es
+        push di
+        call text_cursor
+        mov ax,es:[di]
+        pop di
+        pop es
+        jmp return_video
+
     teletype:
         call serial_byte
         push dx
@@ -50,13 +99,22 @@ export function assembleWiredVideo(com1Base) {
         je backspace
         cmp al,32
         jb store_cursor
+        push es
+        push di
+        call text_cursor
+        mov es:[di],al
+        pop di
+        pop es
         inc dl
         cmp dl,${TEXT_COLUMNS}
         jb store_cursor
         mov dl,0
     line_feed:
         cmp dh,${TEXT_ROWS - 1}
-        jae store_cursor
+        jb advance_row
+        call scroll_text_page
+        jmp store_cursor
+    advance_row:
         inc dh
         jmp store_cursor
     carriage_return:
@@ -72,6 +130,15 @@ export function assembleWiredVideo(com1Base) {
         jmp return_video
 
     write_cell:
+        push es
+        push di
+        push ax
+        call text_cursor
+        mov ah,bl
+        mov es:[di],ax
+        pop ax
+        pop di
+        pop es
         push cx
         push si
         push ax
@@ -147,6 +214,7 @@ export function assembleWiredVideo(com1Base) {
         jbe window_clipped
         mov dl,${TEXT_COLUMNS - 1}
     window_clipped:
+        call clear_text_window
         cmp cx,0
         jne clear_rows
         cmp dx,${((TEXT_ROWS - 1) << 8) | (TEXT_COLUMNS - 1)}
@@ -189,6 +257,93 @@ export function assembleWiredVideo(com1Base) {
     return_video:
         pop ds
         iret
+
+    ; The BDA holds row:column in DX. The aperture stores character:attribute pairs.
+    text_cursor:
+        push dx
+        mov dx,[${WIRED_CURSOR_POSITION}]
+        call text_offset
+        pop dx
+    text_segment:
+        push ax
+        mov ax,${TEXT_SEGMENT}
+        mov es,ax
+        pop ax
+        ret
+
+    text_offset:
+        push ax
+        push dx
+        mov al,${TEXT_COLUMNS}
+        mul dh
+        xor dh,dh
+        add ax,dx
+        shl ax,1
+        mov di,ax
+        pop dx
+        pop ax
+        ret
+
+    clear_text_window:
+        push ax
+        push cx
+        push dx
+        push di
+        push es
+        call text_segment
+        cld
+    clear_text_row:
+        push dx
+        mov dx,cx
+        call text_offset
+        pop dx
+        push cx
+        mov al,dl
+        sub al,cl
+        inc al
+        xor ah,ah
+        mov cx,ax
+        mov al,' '
+        mov ah,bh
+        rep stosw
+        pop cx
+        cmp ch,dh
+        je clear_text_done
+        inc ch
+        jmp clear_text_row
+    clear_text_done:
+        pop es
+        pop di
+        pop dx
+        pop cx
+        pop ax
+        ret
+
+    scroll_text_page:
+        push ax
+        push cx
+        push si
+        push di
+        push ds
+        push es
+        mov ax,${TEXT_SEGMENT}
+        mov ds,ax
+        mov es,ax
+        cld
+        mov si,${TEXT_COLUMNS * 2}
+        xor di,di
+        mov cx,${TEXT_COLUMNS * (TEXT_ROWS - 1)}
+        rep movsw
+        mov cx,${TEXT_COLUMNS}
+        mov ax,${BLANK_CELL}
+        rep stosw
+        pop es
+        pop ds
+        pop di
+        pop si
+        pop cx
+        pop ax
+        ret
 
     cursor:
         call csi

@@ -924,6 +924,18 @@ const FORMS = new Map([
     [0x8a9f, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV BL, [BX+disp16]
     [0xfec6, {length: 2}], // INC DH
     [0xfeca, {length: 2}], // DEC DL
+    [0xf6e6, {length: 2}], // MUL DH
+    [0xf6c5, {length: 3}], // TEST CH, imm8
+    // VFONT's cursor offsets and default-font command dispatch.
+    [0x28ca, {length: 2}], // SUB DL, CL
+    [0x28ee, {length: 2}], // SUB DH, CH
+    [0x86df, {length: 2}], // XCHG BH, BL
+    [0xffd3, {length: 2, stack: 'push'}], // CALL BX
+    [0x8a26, {length: 4, kind: 'memory-read', width: 1}], // MOV AH, [disp16]
+    [0x83f8, {length: 3}], // CMP AX, imm8
+    [0x80e1, {length: 3}], // AND CL, imm8
+    [0x8b75, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV SI, [DI+disp8]
+    [0x8b26, {length: 4, kind: 'memory-read', width: 2}], // MOV SP, [disp16]
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1247,10 +1259,13 @@ export class I80386DXBootCPU {
             const left = cx & 0xff;
             const clear = ax === 0x0600 && top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
             const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
+            const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
             const glyph = ax & 0xff;
             const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0 && cx === 1 &&
                 ((glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xdb);
-            const video = vector === 0x10 && (functionNumber === 0x0e || cursor || readCursor || clear || writeCell);
+            const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
+            const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x01 ||
+                cursor || readCursor || clear || readCell || writeCell || defaultFont);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;

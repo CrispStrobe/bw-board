@@ -208,3 +208,131 @@ for (const backend of ['reference', 'compiled']) {
             '\x1b[01;80HA\x1b7\x1b[0;97;44m█\x1b8\bB\b\r\n');
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: BIOS character reads reflect cell writes, teletype color and clear-window attributes`, () => {
+        const {board} = boot(backend, `
+            xor bx,bx
+            mov ax,0800h
+            int 10h
+            cmp ax,0720h
+            je blank_screen
+            jmp failed
+        blank_screen:
+            mov ax,0b800h
+            mov es,ax
+            mov di,00a4h
+            mov ax,1e2eh
+            mov es:[di],ax
+            mov dx,0102h
+            mov ax,0200h
+            int 10h
+            mov ax,0800h
+            stc
+            int 10h
+            jnc failed
+            cmp ax,1e2eh
+            jne failed
+            mov ax,0e58h
+            int 10h
+            mov ax,es:[di]
+            cmp ax,1e58h
+            jne failed
+            mov bx,001ch
+            mov cx,1
+            mov ax,0941h
+            int 10h
+            mov ax,0800h
+            int 10h
+            cmp ax,1c41h
+            jne failed
+            xor bx,bx
+            mov word ptr [0485h],8
+            mov ax,1104h
+            int 10h
+            mov ax,[0485h]
+            cmp ax,16
+            jne failed
+            mov ax,0800h
+            int 10h
+            cmp ax,1c41h
+            jne failed
+            mov bx,2f00h
+            mov cx,0102h
+            mov dx,0103h
+            mov ax,0600h
+            int 10h
+            xor bx,bx
+            mov ax,0800h
+            int 10h
+            cmp ax,2f20h
+            jne failed
+            mov ax,0300h
+            int 10h
+            cmp dx,0103h
+            jne failed
+            mov al,5ch
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5c);
+    });
+
+    test(`${backend}: the serial screen retains its shape and scrolls the text aperture at the bottom row`, () => {
+        const {board} = boot(backend, `
+            xor bx,bx
+            mov cx,2000h
+            mov ax,0100h
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp cx,2000h
+            jne failed
+            mov cx,0607h
+            mov ax,0100h
+            int 10h
+            mov ax,0b800h
+            mov es,ax
+            mov di,00a0h
+            mov ax,1e41h
+            mov es:[di],ax
+            mov dx,1800h
+            mov ax,0200h
+            int 10h
+            mov ax,0e0ah
+            int 10h
+            mov ax,0800h
+            int 10h
+            cmp ax,0720h
+            jne failed
+            xor dx,dx
+            mov ax,0200h
+            int 10h
+            mov ax,0800h
+            int 10h
+            cmp ax,1e41h
+            jne failed
+            mov al,5dh
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `);
+        const result = board.runPhases(45000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5d);
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b[?25l\x1b[?25h\x1b[25;01H\n\x1b[01;01H');
+    });
+}

@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS text memory and VFONT — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-text-memory`. Base: `612bc281`.
+The serial floppy BIOS exposes one wired color text page. BIOS cell
+reads follow writes, teletype, window clears, and scrolls. A staged
+`VFONT.COM /D` run selects the default font and returns to FreeCOM.
+This branch includes the current functional worker snapshot update.
+
 ## Wired 386DX FreeDOS color banner — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-handoff`. Base: `35c6d2a0`.

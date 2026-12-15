@@ -20,7 +20,8 @@ import {
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
-    assembleWiredVideo, TEXT_COLUMNS, TEXT_ROWS, TEXT_CURSOR_SHAPE, WIRED_CURSOR_POSITION, WIRED_CURSOR_SHAPE, WIRED_VIDEO_ENTRY
+    assembleWiredVideo, TEXT_COLUMNS, TEXT_ROWS, TEXT_CURSOR_SHAPE, WIRED_CURSOR_POSITION, WIRED_CURSOR_SHAPE,
+    TEXT_FONT_HEIGHT, WIRED_TEXT_BASE, WIRED_TEXT_BYTES, WIRED_TEXT_FONT_HEIGHT, WIRED_TEXT_MODE, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -53,6 +54,7 @@ const INTA_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c', 'lock_n'];
 const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
 const ramSelect = lane => `ram${lane}_cs_n`;
+const textSelect = lane => `text${lane}_cs_n`;
 
 export function createI80386DXBootROM() {
     const rom = new Uint8Array(ROM_SIZE).fill(0xff);
@@ -266,6 +268,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb8, 0x00, 0x00, 0xa3, WIRED_CURSOR_POSITION & 0xff, WIRED_CURSOR_POSITION >>> 8,
             0xb8, TEXT_CURSOR_SHAPE & 0xff, TEXT_CURSOR_SHAPE >>> 8,
             0xa3, WIRED_CURSOR_SHAPE & 0xff, WIRED_CURSOR_SHAPE >>> 8,
+            0xb0, 0x03, 0xa2, WIRED_TEXT_MODE & 0xff, WIRED_TEXT_MODE >>> 8,
+            0xb8, TEXT_FONT_HEIGHT, 0x00, 0xa3, WIRED_TEXT_FONT_HEIGHT & 0xff, WIRED_TEXT_FONT_HEIGHT >>> 8,
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [
@@ -522,9 +526,10 @@ function validatePICAccess(controller, register, write, value) {
     }
 }
 
-function memoryDecoder(romLowAlias, sramBytes, ramChips) {
+function memoryDecoder(romLowAlias, sramBytes, ramChips, textMemory) {
     const ramSelects = Array.from({length: ramChips}, (_, chip) => ramSelect(chip));
-    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects];
+    const textSelects = textMemory ? ENABLE.map((_, lane) => textSelect(lane)) : [];
+    const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects, ...textSelects];
     return {
         id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
         evaluate(read) {
@@ -533,6 +538,7 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips) {
             const memory = read('m_io') === 1;
             const write = read('w_r') === 1;
             const ram = memory && address >= 0 && address < sramBytes;
+            const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_BYTES;
             const ramBank = address >>> 17;
             const rom = memory && !write && (address >= 0xffff0000 ||
                 (romLowAlias && address >= 0xf0000 && address < 0x100000));
@@ -540,11 +546,14 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips) {
                 read('be0_n') === 0 && ENABLE.slice(1).every(pin => read(pin) === 1);
             return {
                 rom_cs_n: Number(!rom),
-                ram_oe_n: Number(!ram || write),
-                ram_selected: Number(ram),
+                ram_oe_n: Number(!(ram || text) || write),
+                ram_selected: Number(ram || text),
                 post_selected: Number(post),
                 ...Object.fromEntries(ramSelects.map((select, chip) => [
                     select, Number(!ram || (chip >>> 2) !== ramBank || (write && read(ENABLE[chip & 3]) !== 0))
+                ])),
+                ...Object.fromEntries(textSelects.map((select, lane) => [
+                    select, Number(!text || (write && read(ENABLE[lane]) !== 0))
                 ]))
             };
         }
@@ -668,7 +677,7 @@ export function createI80386DXMemoryBoard({
     if (hold) delete packageInputs.hold;
     const inputPins = ['reset', 'bs16_n', 'vcc', 'gnd', ...Object.keys(packageInputs)];
     const parts = [
-        cpu.part(), memoryDecoder(romLowAlias, sramBytes, ramChips),
+        cpu.part(), memoryDecoder(romLowAlias, sramBytes, ramChips, serialTeletype),
         {id: 'control', pins: ['ads_n', 'w_r', 'ram_selected', 'post_selected', 'ready_n', 'ram_we_n',
             ...(interrupts ? [...INTA_INPUTS, 'inta_n'] : [])],
         outputs: ['ready_n', 'ram_we_n', ...(interrupts ? ['inta_n'] : [])]},
@@ -749,23 +758,28 @@ export function createI80386DXMemoryBoard({
             else wires.push(wire('inputs', 'gnd', 'pic', pin));
         }
     }
-    for (const [prefix, kind] of [['ram', '62256'], ['rom', '28c256']]) {
+    const textChipOffset = (WIRED_TEXT_BASE & 0xffff) / ENABLE.length;
+    const memoryBanks = [['ram', '62256', ramChips], ['rom', '28c256', ENABLE.length]];
+    if (serialTeletype) memoryBanks.push(['text', '62256', ENABLE.length]);
+    for (const [prefix, kind, count] of memoryBanks) {
         const isROM = prefix === 'rom';
-        const count = isROM ? ENABLE.length : ramChips;
+        const isText = prefix === 'text';
         for (let chipIndex = 0; chipIndex < count; chipIndex++) {
             const lane = chipIndex & 3;
             const id = `${prefix}${chipIndex}`;
+            const contents = isROM ? rom.filter((_, offset) => (offset & 3) === lane) :
+                new Uint8Array(isText ? textChipOffset + WIRED_TEXT_BYTES / ENABLE.length : 0);
+            if (isText) contents.fill(lane & 1 ? 0x07 : 0x20, textChipOffset);
             const chip = new DigitalBusMemoryAdapter({
-                enabled, id, kind, model: getDevice(kind), readOnly: isROM, writeJournal: compiled,
-                contents: isROM ? rom.filter((_, offset) => (offset & 3) === lane) : new Uint8Array()
+                enabled, id, kind, model: getDevice(kind), readOnly: isROM, writeJournal: compiled, contents
             });
             memories.set(id, chip);
             parts.push(chip.part());
-            wires.push(wire('decode', isROM ? 'rom_cs_n' : ramSelect(chipIndex), id, chip.select));
+            wires.push(wire('decode', isROM ? 'rom_cs_n' : isText ? textSelect(lane) : ramSelect(chipIndex), id, chip.select));
             wires.push(wire('decode', isROM ? 'rom_cs_n' : 'ram_oe_n', id, 'oeb'));
             wires.push(isROM ? wire('inputs', 'vcc', id, 'web') : wire('control', 'ram_we_n', id, 'web'));
             for (const pin of ['vcc', 'gnd']) wires.push(wire('inputs', pin, id));
-            wires.push(isROM || sramBytes === 0x10000 ?
+            wires.push(isROM || isText || sramBytes === 0x10000 ?
                 wire('inputs', 'gnd', id, 'a14') : wire('cpu', 'a16', id, 'a14'));
             for (const [i, pin] of CHIP_ADDRESS.entries()) wires.push(wire('cpu', ADDRESS[i], id, pin));
             for (const [i, pin] of bitPins('d', 8).entries()) wires.push(wire('cpu', DATA[lane * 8 + i], id, pin));

@@ -3129,3 +3129,47 @@ for (const netBackend of ['reference', 'compiled']) {
             ]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: VFONT computes cursor offsets and returns through an indirect call`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov dx,0402h
+            mov cx,0203h
+            db 28h,0cah         ; SUB DL, CL
+            jnc failed
+            db 28h,0eeh         ; SUB DH, CH
+            cmp dx,02ffh
+            jne failed
+            mov bx,1234h
+            db 86h,0dfh         ; XCHG BH, BL
+            cmp bx,3412h
+            jne failed
+            mov ax,0503h
+            mov [0503h],ax
+            mov di,0500h
+            mov si,[di+3]
+            cmp si,0503h
+            jne failed
+            db 0bbh
+            dw handler
+            mov sp,0705h
+            db 0ffh,0d3h        ; CALL BX
+            jnz failed
+            mov al,8eh
+            out 80h,al
+            hlt
+        handler:
+            mov ax,0ffffh
+            db 83h,0f8h,0ffh    ; CMP AX, imm8
+            ret
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8e]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1], [0x703, 1], [0x704, 1]]);
+    });
+}

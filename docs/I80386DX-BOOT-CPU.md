@@ -1509,3 +1509,27 @@ bypasses earlier startup utilities. For example, `VFONT.COM` requests
 the BIOS character-and-attribute read service, outside the wired
 serial ROM's current coverage. A cold boot to an interactive prompt
 remains unverified.
+
+## Text memory and the VFONT default-font path
+
+The serial floppy BIOS board uses four byte-lane SRAM devices for
+the 80-by-25 page at `B8000h` through `B8F9Fh`. Each cell starts as
+a space with attribute 07h. Direct CPU accesses and BIOS text
+services share that memory. Conventional SRAM and floppy DMA keep
+their existing ranges.
+
+INT 10h AH=08h returns the character and attribute at the page-zero
+cursor. Cell writes, teletype, window erasure and bottom-row scrolls
+update the same page. AH=01h records the cursor shape and updates
+COM1 terminal cursor visibility. AX=1104h selects the fixed default
+font for bank zero and reports a 16-scanline font in the BIOS data
+area. The terminal supplies the glyphs for this text mode.
+[BIOS character read](https://fd.lod.bz/rbil/interrup/video/1008.html).
+[BIOS cursor shape](https://fd.lod.bz/rbil/interrup/video/1001.html).
+
+A checkpoint from the original FreeDOS 1.4 floppy at `22B4:023A`
+started at the first `VFONT.COM /D` character read. The wired board
+hid the cursor, selected the default font, and restored cursor
+visibility before returning to FreeCOM at `1118:BBFF`. At phase
+65,536 FreeCOM was still running after 23 software interrupts.
+A cold boot to an interactive prompt remains unverified.
