@@ -55,6 +55,8 @@ async function runCOM1(netBackend, cpuPackage, interrupts) {
     }
 }
 
+const MAX_PHASE_BUDGET = 50_000_000;
+
 if (!process.argv.includes('--experimental')) {
     console.error('Pass --experimental to run the wired 386DX reset ROM.');
     process.exitCode = 1;
@@ -85,6 +87,8 @@ if (!process.argv.includes('--experimental')) {
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
+    const progressOptions = process.argv.filter(arg => arg === '--progress-every' || arg.startsWith('--progress-every='));
+    const progressEvery = progressOptions.length ? Number(progressOptions[0].slice('--progress-every='.length)) : phaseBudget;
     const memoryOptions = process.argv.filter(arg => arg === '--ram-kib' || arg.startsWith('--ram-kib='));
     const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : 256;
     const atDMA16 = wordOptions.length > 0;
@@ -99,8 +103,12 @@ if (!process.argv.includes('--experimental')) {
         console.error('Use --floppy-image=path to boot one raw diskette image.');
         process.exitCode = 1;
     } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
-            !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget > 1000000)) {
-        console.error('Use --phase-budget=1 through --phase-budget=1000000 with --floppy-image.');
+            !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget > MAX_PHASE_BUDGET)) {
+        console.error(`Use --phase-budget=1 through --phase-budget=${MAX_PHASE_BUDGET} with --floppy-image.`);
+        process.exitCode = 1;
+    } else if (progressOptions.length && (!imagePath || progressOptions.length > 1 ||
+            !Number.isSafeInteger(progressEvery) || progressEvery < 1 || progressEvery > phaseBudget)) {
+        console.error('Use --progress-every with a positive interval within the raw floppy phase budget.');
         process.exitCode = 1;
     } else if (memoryOptions.length && (!imagePath || memoryOptions.length > 1 ||
             !I80386DX_SRAM_BYTES.includes(ramKiB * 1024))) {
@@ -119,7 +127,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB);
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB, progressEvery);
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -130,7 +138,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
+function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, progressEvery) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -148,9 +156,17 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
         pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
     });
     board.stepPhase({reset: true});
-    let result;
+    let result = board.snapshot();
     try {
-        result = board.runPhases(phaseBudget);
+        for (let remaining = phaseBudget; remaining > 0;) {
+            const slice = Math.min(remaining, progressEvery);
+            const expected = result.phases + slice;
+            result = board.runPhases(slice);
+            remaining -= slice;
+            if (result.phases < expected || remaining === 0) break;
+            const {phases, cpu, isa8237} = result;
+            console.error(JSON.stringify({phases, cs: cpu.cs, ip: cpu.eip, status: cpu.status, dmaBytes: isa8237.transferred}));
+        }
     } catch (error) {
         if (!(error instanceof CircuitFault)) throw error;
         result = board.snapshot();

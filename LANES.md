@@ -1,3 +1,13 @@
+## Wired 386DX FreeDOS conventional-memory startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-unpack`. Base: `7d52eeab`.
+The phase adapter admits the early kernel's INT 12h-based segment
+calculation, relocation count, code-relative DS load, and boot-drive
+store. Both solvers exercise the high SRAM copy and far return with a
+disk-booted fixture. The raw CLI permits a longer phase budget and
+optional progress records on stderr, retaining the final JSON report
+on stdout. Full FreeDOS startup is pending.
+
 ## Wired 386DX FreeDOS decompression handoff — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-kernel-relocation`. Base: `07f023b7`.

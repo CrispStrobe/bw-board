@@ -702,6 +702,13 @@ A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
 halt instruction in guest code.
 
+Longer probes can set a budget up to 50,000,000 phases. With
+`--progress-every=100000`, the CLI writes one JSON record per completed
+intermediate interval to stderr. Each record includes the guest CS:IP,
+CPU status, phase count, and DMA byte count. Stdout carries the final
+report, including all captured serial output. The default budget is
+24,000 phases.
+
 The built-in floppy BIOS installs a serial teletype when the board has
 `com1: true`, as it does in the raw-image CLI. INT 10h AH=0Eh sends AL
 to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
@@ -839,3 +846,18 @@ unaltered guest code. On the compiled board the kernel was executing
 inside the decompressor at `12CE:0091` after 1,560,001 phases. This probe
 covers the kernel from its entry and uses an EPROM staging program for
 the initial load. [FreeDOS 1.4 Floppy Edition](https://www.freedos.org/download/).
+
+## Early kernel setup in conventional memory
+
+After decompression, FreeDOS asks INT 12h how much conventional memory
+is available. It computes a destination and stack near the top of
+that memory, copies its initialization code backward, and enters the
+copy with RETF. The wired adapter admits the shift, arithmetic and LEA
+forms used for this calculation. It also reads the new DS value from
+the relocated code segment and stores the boot-drive byte in the
+selected data segment.
+
+The authored startup test boots from disk on the 640 KiB board and
+executes the same address calculation, backward word transfer, and
+far handoff. Both solvers verify the high SRAM contents, the new stack,
+the data-segment store, and the BIOS teletype byte over COM1.

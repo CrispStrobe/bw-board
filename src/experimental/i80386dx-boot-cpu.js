@@ -19,6 +19,7 @@ const FORMS = new Map([
     [0x11c9, {length: 2}], // ADC CX, CX
     [0x28fc, {length: 2}], // SUB AH, BH
     [0x29e8, {length: 2}], // SUB AX, BP
+    [0x29d0, {length: 2}], // SUB AX, DX
     [0x806c, {length: 4, kind: 'memory-read', width: 1, siDisplacement: 1, writeBack: true}], // SUB byte [SI+disp8], imm8
     [0x83d9, {length: 3}], // SBB CX, imm8
     [0x05, {length: 3}], // ADD AX, imm16
@@ -49,6 +50,7 @@ const FORMS = new Map([
     [0xfec8, {length: 2}], // DEC AL
     [ZERO_OPCODE_TAG | 0x00c8, {length: 2}], // ADD AL, CL
     [0x01d8, {length: 2}], // ADD AX, BX
+    [0x01d0, {length: 2}], // ADD AX, DX
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31c0, {length: 2}], // XOR AX, AX
     [0x31c9, {length: 2}], // XOR CX, CX
@@ -63,8 +65,11 @@ const FORMS = new Map([
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
     [0xd1e8, {length: 2}], // SHR AX, 1
+    [0xd1e9, {length: 2}], // SHR CX, 1
     [0xd1ef, {length: 2}], // SHR DI, 1
     [0xd1ee, {length: 2}], // SHR SI, 1
+    [0xd3e0, {length: 2}], // SHL AX, CL
+    [0xd3ea, {length: 2}], // SHR DX, CL
     [0x72, {length: 2}], // JB rel8
     [0x73, {length: 2}], // JAE rel8
     [0x76, {length: 2}], // JBE rel8
@@ -127,6 +132,9 @@ const FORMS = new Map([
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8cc8, {length: 2}], // MOV AX, CS
+    [0x8cd0, {length: 2}], // MOV AX, SS
+    [0x8d4c, {length: 3}], // LEA CX, [SI+disp8]
+    [0x881e, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], BL
     [0x89f7, {length: 2}], // MOV DI, SI
     [0x89cd, {length: 2}], // MOV BP, CX
     [0x8d01, {length: 2}], // LEA AX, [BX+DI]
@@ -187,6 +195,7 @@ const FORMS = new Map([
     [0x8eda, {length: 2}], // MOV DS, DX
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
+    [0x8e1e, {length: 4, kind: 'memory-read', width: 2, requiredOverride: SEG_CS}], // MOV DS, CS:[disp16]
     [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
     [0xffe0, {length: 2}], // JMP AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
@@ -502,7 +511,8 @@ export class I80386DXBootCPU {
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
         const form = FORMS.get(this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode);
-        if (!form || (override !== null && !form.kind)) {
+        if (!form || (override !== null && !form.kind) ||
+            (form.requiredOverride !== undefined && form.requiredOverride !== override)) {
             const prefix = override === null ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
