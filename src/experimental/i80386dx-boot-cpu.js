@@ -635,6 +635,81 @@ const FORMS = new Map([
     [0xc1e9, {length: 3}], // SHR CX, imm8
     [0x8a1e, {length: 4, kind: 'memory-read', width: 1}], // MOV BL, [disp16]
     [0x3b06, {length: 4, kind: 'memory-read', width: 2}], // CMP AX, [disp16]
+    [0x8cd8, {length: 2}], // MOV AX, DS
+    [0x0107, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx', writeBack: true}], // ADD [BX], AX
+    [0x015e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], BX
+    [0x1146, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADC [BP+disp8], AX
+    [0x295e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SUB [BP+disp8], BX
+    [0x8b15, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV DX, [DI]
+    [0x8954, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV [SI+disp8], DX
+    [0x8d55, {length: 3}], // LEA DX, [DI+disp8]
+    [0xf767, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MUL word [BX+disp8]
+    [0x11ca, {length: 2}], // ADC DX, CX
+    [0x89fb, {length: 2}], // MOV BX, DI
+    [0x3b4f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // CMP CX, [BX+disp8]
+    [0x39c8, {length: 2}], // CMP AX, CX
+    [0x8c1e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DS
+    [0x8c5c, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV [SI+disp8], DS
+    [0x895c, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV [SI+disp8], BX
+    [0x39c7, {length: 2}], // CMP DI, AX
+    [0x19d7, {length: 2}], // SBB DI, DX
+    [0xd1eb, {length: 2}], // SHR BX, 1
+    [0x817c, {length: 5, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // CMP word [SI+disp8], imm16
+    [0x3b54, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // CMP DX, [SI+disp8]
+    [0x09c3, {length: 2}], // OR BX, AX
+    [0xc45c, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'si', indexDisplacement: 1}], // LES BX, [SI+disp8]
+    [0xf746, {length: 5, kind: 'memory-read', width: 2, bpDisplacement: 1}], // TEST word [BP+disp8], imm16
+    [0x80ca, {length: 3}], // OR DL, imm8
+    [0x8b7c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV DI, [SI+disp8]
+    [0x0b45, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // OR AX, [DI+disp8]
+    [0x0b56, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // OR DX, [BP+disp8]
+    [0x0b44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // OR AX, [SI+disp8]
+    [0xd3ef, {length: 2}], // SHR DI, CL
+    [0xf7f7, {length: 2}], // DIV DI
+    [0x0347, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // ADD AX, [BX+disp8]
+    [0x8b3c, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // MOV DI, [SI]
+    [0x39df, {length: 2}], // CMP DI, BX
+    [0x39de, {length: 2}], // CMP SI, BX
+    [0x8b04, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // MOV AX, [SI]
+    [0x85ff, {length: 2}], // TEST DI, DI
+    [0x817e, {length: 5, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP word [BP+disp8], imm16
+    [0x8d5d, {length: 3}], // LEA BX, [DI+disp8]
+    [0x8b4c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV CX, [SI+disp8]
+    [0x01d1, {length: 2}], // ADD CX, DX
+    [0x11c1, {length: 2}], // ADC CX, AX
+    [0x3b5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP BX, [BP+disp8]
+    [0x0395, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2}], // ADD DX, [DI+disp16]
+    [0x1385, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2}], // ADC AX, [DI+disp16]
+    [0x8067, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // AND byte [BX+disp8], imm8
+    [0x87f7, {length: 2}], // XCHG DI, SI
+    [0x9f, {length: 1}], // LAHF
+    [0xd0cc, {length: 2}], // ROR AH, 1
+    [0xff44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // INC word [SI+disp8]
+    [0xf7d2, {length: 2}], // NOT DX
+    [0x85d0, {length: 2}], // TEST AX, DX
+    [0x8124, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // AND word [SI], imm16
+    [0x800c, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'si', writeBack: true}], // OR byte [SI], imm8
+    [0x8845, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'di', indexDisplacement: 1}], // MOV [DI+disp8], AL
+    [0x3b44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // CMP AX, [SI+disp8]
+    [0xc47c, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'si', indexDisplacement: 1}], // LES DI, [SI+disp8]
+    [0x8b5d, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV BX, [DI+disp8]
+    [0x8a4d, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'di', indexDisplacement: 1}], // MOV CL, [DI+disp8]
+    [0x30ed, {length: 2}], // XOR CH, CH
+    [0x88c2, {length: 2}], // MOV DL, AL
+    [0x20c2, {length: 2}], // AND DL, AL
+    [0x83d2, {length: 3}], // ADC DX, imm8
+    [0x8a4f, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV CL, [BX+disp8]
+    [0x11fa, {length: 2}], // ADC DX, DI
+    [0x11da, {length: 2}], // ADC DX, BX
+    [0x2b54, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // SUB DX, [SI+disp8]
+    [0xf776, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // DIV word [BP+disp8]
+    [0x2b56, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // SUB DX, [BP+disp8]
+    [0x2b7c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // SUB DI, [SI+disp8]
+    [0x39fa, {length: 2}], // CMP DX, DI
+    [0x1344, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // ADC AX, [SI+disp8]
+    [0x0154, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADD [SI+disp8], DX
+    [0x1144, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADC [SI+disp8], AX
+    [0x0146, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], AX
     [0xf4, {length: 1}]  // HLT
 ]);
 

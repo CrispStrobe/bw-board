@@ -781,6 +781,118 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual([0x623, 0x624, 0x627, 0x628].map(f.readRam), [129, 0, 9, 0]);
     });
 
+    test(`${netBackend}: DOS file offsets combine stack and indexed words through their own segments`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0607h
+            mov word ptr [bp-4],0f000h
+            mov ax,00f0h
+            mov [0603h],ax
+            mov ax,5
+            mov dx,3
+            db 0bh,56h,0fch
+            mov si,0600h
+            db 0bh,44h,3
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x00f5);
+        assert.equal(f.snapshot().edx & 0xffff, 0xf003);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x1603, 0x1604, 0x603, 0x604]);
+    });
+
+    test(`${netBackend}: DOS preserves carry when incrementing a split FAT record`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov si,0600h
+            mov ax,0ffffh
+            db 26h,0a3h,3,6
+            stc
+            db 26h,0ffh,44h,3
+            jnc failed
+            mov si,0603h
+            db 26h,81h,24h,0bfh,0bfh
+            db 26h,80h,0ch,40h
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x1603, 0x1604].map(f.readRam), [0x40, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x1603, 1], [0x1604, 1], [0x1603, 1], [0x1604, 1], [0x1603, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS disk offsets propagate carry through split stack-local words`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0607h
+            mov word ptr [bp-4],0ffffh
+            mov word ptr [bp-2],1234h
+            xor ax,ax
+            mov bx,1
+            db 01h,5eh,0fch
+            db 11h,46h,0feh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x1603, 0x1604, 0x1605, 0x1606].map(f.readRam), [0, 0, 0x35, 0x12]);
+        assert.equal(f.snapshot().eflags & 1, 0);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-')).slice(3)
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x1603, 1], ['memory-read', 0x1604, 1],
+            ['memory-write', 0x1603, 1], ['memory-write', 0x1604, 1],
+            ['memory-read', 0x1605, 2], ['memory-write', 0x1605, 2]
+        ]);
+    });
+
+    test(`${netBackend}: DOS sector-structure pointers retain their segment across split SRAM cycles`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov si,0600h
+            mov ax,0700h
+            mov [0603h],ax
+            mov ax,0100h
+            mov [0605h],ax
+            db 0c4h,5ch,3
+            db 26h,8ch,5ch,0bh
+            db 26h,89h,5ch,0dh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x160b, 0x160c, 0x160d, 0x160e].map(f.readRam), [0, 0, 0, 7]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 3]]);
+    });
+
+    test(`${netBackend}: DOS disk geometry multiplication and division use wired word operands`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,9
+            mov [0603h],ax
+            mov bx,0600h
+            mov ax,0103h
+            db 0f7h,67h,3
+            mov di,18
+            db 0f7h,0f7h
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 129);
+        assert.equal(f.snapshot().edx & 0xffff, 9);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 1]]);
+    });
+
     test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0ffffh

@@ -1174,3 +1174,25 @@ the original floppy image.
 The separate run staged at `8F59:98C6` passed path normalization and
 handle setup, then stopped at `8F59:1A11` on `CMP AX, CX` after
 223,738 phases. A cold boot to a DOS prompt remains unverified.
+
+## FreeDOS configuration file lookup
+
+The wired adapter now runs the stack-local arithmetic and split pointer
+and record transfers used to convert DOS file requests into floppy
+sector reads. Tests on both solvers cover carry from a low word across
+a bus lane boundary, an ES-relative file record, and the multiply and
+divide forms used by the sector calculation.
+
+From a staged checkpoint at `8F59:30FA`, the original FreeDOS 1.4
+kernel completed the handle setup and read the boot sector and the
+first FAT12 root-directory sector through the wired controller and
+DMA. The SRAM data matched image sectors 0 and 19, respectively.
+Sector 19 contains the directory entry for `FDCONFIG.SYS`. This run
+stopped at `8F59:3DDE` after 196,868 phases.
+
+A follow-on checkpoint at `8F59:3DDE` located the file's cluster and
+read image sector 127 through the wired controller and DMA. The 512
+bytes at physical address `8F17Ch` matched the image, including all
+392 bytes of `FDCONFIG.SYS`. The bounded probe ended after 64,552
+phases with the guest still running. A cold boot to a DOS prompt
+remains unverified.

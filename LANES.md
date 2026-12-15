@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS configuration-file lookup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-config-file`.
+This branch integrates the handle-setup and low-memory DMA work.
+Both solvers cover the arithmetic, split SRAM transfers and pointer
+fields used in the configuration-file lookup. The staged kernel read the FAT12 root
+directory and the sector containing `FDCONFIG.SYS` through wired DMA.
+
 ## Wired 386DX FreeDOS handle setup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `1023f868`.
