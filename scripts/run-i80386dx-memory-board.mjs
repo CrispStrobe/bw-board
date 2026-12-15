@@ -85,6 +85,7 @@ if (!process.argv.includes('--experimental')) {
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
+    const timing = process.argv.includes('--timing');
     const memoryOptions = process.argv.filter(arg => arg === '--ram-kib' || arg.startsWith('--ram-kib='));
     const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : 256;
     const atDMA16 = wordOptions.length > 0;
@@ -101,6 +102,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
             !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget > 1000000)) {
         console.error('Use --phase-budget=1 through --phase-budget=1000000 with --floppy-image.');
+        process.exitCode = 1;
+    } else if (timing && !imagePath) {
+        console.error('Use --timing with --floppy-image.');
         process.exitCode = 1;
     } else if (memoryOptions.length && (!imagePath || memoryOptions.length > 1 ||
             !I80386DX_SRAM_BYTES.includes(ramKiB * 1024))) {
@@ -119,7 +123,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB);
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB, timing);
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -130,7 +134,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
+function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timing) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -148,12 +152,28 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
         pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
     });
     board.stepPhase({reset: true});
+    const startPhase = timing ? board.snapshot().phases : 0;
+    const startCPU = timing ? process.cpuUsage() : null;
+    const started = timing ? performance.now() : 0;
     let result;
     try {
         result = board.runPhases(phaseBudget);
     } catch (error) {
         if (!(error instanceof CircuitFault)) throw error;
         result = board.snapshot();
+    }
+    let rates;
+    if (timing) {
+        const wallMilliseconds = performance.now() - started;
+        const cpu = process.cpuUsage(startCPU);
+        const phasesExecuted = result.phases - startPhase;
+        rates = {
+            wallMilliseconds,
+            hostCpuMilliseconds: (cpu.user + cpu.system) / 1000,
+            phasesExecuted,
+            phasesPerSecond: Math.round(phasesExecuted * 1000 / wallMilliseconds),
+            instructionsPerSecond: Math.round(result.cpu.retired * 1000 / wallMilliseconds)
+        };
     }
     let outcome = 'phase-budget';
     if (result.fault) outcome = 'fault';
@@ -162,7 +182,9 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
     }
     if (outcome !== 'guest-halt') process.exitCode = 1;
     const serial = Buffer.from(board.drainSerial()).toString('latin1');
-    console.log(JSON.stringify({netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result}, null, 2));
+    const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
+    if (rates) report.timing = rates;
+    console.log(JSON.stringify(report, null, 2));
 }
 
 function runPOST(netBackend, cpuPackage, hold) {

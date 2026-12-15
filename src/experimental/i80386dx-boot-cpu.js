@@ -224,6 +224,10 @@ const FORMS = new Map([
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e1e, {length: 4, kind: 'memory-read', width: 2}], // MOV DS, [disp16]
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
+    [0xff5e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1, farCall: true}], // CALL FAR [BP+disp8]
+    [0xff5f, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1, farCall: true}], // CALL FAR [BX+disp8]
+    [0xff95, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2, stack: 'push'}], // CALL [DI+disp16]
+    [0xff36, {length: 4, kind: 'memory-read', width: 2, stack: 'push'}], // PUSH word [disp16]
     [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
     [0xffe0, {length: 2}], // JMP AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
@@ -695,11 +699,14 @@ export class I80386DXBootCPU {
         const memory = this.#memory;
         if (!memory) return {kind: 'code-read', address: this.#codeAddress(this.#bytes.length), width: 1};
 
-        const address = memory.address + memory.completed;
-        const width = Math.min(memory.width - memory.completed, 4 - (address & 3));
+        // A far call places the saved CS on the bus before the saved IP.
+        const offset = memory.farCallFrame ? (memory.completed + 2) % 4 : memory.completed;
+        const bytesLeft = memory.farCallFrame ? 2 - (offset & 1) : memory.width - offset;
+        const address = memory.address + offset;
+        const width = Math.min(bytesLeft, 4 - (address & 3));
         if (memory.kind === 'memory-read') return {kind: memory.kind, address, width};
         let value = 0;
-        for (let i = 0; i < width; i++) value += memory.bytes[memory.completed + i] * 256 ** i;
+        for (let i = 0; i < width; i++) value += memory.bytes[offset + i] * 256 ** i;
         return {kind: memory.kind, address, width, value};
     }
 
@@ -726,7 +733,8 @@ export class I80386DXBootCPU {
             const vector = this.#bytes[1];
             const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
             const teletype = vector === 0x10 && functionNumber === 0x0e;
-            const keyboard = vector === 0x16 && functionNumber <= 0x01;
+            const keyboard = vector === 0x16 &&
+                (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;
             const guestInterrupt = isDOSInterrupt(vector);
             if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !(this.#serialTeletype && (teletype || keyboard || serialInit))) {
@@ -796,6 +804,12 @@ export class I80386DXBootCPU {
 
         if (form.kind) {
             this.#memory = this.#resolveOperand(form, override, opcodeIndex, instructionLength, form.kind);
+            if (form.farCall) {
+                this.#realModeStack();
+                const offset = (this.#cpu.sp - 4) & 0xffff;
+                this.#writeOperand = this.#memoryOperand('memory-write', SEG_SS, offset, 4);
+                this.#writeOperand.farCallFrame = true;
+            }
             if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-write');
             if (form.kind === 'memory-read') return;
         }

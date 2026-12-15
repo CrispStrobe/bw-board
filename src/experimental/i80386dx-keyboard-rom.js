@@ -4,8 +4,8 @@ export const WIRED_KEYBOARD_ENTRY = 0xa00;
 export const WIRED_KEYBOARD_PENDING = 0x550;
 const KEYBOARD_BYTE = WIRED_KEYBOARD_PENDING + 1;
 
-// COM1 supplies characters. A pending byte allows AH=01h to peek without
-// changing what a following AH=00h returns.
+// COM1 supplies characters. Basic and extended reads share one pending byte
+// so a status check does not consume what a following read returns.
 export function assembleWiredKeyboard() {
     return assembleRaw(`
         push bp
@@ -16,6 +16,7 @@ export function assembleWiredKeyboard() {
         mov ax,0
         mov ds,ax
         pop ax
+        and ah,1
         mov al,[${WIRED_KEYBOARD_PENDING}]
         cmp al,0
         jne buffered

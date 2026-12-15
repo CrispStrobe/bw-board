@@ -1,3 +1,14 @@
+## Wired 386DX FreeDOS device-driver call — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-driver-call`. Base: `447fe27a`.
+The wired CPU executes the indirect far call used by the FreeDOS
+kernel to enter its device driver and tracks return writes through
+READY#. The raw floppy CLI can report host and guest throughput with
+`--timing`. A staged FreeDOS 1.4 checkpoint entered the original
+driver and returned to the kernel. INT 14h and INT 16h occupy
+separate ROM addresses, and INT 16h accepts extended keyboard
+requests. A cold boot to a DOS prompt remains open.
+
 ## Wired 386DX FreeDOS equipment and serial initialization — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-query`. Base: `48516f2e`.

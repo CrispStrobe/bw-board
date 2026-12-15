@@ -698,6 +698,12 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --floppy-image=/path/to/boot.img --phase-budget=24000
 ```
 
+Add `--timing` to report wall time, host CPU time, bus phases per
+second, and retired guest instructions per second for the requested
+run. The measurement starts after board construction and reset.
+Disk and UART waits count toward bus phases and wall time, so report
+the boot stage and phase budget when comparing runs.
+
 A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
 halt instruction in guest code.
@@ -708,10 +714,10 @@ to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
 and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
 The video subset covers the teletype call. The same COM1 configuration
-provides character input for INT 16h. AH=00h waits for a byte. AH=01h
-sets ZF when no byte is ready and otherwise returns the pending byte
-without consuming it. Both calls return the character in AL and zero
-in AH because COM1 carries characters. Supply bytes through the
+provides character input for INT 16h. AH=00h and AH=10h wait for a byte.
+AH=01h and AH=11h set ZF when no byte is ready and otherwise return the
+pending byte without consuming it. The services return the character
+in AL and zero in AH because COM1 carries characters. Supply bytes through the
 board's `serialIn(byte)` entry point. The raw-image CLI has bounded
 execution and reports transmitted bytes.
 
@@ -922,7 +928,8 @@ memory-size field. [BIOS equipment word](https://fd.lod.bz/rbil/interrup/bios/11
 INT 14h AH=00h accepts a baud and format byte for COM1. Its ROM routine
 sets the UART divisor, line format, interrupt enable and modem control
 registers through I/O cycles, then returns the UART line and modem
-status in AH and AL. Requests for an absent port return AH=80h without
+status in AH and AL. The serial initializer occupies ROM offset
+`0B00h`, leaving the INT 16h keyboard handler at `0A00h`. Requests for an absent port return AH=80h without
 programming COM1. [Serial initialization service](https://fd.lod.bz/rbil/interrup/io_serial/1400.html).
 
 The FreeDOS BIOS-call wrapper also uses a memory-destination POP and a
@@ -938,3 +945,26 @@ accepts the DOS software interrupt range 20h–3Fh and faults before
 writing a frame if the selected vector is zero. The compiled run
 stopped at the next device-driver handoff, an indirect far CALL at
 `8F99:1498`.
+
+## Far calls into DOS device drivers
+
+The wired CPU supports `CALL FAR [BP+disp8]` and
+`CALL FAR [BX+disp8]` for DOS device driver entry points. It reads the 16-bit offset and segment through
+the selected SRAM operand and saves CS followed by the return IP on
+the wired stack. The adapter checks both segment limits before
+reading the pointer. The target CS:IP becomes visible after the
+return address writes complete, including split writes stalled by
+READY#. The existing RETF reads the saved words to return to the
+caller. Driver dispatch also uses a memory-source PUSH and a near
+indirect CALL through indexed memory.
+
+A compiled-board probe resumed a checkpoint from the original FreeDOS
+1.4 floppy at `8F59:1498`. It crossed the original driver call, ran
+inside the driver in segment `0070`, and returned to the kernel. At
+10,240 phases after reset it was still executing driver setup at
+`8F59:AE63`.
+
+Two later checkpoints exercised the DOS driver's indirect dispatch
+and the extended keyboard poll. The compiled board returned from
+INT 16h AH=11h to the kernel and stopped at `8F59:1D9C` on an
+unsupported absolute-memory TEST instruction.

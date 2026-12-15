@@ -449,6 +449,76 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1603, 1], [0x1604, 3]]);
     });
 
+    test(`${netBackend}: a far CALL publishes the new CS after both return words are written`, () => {
+        const program = new Uint8Array(0x45).fill(0xf4);
+        program.set(assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov bp,0607h
+            mov word ptr [bp-4],40h
+            mov word ptr [bp-2],0f010h
+            db 0ffh,5eh,0fch
+            hlt
+        `, 0x100));
+        program.set(assembleRaw('mov al,5ah\nout 80h,al\nretf', 0x40), 0x40);
+        const f = fixture({netBackend, program});
+        f.runUntil(() => f.completed.some(cycle => cycle.kind === 'memory-write' && cycle.address === 0x16ff));
+        const pending = f.snapshot();
+        assert.equal(pending.cs, 0xf000);
+        for (let i = 0; i < 12; i++) f.phase({stallRam: true});
+        assert.deepEqual(f.snapshot(), pending);
+        assert.equal(f.writingRam, true);
+        assert.equal(f.readRam(0x1700), 0);
+
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.equal(f.snapshot().cs, 0xf000);
+        assert.deepEqual([0x16fd, 0x16fe, 0x16ff, 0x1700].map(f.readRam),
+            [(pending.eip + 3) & 255, (pending.eip + 3) >>> 8, 0, 0xf0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-'))
+            .slice(3).map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x1603, 1], ['memory-read', 0x1604, 3],
+            ['memory-write', 0x16ff, 1], ['memory-write', 0x1700, 1], ['memory-write', 0x16fd, 2],
+            ['memory-read', 0x16fd, 2], ['memory-read', 0x16ff, 1], ['memory-read', 0x1700, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS driver dispatch reads CS pointers and returns from indirect calls`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            db 0bbh
+            dw farPointer-2
+            db 2eh,0ffh,36h
+            dw savedWord
+            pop ax
+            out 80h,al
+            db 2eh,0ffh,5fh,2
+            mov di,2
+            db 2eh,0ffh,95h
+            dw nearPointer-2
+            hlt
+        farEntry:
+            mov al,43h
+            out 80h,al
+            retf
+        nearEntry:
+            mov al,4eh
+            out 80h,al
+            ret
+        savedWord:
+            dw 0050h
+        farPointer:
+            dw farEntry,0f000h
+        nearPointer:
+            dw nearEntry
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x50, 0x43, 0x4e]);
+    });
+
     test(`${netBackend}: an indexed PUSH reads DS and retires after both SS writes`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0100h
@@ -553,6 +623,8 @@ for (const netBackend of ['reference', 'compiled']) {
         ['a word load', 'mov si,0ffffh\nlodsw'],
         ['a word store', 'mov di,0ffffh\nstosw'],
         ['a far pointer', 'mov bp,0fffdh\ndb 0ffh,6eh,0'],
+        ['a far CALL pointer', 'mov sp,0700h\nmov bp,0fffdh\ndb 0ffh,5eh,0'],
+        ['a far CALL frame', 'mov sp,2\nmov bp,0600h\ndb 0ffh,5eh,0'],
         ['an indexed PUSH destination', 'mov sp,1\nmov bx,0600h\ndb 0ffh,77h,3'],
         ['an indexed POP destination', 'mov sp,0700h\nmov bx,0fffdh\ndb 8fh,47h,2'],
         ['an indexed POP source', 'mov sp,0ffffh\nmov bx,0600h\ndb 8fh,47h,2']

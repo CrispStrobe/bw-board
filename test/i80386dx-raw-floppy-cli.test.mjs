@@ -37,10 +37,16 @@ test('raw floppy CLI uses the image geometry and preserves the disk file', conte
 });
 
 test('raw floppy CLI reports the stopped CS:IP and phase budget separately', context => {
-    const {status, report} = runImage(context, () => {}, '--phase-budget=5');
+    const {status, report} = runImage(context, () => {}, '--phase-budget=5', '--timing');
     assert.equal(status, 1);
     assert.equal(report.outcome, 'phase-budget');
     assert.equal(report.phaseBudget, 5);
+    assert.equal(report.timing.phasesExecuted, 5);
+    assert.ok(report.timing.wallMilliseconds > 0);
+    assert.ok(report.timing.hostCpuMilliseconds > 0);
+    assert.equal(report.timing.phasesPerSecond, Math.round(5000 / report.timing.wallMilliseconds));
+    assert.equal(report.timing.instructionsPerSecond,
+        Math.round(report.cpu.retired * 1000 / report.timing.wallMilliseconds));
     assert.equal(report.fault, null);
 });
 

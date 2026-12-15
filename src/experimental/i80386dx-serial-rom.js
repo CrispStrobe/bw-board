@@ -1,6 +1,6 @@
 import {assembleRaw} from '../i8086-asm.js';
 
-export const WIRED_SERIAL_INIT_ENTRY = 0xa00;
+export const WIRED_SERIAL_INIT_ENTRY = 0xb00;
 
 // 115200 Hz divisor base. The 110-baud entry rounds to the nearest divisor.
 const BAUD_DIVISORS = [1047, 768, 384, 192, 96, 48, 24, 12];
