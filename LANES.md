@@ -1,3 +1,15 @@
+## Standalone functional 386 PC runner — DONE, 2026-12-15
+
+Owner: Codex. Base: `e327fb1c`. Scope: a bounded Node CLI over the
+existing 386 worker, local media, scheduled input, serial and display
+output, floppy capture and focused executable checks. Own
+`scripts/pc-run.mjs`, its test, the invocation and bin in package.json and lockfile, plus
+the corresponding operator note. CPU, worker protocol, wired models,
+and app integration stay in their existing lanes.
+Verification: 15 Node 22 driver and Worker tests passed. The Bochs legacy BIOS
+booted an authored 1440 KiB floppy in the VGA profile and emitted `BWRUN`;
+PPM and byte-identical floppy capture succeeded. No hosted run or app build.
+
 ## Wired 386DX FreeDOS serial input replay — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom-validation`. Base: `6cec4549`.
