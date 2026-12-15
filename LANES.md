@@ -1,3 +1,12 @@
+## Wired 386DX FreeDOS path lookup and disk reads — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-path-lookup`.
+This branch integrates the parallel file-table and device-open work.
+The BIOS accepts DOS DMA buffers below `8000h` and checks reserved BIOS
+memory, the active stack, SRAM size and DMA page bounds. A staged
+original FreeDOS request transferred the first floppy sector to
+`182Ch`. All 512 bytes matched the image.
+
 ## Wired 386DX FreeDOS file-table allocation — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `232a5483`.

@@ -562,6 +562,79 @@ const FORMS = new Map([
     [0xf8, {length: 1}], // CLC
     [0x19c0, {length: 2}], // SBB AX, AX
     [0x04, {length: 2}], // ADD AL, imm8
+    [0x3b56, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP DX, [BP+disp8]
+    [0x3b7e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP DI, [BP+disp8]
+    [0x3b46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP AX, [BP+disp8]
+    [0x8066, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // AND byte [BP+disp8], imm8
+    [0x8d5c, {length: 3}], // LEA BX, [SI+disp8]
+    [0x3a05, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // CMP AL, [DI]
+    [0x8d84, {length: 4}], // LEA AX, [SI+disp16]
+    [0x39c3, {length: 2}], // CMP BX, AX
+    [0xff46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // INC word [BP+disp8]
+    [0x38c8, {length: 2}], // CMP AL, CL
+    [0x8cda, {length: 2}], // MOV DX, DS
+    [0x89ce, {length: 2}], // MOV SI, CX
+    [0x8814, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'si'}], // MOV [SI], DL
+    [0x8cc1, {length: 2}], // MOV CX, ES
+    [0x8d77, {length: 3}], // LEA SI, [BX+disp8]
+    [0x833c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si'}], // CMP word [SI], imm8
+    [0x8905, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'di'}], // MOV [DI], AX
+    [0x8847, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], AL
+    [0xff04, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // INC word [SI]
+    [0x8d47, {length: 3}], // LEA AX, [BX+disp8]
+    [0x8d45, {length: 3}], // LEA AX, [DI+disp8]
+    [0x89f3, {length: 2}], // MOV BX, SI
+    [0x29c1, {length: 2}], // SUB CX, AX
+    [0xd1e6, {length: 2}], // SHL SI, 1
+    [0x01fe, {length: 2}], // ADD SI, DI
+    [0x3b0c, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // CMP CX, [SI]
+    [0x2a44, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 1}], // SUB AL, [SI+disp8]
+    [0xfec0, {length: 2}], // INC AL
+    [0xd3e2, {length: 2}], // SHL DX, CL
+    [0x09c2, {length: 2}], // OR DX, AX
+    [0xd1f8, {length: 2}], // SAR AX, 1
+    [0xc447, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1}], // LES AX, [BX+disp8]
+    [0x01f3, {length: 2}], // ADD BX, SI
+    [0x880f, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV [BX], CL
+    [0x7f, {length: 2}], // JG rel8
+    [0x8c46, {length: 3, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV [BP+disp8], ES
+    [0x3b47, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // CMP AX, [BX+disp8]
+    [0xc457, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1}], // LES DX, [BX+disp8]
+    [0x8ec6, {length: 2}], // MOV ES, SI
+    [0x8936, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], SI
+    [0x833f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx'}], // CMP word [BX], imm8
+    [0x8b55, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV DX, [DI+disp8]
+    [0x01cf, {length: 2}], // ADD DI, CX
+    [0x8805, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'di'}], // MOV [DI], AL
+    [0xf645, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'di', indexDisplacement: 1}], // TEST byte [DI+disp8], imm8
+    [0xff0c, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // DEC word [SI]
+    [0x802f, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx', writeBack: true}], // SUB byte [BX], imm8
+    [0x2b44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // SUB AX, [SI+disp8]
+    [0x1b44, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // SBB AX, [SI+disp8]
+    [0x39d8, {length: 2}], // CMP AX, BX
+    [0x804c, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // OR byte [SI+disp8], imm8
+    [0xffb4, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 2, stack: 'push'}], // PUSH word [SI+disp16]
+    [0x890f, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], CX
+    [0xf7d8, {length: 2}], // NEG AX
+    [0xf736, {length: 4, kind: 'memory-read', width: 2}], // DIV word [disp16]
+    [0x81ff, {length: 4}], // CMP DI, imm16
+    [0x89f1, {length: 2}], // MOV CX, SI
+    [0xf764, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MUL word [SI+disp8]
+    [0x8945, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV [DI+disp8], AX
+    [0xf774, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // DIV word [SI+disp8]
+    [0x8955, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV [DI+disp8], DX
+    [0x8937, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], SI
+    [0x034e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD CX, [BP+disp8]
+    [0x8a5e, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV BL, [BP+disp8]
+    [0x885e, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], BL
+    [0xffd0, {length: 2, stack: 'push'}], // CALL AX
+    [0x80fd, {length: 3}], // CMP CH, imm8
+    [0x0a4e, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // OR CL, [BP+disp8]
+    [0x18c0, {length: 2}], // ADC AL, AL
+    [0x20e0, {length: 2}], // AND AL, AH
+    [0xc1e9, {length: 3}], // SHR CX, imm8
+    [0x8a1e, {length: 4, kind: 'memory-read', width: 1}], // MOV BL, [disp16]
+    [0x3b06, {length: 4, kind: 'memory-read', width: 2}], // CMP AX, [disp16]
     [0xf4, {length: 1}]  // HLT
 ]);
 

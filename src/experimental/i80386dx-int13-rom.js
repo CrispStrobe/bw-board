@@ -3,6 +3,7 @@ import {GEOMETRIES, resolveGeometry} from '../upd765.js';
 
 export const WIRED_INT13_ENTRY = 0x280;
 export const WIRED_DISKETTE_PARAMETERS = 0x700;
+const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and COM1 keyboard buffer
 
 const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
 
@@ -141,7 +142,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp al,0
         jne check_end
         mov ax,[0544h]
-        cmp ax,8000h
+        cmp ax,${BIOS_RESERVED_END}
         jae check_end
         jmp bad_buffer
     check_end:
@@ -151,7 +152,10 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         dec ax
         mov [053ch],ax
         add ax,[0544h]
+        jc invalid_dma_buffer
+        call check_stack_buffer
         jnc seek_cylinder
+    invalid_dma_buffer:
         jmp bad_buffer
 
     seek_cylinder:
@@ -384,6 +388,51 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp success
     reset_failed:
         jmp bad_seek
+
+    check_stack_buffer:
+        ; AX is the inclusive DMA end in the selected page.
+        mov dx,ax
+        push bx
+        push cx
+        mov bx,sp
+        ; CALL and our two saved words use six bytes below the INT 13h SP.
+        ; A nested wired IRQ0 can use fourteen bytes below that SP.
+        ; Refuse frames that would wrap within the 16-bit stack segment.
+        cmp bx,8
+        jb stack_overlap
+        cmp bx,0fff2h
+        ja stack_overlap
+        add bx,-8
+        mov ax,ss
+        mov cx,ax
+        shr cx,12
+        shl ax,4
+        add ax,bx
+        adc cx,0                    ; CX:AX is the bottom of the protected range
+        mov bl,[0548h]
+        xor bh,bh
+        cmp bx,cx
+        jb stack_clear
+        jne check_stack_top
+        cmp ax,dx
+        ja stack_clear
+    check_stack_top:
+        add ax,21                   ; Inclusive end after saved DS and the interrupt frame
+        adc cx,0
+        cmp bx,cx
+        ja stack_clear
+        jb stack_overlap
+        cmp ax,[0544h]
+        jb stack_clear
+    stack_overlap:
+        stc
+        jmp stack_checked
+    stack_clear:
+        clc
+    stack_checked:
+        pop cx
+        pop bx
+        ret
 
     get_disk_type:
         cmp dl,0
