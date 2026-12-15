@@ -42,8 +42,21 @@ export function registerRadioParts() {
                 Object.assign(state, initToneTracker());
             },
             update(part, state, read, tNs) {
-                if (read.transient !== true) return false;
                 const card = state._card ?? (state._card = transducerCard(part));
+                if (read.transient !== true) {
+                    // Not a point on the waveform, but it IS the coil's DC
+                    // operating point (inductance shorted, capacitance open):
+                    // exactly the level the tracker's high-pass must remove.
+                    // Before any waveform sample, seed the DC level from it.
+                    // Starting the high-pass at the first transient sample
+                    // instead (a coil current at its switch-on value, often 0
+                    // with the bias at 0.17 A) left the DC estimate lagging the
+                    // bias for ~5 ms: the swing envelope swelled, its
+                    // hysteresis swallowed the crossings, and an 889 Hz horn
+                    // read 0 Hz (sb3-creator lab-npn-horn-follower).
+                    if (state._lastNs === null) state._dcSeed = coneSignal(card, read, 0);
+                    return false;
+                }
                 // A transducer in an acoustic path (src/acoustics.js): its coil
                 // carries the sound EMF, which is not cone drive; and when it
                 // is heard, its drive is recorded for the listener.
