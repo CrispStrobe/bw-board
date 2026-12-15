@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS post-menu file processing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `db0d97f7`.
+Both solvers cover post-menu arithmetic, split SRAM records and
+ES-relative byte comparisons. The original FreeDOS checkpoint ran
+50,000 phases on the compiled wired board and ended at `8F99:9962`
+when the phase budget expired.
+
 ## Wired 386DX FreeDOS post-menu clear — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `21efe99c`.

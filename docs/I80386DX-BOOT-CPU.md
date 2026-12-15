@@ -1280,3 +1280,17 @@ the clear and cursor-home sequences. By 100,000 phases, the floppy
 DMA channel had completed a 512-byte transfer. At the 125,000-phase
 limit the guest was still running in the disk BIOS with no circuit
 fault. Booting from reset to the DOS prompt remains unverified.
+
+## FreeDOS post-menu file and configuration processing
+
+The wired phase adapter now executes the indexed byte and word
+comparisons, record loads and stores, and arithmetic used after the
+language selection. Regression programs on both solvers verify the
+split stack negation and data-word add, the carry flag, and the
+ES-relative byte comparison.
+
+A functional trace with the original floppy supplied the earlier BIOS
+reads while locating the post-menu checkpoint at `8F99:979A`. Replaying
+the checkpoint on the compiled wired board exercised the new forms
+for 50,000 phases. The guest was still running at `8F99:9962` when the
+phase budget ended. Booting from reset to a DOS prompt remains unverified.
