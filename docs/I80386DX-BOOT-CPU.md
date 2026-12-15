@@ -703,10 +703,9 @@ Add `--timing` to report wall time, host CPU time, bus phases per
 second, and retired guest instructions per second for the requested
 run. The measurement starts after board construction and reset.
 Disk and UART waits count toward bus phases and wall time, so report
-the boot stage and phase budget when comparing runs. The default budget
-is 24,000 phases. Explicit budgets up to 10,000,000 phases allow the
-original floppy loader to finish reading the kernel and transfer
-control to it.
+the boot stage and phase budget when comparing runs. The default
+budget is 24,000 phases. An explicit budget must leave room to count
+the reset phase within JavaScript's safe integer range.
 
 A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a

@@ -51,11 +51,21 @@ test('raw floppy CLI reports the stopped CS:IP and phase budget separately', con
 });
 
 test('raw floppy CLI accepts a long boot budget and stops early at a guest halt', context => {
-    const {status, report} = runImage(context, () => {}, '--phase-budget=10000000', '--timing');
+    const {status, report} = runImage(context, () => {}, '--phase-budget=12500000', '--timing');
     assert.equal(status, 0);
-    assert.equal(report.phaseBudget, 10_000_000);
+    assert.equal(report.phaseBudget, 12_500_000);
     assert.equal(report.outcome, 'guest-halt');
     assert.ok(report.timing.phasesExecuted < 24_000);
+});
+
+test('raw floppy CLI rejects a budget that would put the phase count outside the safe integer range', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img', `--phase-budget=${Number.MAX_SAFE_INTEGER}`
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /phase-budget.*safe integer range/);
+    assert.equal(result.stdout, '');
 });
 
 test('raw floppy CLI reports an unsupported guest opcode at the boot entry point', context => {
