@@ -68,9 +68,7 @@ jobs:
   test:
     # Full PR qualification needs source and vector jobs in the same run.
     # Ordinary same-repository PRs still use their branch-push verdict.
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name != github.repository && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))
-    # GNU as 2.46 changes implicit .align padding in the two sealed x86 images.
-    # 24.04/GNU 2.42 reproduces both seals; admit and record tools before tests.
+    if: "${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name != github.repository && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -371,7 +369,7 @@ jobs:
   # verdict does not float with another repo's HEAD.
   vectors:
     # THOROUGH tier: master push, nightly, on demand, or a PR labelled ci:full.
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
+    if: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -548,7 +546,7 @@ jobs:
   # measured once.
   corpus:
     # THOROUGH tier: master push, nightly, on demand, or a PR labelled ci:full.
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
+    if: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -614,7 +612,7 @@ jobs:
   # both. Those rest on test/i8086-186.test.mjs, which runs in the main suite.
   vectors186:
     # THOROUGH tier: master push, nightly, on demand, or a PR labelled ci:full.
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
+    if: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -710,7 +708,7 @@ jobs:
   vectors-full:
     # THOROUGH tier, kept off master pushes (1.6 GB of clones): nightly, on
     # demand, or a PR labelled ci:full.
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')) }}
+    if: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full'))) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

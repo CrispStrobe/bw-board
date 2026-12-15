@@ -1,7 +1,7 @@
 name: 386 guest snapshot cohort source controls
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/pr-backlog-current-source.py
       - test/pr-backlog-current-source.test.py
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source-controls:
-    if: github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository
+    if: "${{ (github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

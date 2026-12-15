@@ -2,7 +2,7 @@ name: Cold BIOS native build and static admission only
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/i80386-native-cold-bios-build.yml'
       - 'scripts/ci-build-i80386-native-cold-bios.py'
@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   cold-bios-build-only:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

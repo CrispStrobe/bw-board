@@ -1,7 +1,7 @@
 name: Full-profile source-position synthetic controls
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - scripts/i80386-full-tree-profile-source/**
       - .github/workflows/i80386-full-tree-profile-source.yml
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   full-profile-source-controls:
-    if: github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'lane/386-full-tree-source-position-20261013'
+    if: "${{ (github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'lane/386-full-tree-source-position-20261013') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

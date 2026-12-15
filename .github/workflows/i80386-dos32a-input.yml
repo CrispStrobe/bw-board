@@ -1,7 +1,7 @@
 name: Owned LE keyboard challenge
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   controls:
-    if: github.event.action != 'labeled'
+    if: "${{ (github.event.action != 'labeled') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -24,9 +24,7 @@ jobs:
           python3 -B scripts/i80386-dos32a-input/controls.py
           node --test test/i80386-dos32a-input.test.mjs
   actual:
-    if: >-
-      github.event.action == 'labeled' && github.event.label.name == 'x86-dos32a-input-actual' &&
-      github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-dos32a-input-actual' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
