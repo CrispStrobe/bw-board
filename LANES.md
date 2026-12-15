@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS path normalization — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d48f8459`.
+Integrated device opens from `94774d6d` and advanced the staged FreeDOS
+kernel through path normalization and a file-table lookup. Both
+solvers cover the new memory operations. The compiled probe stopped
+at `8F99:2ED8` on a byte store. A full boot remains open.
+
 ## Wired 386DX FreeDOS file-table allocation — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `232a5483`.

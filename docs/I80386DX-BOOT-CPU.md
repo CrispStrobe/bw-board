@@ -1126,3 +1126,18 @@ continued through drive-table setup, the first DOS device open, and
 its path lookup. The compiled board stopped after 140,994 bus phases
 at `8F59:98C6` on an unsupported `CMP DX, [BP-22]`. The checkpoint
 stages RAM and BIOS vectors before execution.
+
+## DOS path normalization and file-table lookup
+
+The wired phase adapter now runs the stack-local comparisons and
+updates, path-buffer bounds checks, character copies, and file-table
+word lookups used in this part of startup. Both solvers check that
+the BP-relative updates use SS, a split word increment preserves
+carry, the file-table comparison reads ES, and address calculations
+leave the data bus idle.
+
+The original FreeDOS 1.4 kernel ran from a staged checkpoint at
+`8F99:98C6` for 10,529 phases on the compiled board. It passed path
+normalization and the file-table lookup, then reached an unsupported
+`MOV ES:[BX+4], AL` at `8F99:2ED8`. The stage seeded RAM and
+registers. Booting from reset to the DOS prompt remains unverified.
