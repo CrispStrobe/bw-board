@@ -88,6 +88,14 @@ function makeMatrixModel(defaultRows, defaultCols) {
       };
     },
 
+    // A board reset rewinds the clock to 0 while _lastNs and _windowStartNs
+    // keep the old run's time: `dt <= 0` then skipped every update and the
+    // matrix stayed frozen until board time caught up. Start the POV
+    // integration from rest, like a fresh board.
+    reset(part, state) {
+      Object.assign(state, this.init(part));
+    },
+
     stamp(ctx, part, state) {
       const cols = state?.cols ?? defaultCols;
       const rows = state?.rows ?? defaultRows;

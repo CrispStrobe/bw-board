@@ -117,20 +117,32 @@ export function registerAdcSensors() {
         },
     });
 
+    function hx711InitialState() {
+        return {
+            drives: { dout: { vTh: 5, rTh: R_OUT } },   // high = busy
+            _sck: false, _sckHighNs: -1n,
+            _ready: false, _nextReadyNs: -1n,   // set on first update: the
+            // first conversion still takes a full period after power-up
+            _bits: 0, _word: 0,
+            _mode: 'a128',                              // next conversion's input
+            _powered: true,
+        };
+    }
+
     // ─── HX711 ─────────────────────────────────────────────────────────
     registerDevice('hx711', {
         terminals: ['vcc', 'gnd', 'dout', 'sck'],
 
-        init() {
-            return {
-                drives: { dout: { vTh: 5, rTh: R_OUT } },   // high = busy
-                _sck: false, _sckHighNs: -1n,
-                _ready: false, _nextReadyNs: -1n,   // set on first update: the
-                // first conversion still takes a full period after power-up
-                _bits: 0, _word: 0,
-                _mode: 'a128',                              // next conversion's input
-                _powered: true,
-            };
+        init() { return hx711InitialState(); },
+
+        // A board reset is a new run at t = 0, and the supplies rise again:
+        // the part powers up busy, gain A x128, first result a period later.
+        // Kept, _nextReadyNs lay in the future of the rewound clock and DOUT
+        // stayed busy (or still showed the old run's ready) until board time
+        // caught up with the previous run.
+        reset(part, state) {
+            delete state._inFrame;
+            Object.assign(state, hx711InitialState());
         },
 
         update(part, state, read, tNs) {

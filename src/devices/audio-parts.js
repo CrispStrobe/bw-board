@@ -83,6 +83,16 @@ export function registerAudioParts() {
             };
         },
 
+        // A board reset is a new run at t = 0 with the supply rising again:
+        // the tune restarts from its first note. Kept, _startNs lay in the
+        // future of the rewound clock and the elapsed time went negative.
+        reset(part, state) {
+            state._playing = false;
+            state._startNs = 0n;
+            state._level = 0;
+            state.drives.out = { vTh: 0, rTh: R_OFF };
+        },
+
         stamp() { },
 
         update(part, state, read, tNs) {
@@ -200,6 +210,30 @@ export function registerAudioParts() {
                 _playHeld: false,                   // PLAYL level
                 playbackActive: false,              // UI-facing
             };
+        },
+
+        // A board reset is a new run at t = 0. The recorded message stays
+        // (the ISD1820 keeps it in non-volatile storage), but a recording or
+        // playback in flight belongs to the old timeline: kept, _playLastNs
+        // lay in the future of the rewound clock, playback froze on one
+        // sample and the speaker stayed driven until time caught up.
+        reset(part, state) {
+            if (state._recording) state.sampleCount = state._recIdx;
+            Object.assign(state, {
+                drives: {
+                    sp_p: { vTh: 0, rTh: R_OFF },
+                    sp_n: { vTh: 0, rTh: R_OFF },
+                },
+                _recording: false,
+                _recIdx: 0,
+                _recLastNs: 0n,
+                _playing: false,
+                _playIdx: 0,
+                _playLastNs: 0n,
+                _lastPlayE: false,
+                _playHeld: false,
+                playbackActive: false,
+            });
         },
 
         update(part, state, read, tNs) {

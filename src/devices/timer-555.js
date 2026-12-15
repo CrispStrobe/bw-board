@@ -37,20 +37,29 @@ function controlVolts(read, terminal, vcc, vGnd) {
  * Register the 555 timer device model.
  */
 export function registerTimer555() {
+  const initialState = (part) => ({
+    drives: {
+      output: { vTh: 0, rTh: part.params?.rOut ?? R_OUT_DEFAULT },
+    },
+    ffOut: 0,            // flip-flop output: 0=LOW, 1=HIGH
+    _dischargeActive: true, // discharge switch closed when output LOW
+    _lastToggleNs: 0n,   // for params-based free-running mode
+    _freeRunning: false,
+    _freeRunChecked: false,
+  });
   registerDevice('timer_555', {
     terminals: ['vcc', 'gnd', 'trigger', 'threshold', 'control', 'discharge', 'output', 'reset'],
 
-    init(part) {
-      return {
-        drives: {
-          output: { vTh: 0, rTh: part.params?.rOut ?? R_OUT_DEFAULT },
-        },
-        ffOut: 0,            // flip-flop output: 0=LOW, 1=HIGH
-        _dischargeActive: true, // discharge switch closed when output LOW
-        _lastToggleNs: 0n,   // for params-based free-running mode
-        _freeRunning: false,
-        _freeRunChecked: false,
-      };
+    init(part) { return initialState(part); },
+
+    // A board reset is a new run from rest at t = 0. The free-running
+    // fallback's `_lastToggleNs` and `_wakeNs` are instants of the old
+    // clock: kept, the elapsed time since the last toggle was negative and
+    // the output sat frozen until board time caught up with the previous
+    // run. The flip-flop and the island check start over as on a fresh board.
+    reset(part, state) {
+      delete state._wakeNs;
+      Object.assign(state, initialState(part));
     },
 
     stamp(ctx, part, state) {

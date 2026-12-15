@@ -80,6 +80,18 @@ export function registerUartFrame() {
             };
         },
 
+        // A board reset is a new run at t = 0. The module's settings and
+        // play state stay, but serial traffic in flight belongs to the old
+        // timeline: kept, a reply's scheduled edges lay in the future of the
+        // rewound clock and played out on TX as a phantom frame once board
+        // time reached them. The receiver restarts on an idle line.
+        reset(part, state) {
+            state._rx = null;
+            state._frameBuf = [];
+            state._txEdges = []; state._txIdx = 0;
+            state.drives.tx = { vTh: 5, rTh: R_OUT };
+        },
+
         update(part, state, read, tNs) {
             const vcc = read('vcc') || 5.0;
             const th = vcc * 0.5;
@@ -200,6 +212,16 @@ export function registerUartFrame() {
                 _lastEmitNs: null,
                 _emitIntervalNs: 1_000_000_000n,     // ~1 Hz
             };
+        },
+
+        // A board reset is a new run at t = 0. _lastEmitNs and the frame
+        // being sent belong to the old timeline: kept, `tNs - _lastEmitNs`
+        // was negative and the sensor stayed silent until board time caught
+        // up with the previous run. The stimulus (ch2o_ppb) stays.
+        reset(part, state) {
+            state._txEdges = []; state._txIdx = 0;
+            state._lastEmitNs = null;
+            state.drives.tx = { vTh: 5, rTh: R_OUT };
         },
 
         update(part, state, read, tNs) {

@@ -113,6 +113,23 @@ export function registerDallasParts() {
             };
         },
 
+        // A board reset is a new run at t = 0. The time and RAM registers
+        // stay (VCC1 is the battery the part is built around), but _lastNs
+        // belongs to the old timeline: kept, `tNs - _lastNs` went negative
+        // and the clock stood still until board time caught up with the
+        // previous run. A serial frame in flight is abandoned with the reset.
+        reset(part, state) {
+            Object.assign(state, {
+                drives: { io: { vTh: 0, rTh: R_OFF } },
+                _ce: false, _sclk: false,
+                _mode: 'cmd', _bits: 0, _buf: 0,
+                _isRam: false, _addr: 0, _burst: false, _burstIdx: 0,
+                _burstClock: [],
+                _tx: 0, _txBits: 0,
+                _lastNs: null,
+            });
+        },
+
         stamp(ctx, part, state) {
             // The battery rail needs a reference or an unwired VCC1 floats
             // and the supply comparison below reads whatever the solver
@@ -275,6 +292,27 @@ export function registerDallasParts() {
                 _convertEnd: -1n, _converted: false,
                 th: 0x55, tl: 0x00, config: 0x7f,
             };
+        },
+
+        // A board reset is a new run at t = 0. The slot, presence and
+        // conversion deadlines belong to the old timeline: a reset inside a
+        // 0-bit read slot left _releaseAt in the future of the rewound clock,
+        // and the sensor held DQ low until board time caught up with the
+        // previous run. TH, TL and the configuration register stay (EEPROM).
+        reset(part, state) {
+            Object.assign(state, {
+                drives: { dq: { vTh: 0, rTh: R_OFF } },
+                _dq: true, _fellNs: 0n,
+                _presenceFrom: -1n, _presenceTo: -1n,
+                _releaseAt: -1n,
+                _phase: 'idle',
+                _bits: 0, _buf: 0,
+                _rxTarget: 0, _rxBytes: [],
+                _txQueue: [], _txByte: 0, _txBits: 0,
+                _matchIdx: 0, _inert: false,
+                _convertEnd: -1n, _converted: false,
+                _wakeNs: 0n,
+            });
         },
 
         stamp() { /* dq is open-drain: pullup comes from the circuit */ },

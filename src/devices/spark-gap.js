@@ -33,10 +33,17 @@ export function sparkBreakdownVolts(part) {
   return (num(P.kvPerMm, 3) * gap + num(P.offsetKv, 1.35)) * 1000;
 }
 
+const sparkGapInitialState = () => ({ drives: {}, burning: false, sparks: 0, sign: 1, lastCoulombs: 0, _q: 0, _t: null, volts: 0, amps: 0 });
+
 export function registerSparkGap() {
   registerDevice('spark_gap', {
     terminals: ['a', 'b'],
-    init() { return { drives: {}, burning: false, sparks: 0, sign: 1, lastCoulombs: 0, _q: 0, _t: null, volts: 0, amps: 0 }; },
+    init() { return sparkGapInitialState(); },
+    // A board reset is a new run from rest: the gap is open, the spark count
+    // and charge restart, and the arc integrator's clock (`_t`, seconds of
+    // the old run) restarts with the board's. Kept, the new run inherited the
+    // old run's sparks and, reset mid-arc, an arc burning from t = 0.
+    reset(part, state) { Object.assign(state, sparkGapInitialState()); },
     stamp(ctx, part, state) {
       if (state?.burning) {
         const r = num(part.params?.arcOhms, 2);

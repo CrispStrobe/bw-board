@@ -113,6 +113,11 @@ export function registerTier1Parts() {
   registerDevice('relay_dpdt', {
     terminals: ['coil_a', 'coil_b', 'com1', 'nc1', 'no1', 'com2', 'nc2', 'no2'],
     init() { return { drives: {}, energized: false, _pendingState: null }; },
+    // A board reset is a new run from rest: the coil starts unpowered, so the
+    // armature drops out, and a pending switch's deadline (an instant of the
+    // previous run) is dropped with it. Kept, the contacts started the new run
+    // already closed, or a pending pull-in waited for the old deadline.
+    reset(part, state) { state.energized = false; state._pendingState = null; },
     stamp(ctx, part, state) {
       const coilR = part.params?.coilR ?? 200;
       ctx.conductance('coil_a', 'coil_b', 1 / coilR);
@@ -202,11 +207,16 @@ export function registerTier1Parts() {
   // (magnitudes), `direction` is what the `direction of motor` reporter reads.
   // Until 2026-10 omega was clamped at 0, so a gearmotor driven backwards
   // (an L293D in reverse) sat still.
+  const gearmotorInitialState = () => ({ drives: {}, velocity: 0, omega: 0, outputRpm: 0, direction: 'stopped', angle: 0, _angleAtSec: 0, _lastTNs: 0n });
   registerDevice('gearmotor', {
     terminals: ['a', 'b'],
-    init() {
-      return { drives: {}, velocity: 0, omega: 0, outputRpm: 0, direction: 'stopped', angle: 0, _angleAtSec: 0, _lastTNs: 0n };
-    },
+    init() { return gearmotorInitialState(); },
+    // A board reset is a new run from rest, as for dc_motor: the rotor stops
+    // and the integrator's clock restarts with the board's. Kept, the rotor
+    // span on at its old speed from t = 0, and `_angleAtSec` (seconds of the
+    // previous run) lay in the future, so motorShaftAngle froze the shaft
+    // until board time caught up with it.
+    reset(part, state) { Object.assign(state, gearmotorInitialState()); },
     stamp(ctx, part, state) {
       const R = part.params?.windingR ?? 10;
       const kV = part.params?.kV ?? 0.01;

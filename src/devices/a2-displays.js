@@ -223,6 +223,14 @@ export function registerSevenseg8() {
       };
     },
 
+    // A board reset rewinds the clock to 0, but the (sel, seg) history
+    // and its accumulators keep the old run's timestamps: `now` was clamped
+    // to the last step's time, so the window never advanced and the digits
+    // showed the old run until board time caught up. Start like a fresh board.
+    reset(part, state) {
+      Object.assign(state, this.init(part));
+    },
+
     // All inputs are high-impedance CMOS: no stamp at all
     // (spec-updates/ideal-high-z-inputs.md).
     update(part, state, read, atNs) {

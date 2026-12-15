@@ -773,29 +773,39 @@ function universalOpAmp2Spec(part) {
 
 function registerPrecisionMultiOpAmp(kind, spec, channels, terminals) {
     const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+    const initialState = (part) => {
+        const configured = part.params?.inputOffsetV;
+        const offsets = channels.map((ch, index) => {
+            const perChannel = part.params?.[`inputOffsetV${ch}`];
+            if (Number.isFinite(perChannel)) return Number(perChannel);
+            if (Array.isArray(configured) && Number.isFinite(configured[index])) {
+                return Number(configured[index]);
+            }
+            return Number.isFinite(configured) ? Number(configured) : spec.defaultOffsetV;
+        });
+        return {
+            drives: Object.fromEntries(channels.map(ch => [`${ch}_out`, { vTh: 0, rTh: R_OFF }])),
+            powered: false,
+            inputCommonMode: Object.fromEntries(channels.map(ch => [ch, 'unknown'])),
+            inputOffsetV: Object.fromEntries(channels.map((ch, index) => [ch, offsets[index]])),
+            _channels: Object.fromEntries(channels.map(ch => [ch, {
+                prev: null, beta: null, lastUpdateNs: null, wakeNs: null,
+            }])),
+            _wakeNs: null,
+        };
+    };
     registerDevice(kind, {
         terminals,
 
-        init(part) {
-            const configured = part.params?.inputOffsetV;
-            const offsets = channels.map((ch, index) => {
-                const perChannel = part.params?.[`inputOffsetV${ch}`];
-                if (Number.isFinite(perChannel)) return Number(perChannel);
-                if (Array.isArray(configured) && Number.isFinite(configured[index])) {
-                    return Number(configured[index]);
-                }
-                return Number.isFinite(configured) ? Number(configured) : spec.defaultOffsetV;
-            });
-            return {
-                drives: Object.fromEntries(channels.map(ch => [`${ch}_out`, { vTh: 0, rTh: R_OFF }])),
-                powered: false,
-                inputCommonMode: Object.fromEntries(channels.map(ch => [ch, 'unknown'])),
-                inputOffsetV: Object.fromEntries(channels.map((ch, index) => [ch, offsets[index]])),
-                _channels: Object.fromEntries(channels.map(ch => [ch, {
-                    prev: null, beta: null, lastUpdateNs: null, wakeNs: null,
-                }])),
-                _wakeNs: null,
-            };
+        init(part) { return initialState(part); },
+
+        // The single-channel controller's bug again, once per channel: a board
+        // reset rewinds the clock to 0 while each channel's lastUpdateNs,
+        // wakeNs and secant sample still belong to the old run, so
+        // `tNs <= cs.lastUpdateNs` froze every output until board time caught
+        // up. A reset starts every channel like a fresh board.
+        reset(part, state) {
+            Object.assign(state, initialState(part));
         },
 
         stamp(ctx) {
