@@ -1,0 +1,57 @@
+name: Standalone CPU probes on Windows
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and verify standalone probes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'portable-cpu-probes'
+          $build = New-Item -ItemType Directory -Path (Join-Path $work 'build') -Force
+          $run = New-Item -ItemType Directory -Path (Join-Path $work 'relocated') -Force
+          $zip = Join-Path $work 'deno.zip'
+          Invoke-WebRequest -Uri 'https://github.com/denoland/deno/releases/download/v2.7.7/deno-x86_64-pc-windows-msvc.zip' -OutFile $zip
+          $denoHash = 'dcb4aa0a87a1e0e3a096692d27443bd2496e9204b327150fb01b31984255c3aa'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $denoHash) { throw 'Deno archive checksum mismatch' }
+          Expand-Archive -Path $zip -DestinationPath $work
+          $deno = Join-Path $work 'deno.exe'
+          $traces = [ordered]@{
+            '6502' = '322b3b6074158f4c8a4167b458d7fd0bc1fccf15ea5f21b78baf54543a54a91c'
+            'z80' = 'bfd639d04b03ec270572c6db09802cdd1b468ac2de67a0936f6a3f29d15615b6'
+          }
+          Write-Host "Windows $([Environment]::OSVersion.Version) $env:PROCESSOR_ARCHITECTURE"
+          foreach ($cpu in $traces.Keys) {
+            $binary = Join-Path $build.FullName "probe-$cpu.exe"
+            & $deno compile --no-config --target x86_64-pc-windows-msvc --output $binary "scripts/probe-portable-$cpu.mjs"
+            if ($LASTEXITCODE -ne 0) { throw "Deno compile failed for $cpu (exit $LASTEXITCODE)" }
+
+            $relocated = Join-Path $run.FullName "probe-$cpu.exe"
+            Move-Item -LiteralPath $binary -Destination $relocated
+            $stdout = Join-Path $work "$cpu.stdout"
+            $stderr = Join-Path $work "$cpu.stderr"
+            $originalPath = $env:PATH
+            try {
+              $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+              $process = Start-Process -FilePath $relocated -WorkingDirectory $run.FullName -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            } finally {
+              $env:PATH = $originalPath
+            }
+            if ($process.ExitCode -ne 0) {
+              Get-Content -LiteralPath $stderr
+              throw "Standalone $cpu probe exited $($process.ExitCode)"
+            }
+            $trace = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($stdout))
+            $traceBytes = [Text.Encoding]::UTF8.GetBytes($trace.Replace([Environment]::NewLine, [string][char]10))
+            $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($traceBytes)).ToLowerInvariant()
+            if ($digest -cne $traces[$cpu]) { throw "Standalone $cpu trace checksum mismatch: $digest" }
+            Write-Host "$cpu exit 0 trace SHA-256 $digest"
+          }
