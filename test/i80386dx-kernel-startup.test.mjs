@@ -13,14 +13,14 @@ function readRAM(board, start, length) {
     });
 }
 
-function bootFloppy(netBackend, program, {ramKiB = 256, payload, com1 = false} = {}) {
+function bootFloppy(netBackend, program, {ramKiB = 256, payload, com1 = false, pit = false} = {}) {
     const floppyImage = new Uint8Array(512);
     floppyImage.set(assembleRaw(program, 0x7c00));
     if (payload) floppyImage.set(payload, 0x100);
     floppyImage.set([0x55, 0xaa], 0x1fe);
     const board = createI80386DXMemoryBoard({
         enabled: true, cpuPackage: 'pga132', netBackend, sramBytes: ramKiB * 1024,
-        floppy: true, floppyBIOS: true, atDMA: true, pic: true, interrupts: true, floppyImage, com1,
+        floppy: true, floppyBIOS: true, atDMA: true, pic: true, interrupts: true, floppyImage, com1, pit,
         floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512}
     });
     board.stepPhase({reset: true});
@@ -435,7 +435,109 @@ for (const netBackend of ['reference', 'compiled']) {
 }
 
 for (const netBackend of ['reference', 'compiled']) {
-    test(`${netBackend}: BIOS RTC queries return carry when the board has no clock`, () => {
+    test(`${netBackend}: BIOS tick get and set transfer both words and clear the rollover flag`, () => {
+        const board = bootFloppy(netBackend, `
+            mov al,2
+            mov [0470h],al
+            mov cx,12h
+            mov dx,3456h
+            mov ax,0100h
+            int 1ah
+            xor ax,ax
+            int 1ah
+            cmp al,0
+            jne failed
+            mov al,3
+            mov [0470h],al
+            xor ax,ax
+            int 1ah
+            cmp al,3
+            jne failed
+            db 81h,0f9h,12h,0
+            jne failed
+            db 81h,0fah,56h,34h
+            jne failed
+            xor ax,ax
+            int 1ah
+            cmp al,0
+            jne failed
+            mov al,0e7h
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `, {ramKiB: 64});
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe7);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.softwareInterruptCount, 4);
+        assert.deepEqual([...readRAM(board, 0x46c, 5)], [0x56, 0x34, 0x12, 0, 0]);
+    });
+
+    test(`${netBackend}: wired PIT IRQ0 carries into the high word and reports midnight once`, () => {
+        const board = bootFloppy(netBackend, `
+            mov cx,17h
+            mov dx,0ffffh
+            mov ax,0100h
+            int 1ah
+            call wait_tick
+            xor ax,ax
+            int 1ah
+            db 81h,0f9h,18h,0
+            jne failed
+            db 81h,0fah,0,0
+            jne failed
+            cmp al,0
+            jne failed
+
+            mov cx,18h
+            mov dx,0afh
+            mov ax,0100h
+            int 1ah
+            call wait_tick
+            xor ax,ax
+            int 1ah
+            db 81h,0f9h,0,0
+            jne failed
+            db 81h,0fah,0,0
+            jne failed
+            cmp al,1
+            jne failed
+            xor ax,ax
+            int 1ah
+            cmp al,0
+            jne failed
+            mov al,0e8h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        wait_tick:
+            mov al,10h
+            out 43h,al
+            mov al,16
+            out 40h,al
+            sti
+            hlt
+            cli
+            ret
+        `, {ramKiB: 64, pit: true});
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe8);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.lastVector, 8);
+        assert.equal(result.cpu.interruptCount, 3); // Floppy completion and two PIT ticks.
+        assert.equal(result.pic.isr, 0);
+        assert.deepEqual([...readRAM(board, 0x46c, 5)], [0, 0, 0, 0, 0]);
+    });
+
+    test(`${netBackend}: BIOS RTC reads and writes return carry when the board has no clock`, () => {
         const board = bootFloppy(netBackend, `
             mov ax,0140h
             mov ss,ax
@@ -462,6 +564,20 @@ for (const netBackend of ['reference', 'compiled']) {
             mov ax,[0102h]
             cmp ax,0400h
             jne failed
+            mov cx,1234h
+            mov dx,5678h
+            mov ax,0300h
+            test ax,8000h
+            int 1ah
+            jnc failed
+            mov ax,0500h
+            test ax,8000h
+            int 1ah
+            jnc failed
+            db 81h,0f9h,34h,12h
+            jne failed
+            db 81h,0fah,78h,56h
+            jne failed
             mov al,0e1h
             out 80h,al
             cli
@@ -476,7 +592,7 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(result.postByte, 0xe1);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.cpu.sp, 0x0705);
-        assert.equal(result.cpu.softwareInterruptCount, 2);
+        assert.equal(result.cpu.softwareInterruptCount, 4);
     });
 
     test(`${netBackend}: INT 14h programs the wired UART and refuses an absent port`, () => {

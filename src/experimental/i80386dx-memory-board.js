@@ -14,6 +14,9 @@ import {
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
+import {
+    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_IRQ_ENTRY
+} from './i80386dx-clock-rom.js';
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
@@ -29,7 +32,6 @@ const SRAM_BANK_BYTES = 0x20000;
 export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
 const WIRED_MEMORY_SIZE_ENTRY = 0x220;
 const WIRED_EQUIPMENT_ENTRY = 0x230;
-const WIRED_RTC_UNAVAILABLE_ENTRY = 0x240;
 const BIOS_EQUIPMENT_WORD = 0x410;
 const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
@@ -236,7 +238,7 @@ function biosDataWordInterrupt(address) {
     ];
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000, pit = false} = {}) {
     if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
@@ -270,26 +272,34 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xa3, BIOS_CONVENTIONAL_MEMORY_KIB & 0xff, BIOS_CONVENTIONAL_MEMORY_KIB >>> 8,
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
-            0x66, 0xb8, WIRED_RTC_UNAVAILABLE_ENTRY & 0xff, WIRED_RTC_UNAVAILABLE_ENTRY >>> 8, 0x00, 0xf0,
-            0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah RTC queries report unavailable
+            0x66, 0xb8, WIRED_CLOCK_ENTRY & 0xff, WIRED_CLOCK_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
+            0x66, 0xb8, 0x00, 0x00, 0x00, 0x00,
+            0x66, 0xa3, BIOS_TICKS & 0xff, BIOS_TICKS >>> 8,
+            0xa2, BIOS_MIDNIGHT & 0xff, BIOS_MIDNIGHT >>> 8,
             0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
             ...(diskette ? [
                 0x66, 0xb8, WIRED_DISKETTE_PARAMETERS & 0xff, WIRED_DISKETTE_PARAMETERS >>> 8, 0x00, 0xf0,
                 0x66, 0xa3, 0x78, 0x00                     // Vector 1Eh points to the parameter table
             ] : [])
         ] : []),
+        ...(int13 && pit ? [
+            0x66, 0xb8, WIRED_TIMER_IRQ_ENTRY & 0xff, WIRED_TIMER_IRQ_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x20, 0x00,                          // Install IRQ0 before initializing the PIC
+            0xb0, 0x36, 0xe6, 0x43,                          // PIT channel 0, mode 3, low/high bytes
+            0xb0, 0x00, 0xe6, 0x40, 0xe6, 0x40              // Divisor 65,536
+        ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
+        // Keep IRQ0 masked while the bootstrap waits on the floppy IRQ.
+        ...(int13 && pit ? [0xb0, 0xbe, 0xe6, 0x21] : []),
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     if (int13) {
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
-        rom.set([
-            0x55, 0x89, 0xe5,                   // PUSH BP / MOV BP, SP
-            0x80, 0x4e, 0x06, 0x01,             // Set carry in the caller's saved FLAGS.
-            0x31, 0xc9, 0x31, 0xd2, 0x5d, 0xcf  // Clear CX and DX, restore BP and IRET.
-        ], WIRED_RTC_UNAVAILABLE_ENTRY);
+        rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
+        if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
@@ -587,7 +597,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, serialTeletype, sramBytes, pit})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold, serialTeletype, floppyBIOS};

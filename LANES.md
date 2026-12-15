@@ -1,3 +1,13 @@
+## Wired 386DX FreeDOS BIOS ticks — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-ticks`. Base: `5413448e`.
+The floppy BIOS reads and sets its tick count through INT 1Ah. The
+wired PIT and PIC drive the tick interrupt and midnight rollover.
+The raw floppy CLI enables this path. Both net solvers exercise tick
+get and set, counter carry, midnight rollover, and RTC absence.
+A staged FreeDOS checkpoint advanced through the tick read and
+RTC write. A cold boot to a DOS prompt remains unverified.
+
 ## Wired 386DX FreeDOS device-driver far calls — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-device-call`. Base: `447fe27a`.

@@ -148,7 +148,7 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB, timin
         return;
     }
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true,
+        enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true,
         pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
     });
     board.stepPhase({reset: true});
