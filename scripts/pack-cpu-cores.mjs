@@ -15,7 +15,7 @@ const staging = mkdtempSync(join(tmpdir(), 'bw-cpu-pack-'));
 try {
     mkdirSync(output, {recursive: true});
     mkdirSync(join(staging, 'src'));
-    for (const file of ['package.json', 'index.js', 'index.d.ts', 'README.md']) {
+    for (const file of ['package.json', 'index.js', 'index.d.ts', 'cpu-run.js', 'README.md']) {
         copyFileSync(new URL('../packages/cpu-cores/' + file, import.meta.url), join(staging, file));
     }
     for (const file of ['w65c02.js', 'nmos6502.js', 'z80.js']) {
