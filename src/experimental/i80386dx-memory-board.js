@@ -24,6 +24,7 @@ const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
 const COM1_BASE = 0x3f8;
+const WIRED_TELETYPE_ENTRY = 0x210;
 const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
@@ -213,7 +214,7 @@ export function createI80386DXFloppyBootImage() {
     return {floppyImage, floppyGeometry};
 }
 
-export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry} = {}) {
+export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, teletype = false} = {}) {
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
     rom.set([
@@ -226,10 +227,21 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
                 0x66, 0xa3, 0x78, 0x00                     // Vector 1Eh points to the parameter table
             ] : [])
         ] : []),
+        ...(teletype ? [
+            0x66, 0xb8, WIRED_TELETYPE_ENTRY & 0xff, WIRED_TELETYPE_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x40, 0x00,                          // INT 10h vector
+            0xba, 0xfb, 0x03, 0xb0, 0x03, 0xee              // COM1 line control: 8 data bits, DLAB clear
+        ] : []),
         ...floppyTransferProgram({count: 512, destination: 0x7c00, cascade, pic: true, interrupts: true}),
         ...floppyBootHandoff(0x7c00)
     ], 0x100);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
+    if (teletype) rom.set([
+        0x50, 0x88, 0xe0, 0x3c, 0x0e, 0x58, // Preserve AX while testing AH
+        0x75, 0x06,                         // Other video services have no effect
+        0x52, 0xba, 0xf8, 0x03, 0xee, 0x5a, // Send AL over wired COM1, preserving DX
+        0xcf                                // Restore caller flags and return
+    ], WIRED_TELETYPE_ENTRY);
     if (int13) rom.set(assembleWiredInt13(diskette), WIRED_INT13_ENTRY);
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     return rom;
@@ -520,7 +532,7 @@ export function createI80386DXMemoryBoard({
     const diskette = floppy ? new Wired386DXFloppy(floppyImage, floppyGeometry, floppyWritable) : null;
     if (rom === undefined) {
         rom = floppyBIOS
-            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry})
+            ? createI80386DXFloppyBootROM({cascade: atDMA, int13: true, floppyGeometry: diskette.geometry, teletype: com1})
             : createI80386DXBootROM();
     }
     const cpuOptions = {enabled, interrupts, nmi, hold};

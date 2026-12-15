@@ -163,8 +163,8 @@ test('compiled: the boot adapter rejects the reserved C7 extension before writin
 });
 
 test('compiled: an unsupported software interrupt reports its vector and leaves the stack intact', () => {
-    const board = boot('compiled', 'mov sp,0701h\nmov ah,0eh\nint 10h');
-    assert.throws(() => board.runPhases(2400), /UNSUPPORTED_BOOT_OPCODE: INT 10h/);
+    const board = boot('compiled', 'mov sp,0701h\nmov ah,0eh\nint 16h');
+    assert.throws(() => board.runPhases(2400), /UNSUPPORTED_BOOT_OPCODE: INT 16h/);
     assert.equal(board.snapshot().cpu.sp, 0x701);
     assert.deepEqual(read(board, 0x6fb, 6), [0, 0, 0, 0, 0, 0]);
 });

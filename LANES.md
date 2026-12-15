@@ -1,3 +1,14 @@
+## Wired 386DX boot messages and first FreeDOS disk call — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-bios-teletype`. Base: `ff2e62dd`.
+The wired floppy BIOS routes INT 10h AH=0Eh to COM1. The 386 adapter
+admits the legacy floppy CHS sequence and restores decoding of `00 C8`
+through the BIOS transfer path. All 47 focused cases passed across the
+regression sweep and the updated unsupported-vector case.
+The official FreeDOS 1.4 image prints `.Error!` and reaches INT 16h.
+The first disk read returned AH=09h for the relocated DMA buffer. Support
+for buffers above 64 KiB and for BIOS services used later remains open.
+
 ## Wired 386DX FreeDOS boot setup — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-setup`. Base: `43af73c6`.

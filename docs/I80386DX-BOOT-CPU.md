@@ -700,6 +700,19 @@ before issuing an operand transfer.
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations
-and reaches its first BIOS teletype call at `1FE0:7D41`. The wired BIOS
-needs INT 10h AH=0Eh support to run past that call. This probe uses an
-unpacked image supplied at runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+and reaches its first BIOS teletype call at `1FE0:7D41`. This probe uses
+an unpacked image supplied at runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+
+## BIOS teletype over wired COM1
+
+The generated floppy BIOS installs an INT 10h vector when COM1 is
+present. AH=0Eh sends AL through the UART at port `03F8h`. The ROM
+preserves AX, DX and the caller's flags, including when a boot sector
+has moved its stack. Other INT 10h functions leave the UART untouched.
+The raw-floppy diagnostic reports those bytes in its `serial` field.
+
+The FreeDOS 1.4 probe prints `.Error!` and reaches the keyboard interrupt
+at `1FE0:7D59`. A trace at the first disk-read return measured AX=`0900h`
+and carry set, with only the initial 512-byte boot transfer completed.
+The current BIOS restricts its INT 13h DMA buffer to the first 64 KiB.
+FreeDOS supplies a buffer above that limit after relocation.
