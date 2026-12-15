@@ -1,3 +1,10 @@
+## Wired 386DX FreeDOS console exchange — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-exchange`. Base: `98edaf56`.
+Byte and word memory XCHG assert LOCK# until the final write
+acknowledges. Tests cover the DOS console's CS-relative instruction,
+a split exchange contending with DMA, and reset during the lock.
+
 ## Wired 386DX FreeDOS language menu and video query — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-services`. Base: `602744cd`.

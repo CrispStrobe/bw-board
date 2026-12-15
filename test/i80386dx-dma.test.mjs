@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
 import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXBootROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 const write = (address, value, width = 4) => ({kind: 'memory-write', address, width, value});
@@ -23,6 +24,43 @@ function until(board, predicate, options) {
 const memory = (board, address) => board.inspectMemory('ram' + (address & 3)).bytes[address >>> 2];
 
 for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: a pending DMA read waits for all four bus transfers of an unaligned XCHG`, () => {
+        const rom = createI80386DXBootROM();
+        rom.set(assembleRaw(`
+            mov word ptr [0503h],1234h
+            mov ax,5678h
+            stc
+            xchg ax,[0503h]
+            out 80h,al
+            hlt
+        `, 0x100), 0x100);
+        const board = boot(backend, {rom});
+        const first = until(board, receipt => receipt?.kind === 'memory-read' && receipt.address === 0x503);
+        const before = board.snapshot().cpu;
+        assert.equal(first.width, 1);
+        assert.equal(board.requestDMA(read(0x503, 2)), true);
+        for (let phase = 0; phase < 8; phase++) {
+            assert.equal(board.stepPhase({holdReady: true}), null);
+            assert.equal(board.snapshot().hlda, 0);
+            assert.deepEqual(board.snapshot().cpu, before);
+        }
+        for (const [kind, address] of [['memory-read', 0x504], ['memory-write', 0x503], ['memory-write', 0x504]]) {
+            const receipt = until(board, transfer => Boolean(transfer));
+            assert.equal(receipt.kind, kind);
+            assert.equal(receipt.address, address);
+            assert.equal(receipt.width, 1);
+            assert.equal(receipt.master, undefined);
+            assert.equal(board.snapshot().hlda, 0);
+        }
+        const grant = until(board, receipt => Boolean(receipt));
+        assert.equal(grant.master, 'dma');
+        const result = board.runPhases(240);
+        assert.equal(result.dma.readValue, 0x5678);
+        assert.equal(result.postByte, 0x34);
+        assert.equal(result.cpu.eax & 0xffff, 0x1234);
+        assert.equal(result.cpu.eflags & 1, 1);
+    });
+
     test(`${backend}: the DMA master writes an unaligned value that the CPU loads after release`, () => {
         const rom = createI80386DXBootROM();
         rom.set([0x66, 0xa1, 0x03, 0x05, 0xe6, 0x80, 0xf4], 0x100); // MOV EAX,[0503h]; OUT 80h,AL; HLT

@@ -3575,3 +3575,48 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 1], [0x501, 2], [0x1fa, 2]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: the console exchanges a byte at CS-relative offset 0129h`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov word ptr [0529h],5ah
+            mov word ptr [0500h],862eh
+            mov word ptr [0502h],2906h
+            mov word ptr [0504h],0f401h
+            mov al,0a6h
+            stc
+            db 0eah
+            dw 0100h,0040h
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xff, 0x5a);
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.equal(f.readRam(0x529), 0xa6);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').map(({address}) => address),
+            [0x529]);
+    });
+
+    test(`${netBackend}: XCHG uses SS for BP+SI without a displacement`, () => {
+        const f = fixture({netBackend, phaseBudget: 900, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0302h
+            mov si,0301h
+            mov ax,1234h
+            mov [1603h],ax
+            mov ax,5678h
+            db 87h,02h          ; XCHG AX, [BP+SI]
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x1234);
+        assert.deepEqual([f.readRam(0x1603), f.readRam(0x1604)], [0x78, 0x56]);
+    });
+
+    test(`${netBackend}: a word XCHG at FFFFh faults before accessing memory`, () => {
+        const f = fixture({netBackend, program: assembleRaw('xchg ax,[0ffffh]\nhlt', 0x100)});
+        assert.throws(f.run, {code: 'DATA_LIMIT'});
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+        assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
+    });
+}

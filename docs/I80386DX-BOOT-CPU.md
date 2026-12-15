@@ -1649,3 +1649,19 @@ area and reports page zero in BH. A staged FreeCOM run at
 `1118:2BCF` returned from this query and continued into the DOS
 kernel. Boot from reset through the language menu remains unverified.
 [BIOS video-mode query](https://fd.lod.bz/rbil/interrup/video/100f.html).
+
+## FreeDOS console exchanges
+
+The DOS console uses a CS-relative byte exchange at `0070:015Ah`.
+The wired boot adapter executes byte and word memory `XCHG` with
+16-bit addressing. The first operand read asserts LOCK#. The signal
+stays asserted through split reads and writes until READY#
+acknowledges the final write. A pending HOLD can take the bus after
+that write. RESET clears the lock.
+[Intel 80386 bus locking](https://www.read.seas.harvard.edu/~kohler/class/04f-aos/ref/i386/s11_02.htm).
+
+Tests on both solvers execute the console's instruction bytes and
+request a DMA read after the first beat of an unaligned word exchange.
+The DMA master reads the complete new word after the CPU retires
+the exchange. Separate tests check the physical LOCK# and HLDA signals,
+READY# stalls, RESET, and a word that crosses the segment limit.

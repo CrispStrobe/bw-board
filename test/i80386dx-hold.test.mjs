@@ -53,6 +53,44 @@ function rawBus(Solver) {
 }
 
 for (const [backend, Solver] of [['reference', DigitalCircuit], ['compiled', CompiledDigitalCircuit]]) {
+    test(`${backend}: LOCK# remains asserted between cycles and defers HOLD until release`, () => {
+        const {bus, begin, end, phase} = rawBus(Solver);
+        bus.submit({kind: 'memory-write', address: 0, width: 1, value: 0x55, locked: true});
+        for (let i = 0; i < 4; i++) {
+            const pins = begin({hold: 1});
+            assert.equal(pins.lock_n, 0);
+            assert.equal(pins.hlda, 0);
+            assert.throws(() => bus.releaseLock(), {code: 'BUS_UNAVAILABLE'});
+            end();
+        }
+        const gap = begin();
+        assert.equal(gap.ads_n, 1);
+        assert.equal(gap.lock_n, 0);
+        assert.equal(gap.hlda, 0);
+        end();
+        phase();
+        assert.throws(() => bus.submitInterruptAcknowledge(), {code: 'BUS_UNAVAILABLE'});
+        bus.releaseLock();
+        const held = begin();
+        assert.equal(held.hlda, 1);
+        assert.equal(held.lock_n, 'Z');
+        end();
+    });
+
+    test(`${backend}: RESET clears LOCK# during a stalled memory cycle`, () => {
+        const {bus, begin, end, phase} = rawBus(Solver);
+        bus.submit({kind: 'memory-write', address: 0, width: 1, value: 0x55, locked: true});
+        for (let i = 0; i < 4; i++) assert.equal(phase({hold: 1, ready_n: 1}), null);
+        assert.equal(bus.locked, true);
+        const reset = begin({reset: 1});
+        assert.equal(reset.lock_n, 1);
+        assert.equal(reset.hlda, 0);
+        end();
+        assert.equal(bus.locked, false);
+        assert.equal(begin({reset: 0}).hlda, 1);
+        end();
+    });
+
     test(`${backend}: a second master drives the bus only while the CPU outputs are floating`, () => {
         const {bus, circuit, begin, end, phase} = rawBus(Solver);
         const drive = begin({hold: 1});

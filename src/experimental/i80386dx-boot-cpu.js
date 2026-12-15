@@ -1002,11 +1002,32 @@ for (let reg = 0; reg < 8; reg++) {
     FORMS.set(0x6658 + reg, {length: 2, stack: 'pop', stackWidth: 4});
 }
 
-// Register CMP and MOV forms fetch two bytes and have no operand bus cycle.
+// Register CMP, MOV and XCHG forms fetch two bytes and use no operand bus cycle.
 const registerOnly = {length: 2};
-for (const opcode of [0x38, 0x39, 0x3a, 0x3b, 0x88, 0x89, 0x8a, 0x8b]) {
+for (const opcode of [0x38, 0x39, 0x3a, 0x3b, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b]) {
     for (let modRM = 0xc0; modRM <= 0xff; modRM++) {
         FORMS.set((opcode << 8) | modRM, registerOnly);
+    }
+}
+
+// Memory XCHG implicitly locks both accesses, including split word transfers.
+const exchangeAddresses = [
+    ['bx', 'si'], ['bx', 'di'], ['bp', 'si'], ['bp', 'di'],
+    ['si'], ['di'], ['bp'], ['bx']
+];
+for (const [opcode, width] of [[0x86, 1], [0x87, 2]]) {
+    for (let mode = 0; mode < 3; mode++) {
+        for (const [rm, [baseRegister, indexRegister]] of exchangeAddresses.entries()) {
+            const direct = mode === 0 && rm === 6;
+            const address = direct ? {length: 4} : {
+                length: 2 + mode, baseRegister, indexRegister,
+                ...(baseRegister === 'bp' ? {bpDisplacement: mode} : {indexDisplacement: mode})
+            };
+            const form = {...address, kind: 'memory-read', width, writeBack: true, locked: true};
+            for (let reg = 0; reg < 8; reg++) {
+                FORMS.set((opcode << 8) | (mode << 6) | (reg << 3) | rm, form);
+            }
+        }
     }
 }
 
@@ -1130,7 +1151,7 @@ export class I80386DXBootCPU {
                 if (this.#nmiLevel === 0 && level === 1) this.#nmiPending = true;
                 this.#nmiLevel = level;
             }
-            if (!reset && this.#bus.canSubmit && !(this.#holdEnabled && read('hold') === 1)) {
+            if (!reset && this.#bus.canSubmit && (this.#bus.locked || !(this.#holdEnabled && read('hold') === 1))) {
                 if (this.#atInstructionBoundary()) this.#acceptInterrupt(read);
                 if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
                 else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
@@ -1285,10 +1306,10 @@ export class I80386DXBootCPU {
         const bytesLeft = memory.farCallFrame ? 2 - (offset & 1) : memory.width - offset;
         const address = memory.address + offset;
         const width = Math.min(bytesLeft, 4 - (address & 3));
-        if (memory.kind === 'memory-read') return {kind: memory.kind, address, width};
+        if (memory.kind === 'memory-read') return {kind: memory.kind, address, width, locked: memory.locked};
         let value = 0;
         for (let i = 0; i < width; i++) value += memory.bytes[offset + i] * 256 ** i;
-        return {kind: memory.kind, address, width, value};
+        return {kind: memory.kind, address, width, value, locked: memory.locked};
     }
 
     #acceptByte(value) {
@@ -1434,16 +1455,16 @@ export class I80386DXBootCPU {
             const index = indexRegister ? this.#cpu[indexRegister] : 0;
             offset = (base + index + displacement) & 0xffff;
         }
-        const segment = override ?? (bpDisplacement ? SEG_SS : SEG_DS);
-        return this.#memoryOperand(kind, segment, offset, form.width);
+        const segment = override ?? (bpDisplacement !== undefined ? SEG_SS : SEG_DS);
+        return this.#memoryOperand(kind, segment, offset, form.width, form.locked);
     }
 
-    #memoryOperand(kind, segment, offset, width) {
+    #memoryOperand(kind, segment, offset, width, locked = false) {
         const cache = this.#cpu.segmentCaches[segment];
         if (offset + width - 1 > cache.limit) {
             throw new CircuitFault('DATA_LIMIT', 'operand exceeds the real-mode segment limit');
         }
-        return {kind, width, address: (cache.base + offset) >>> 0, completed: 0, accessed: 0, bytes: []};
+        return {kind, width, address: (cache.base + offset) >>> 0, completed: 0, accessed: 0, bytes: [], locked};
     }
 
     #acceptMemory({kind, width, value}) {
@@ -1459,6 +1480,7 @@ export class I80386DXBootCPU {
         }
         if (kind === 'memory-read') this.#execute();
         else {
+            if (memory.locked) this.#bus.releaseLock();
             this.#memory = null;
             this.#publish();
         }

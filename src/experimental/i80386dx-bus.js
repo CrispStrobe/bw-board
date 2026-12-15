@@ -55,6 +55,7 @@ export class I80386DXBus {
     #writeHold = null;
     #interruptBeat = 0;
     #interruptGap = 0;
+    #locked = false;
     #holdEnabled;
 
     constructor({enabled = false, hold = false} = {}) {
@@ -71,12 +72,22 @@ export class I80386DXBus {
         return this.#state === 'idle' && this.#phase === 1 && !this.#open;
     }
 
-    submit({kind, address, width, value}) {
+    get locked() { return this.#locked; }
+
+    releaseLock() {
+        if (!this.canSubmit) throw new CircuitFault('BUS_UNAVAILABLE', 'finish the memory cycle before releasing LOCK#');
+        this.#locked = false;
+    }
+
+    submit({kind, address, width, value, locked = false}) {
         if (!this.canSubmit) {
             throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');
         }
         if (!Object.hasOwn(CYCLES, kind)) throw new RangeError('unsupported 386DX bus cycle');
         const [write, memory, data] = CYCLES[kind];
+        if ((locked || this.#locked) && (!memory || !data)) {
+            throw new RangeError('LOCK# requires an operand memory cycle');
+        }
         const maxAddress = memory ? 0xffffffff : 0xffff;
         if (!Number.isInteger(address) || address < 0 || address > maxAddress ||
             !Number.isInteger(width) || width < 1 || width + (address & 3) > 4) {
@@ -85,11 +96,12 @@ export class I80386DXBus {
         if (write && (!Number.isInteger(value) || value < 0 || value >= 2 ** (8 * width))) {
             throw new RangeError('write value does not fit the byte lanes');
         }
+        if (locked) this.#locked = true;
         this.#startCycle({kind, address, width, value, write, memory, data});
     }
 
     submitInterruptAcknowledge() {
-        if (!this.canSubmit) {
+        if (!this.canSubmit || this.#locked) {
             throw new CircuitFault('BUS_UNAVAILABLE', 'requires reset and the start of an idle bus period');
         }
         this.#startInterruptBeat(1);
@@ -127,7 +139,7 @@ export class I80386DXBus {
             throw new CircuitFault('RESET_REQUIRED', 'assert RESET to start or recover');
         }
         if (this.#state === 'reset' && !reset) this.#state = 'idle';
-        if (this.#holdEnabled && this.#phase === 1 && (this.#state === 'idle' || this.#state === 'hold')) {
+        if (this.#holdEnabled && !this.#locked && this.#phase === 1 && (this.#state === 'idle' || this.#state === 'hold')) {
             this.#state = input(read, 'hold') ? 'hold' : 'idle';
         }
         this.#open = true;
@@ -138,7 +150,7 @@ export class I80386DXBus {
             ? this.#writeHold : cycle?.data ?? null;
         const address = held || !cycle ? null : cycle.address >>> 2;
         const controls = held ? HELD_CONTROL : {...IDLE_CONTROL, ...cycle?.pins,
-            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(this.#interruptBeat === 0), hlda: 0};
+            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(!this.#locked && this.#interruptBeat === 0), hlda: 0};
         if (packed) return {address, data, controls};
         return {...(address === null ? RELEASED_ADDRESS : bitDrives(ADDRESS, address)),
             ...(data === null ? RELEASED_DATA : bitDrives(DATA, data)), ...controls};
@@ -229,5 +241,6 @@ export class I80386DXBus {
         this.#writeHold = null;
         this.#interruptBeat = 0;
         this.#interruptGap = 0;
+        this.#locked = false;
     }
 }

@@ -68,7 +68,7 @@ the connected 8259 fixture. The same bus logic serves the
 
 Pass `hold: true` to enable the bus HOLD input. It is sampled at an
 idle phase boundary. A pending transfer, both halves of a split
-BS16# access, and the locked INTA pair complete before HLDA rises.
+BS16# access, and any locked sequence complete before HLDA rises.
 During the grant the CPU releases the address, data and control nets.
 Deasserting HOLD returns the bus to idle before the next submission.
 RESET cancels the grant, and a still-asserted request is honoured again
@@ -79,6 +79,12 @@ The hold test connects a second driver to the same solved nets and
 checks that it can drive them during the grant. It also checks
 READY# waits, the locked interrupt pair, and an NMI latched while
 the CPU has released the bus.
+
+For a locked memory sequence, submit its first operand cycle with
+`locked: true`. LOCK# stays asserted between operand cycles. Call
+`releaseLock()` after the final cycle acknowledges to make HOLD
+eligible at the next bus boundary. RESET clears the lock.
+[Intel 80386 bus locking](https://www.read.seas.harvard.edu/~kohler/class/04f-aos/ref/i386/s11_02.htm).
 
 ## Verification
 
