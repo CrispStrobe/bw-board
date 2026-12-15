@@ -1097,3 +1097,19 @@ phases at `8F59:E0F7` on an unsupported `CMP SI, CX`.
 The probe staged kernel memory and BIOS vectors before execution.
 The floppy regression tests exercise the normal boot path and verify
 that the queries leave the boot-sector DMA count unchanged.
+
+## FreeDOS file-table allocation
+
+The wired phase adapter performs the file-table register comparisons,
+paragraph arithmetic and table stores. It reads a byte into DL without
+changing DH, compares a sign-extended immediate with an ES-relative
+word, and writes segment and pointer fields with the selected address
+segment. Both solvers cover split SRAM cycles and address calculations
+that stay on the code bus.
+
+The original FreeDOS 1.4 kernel ran from a staged checkpoint at
+`8F99:E0F7` for 69,805 phases on the compiled board. It completed the
+memory-initialization loop and began populating file-table links,
+then stopped at `8F99:C6D0` on an unsupported `CMP DI, -1`.
+This probe started with the checkpoint in wired SRAM. A boot from
+reset to a DOS prompt remains unverified.

@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS file-table allocation — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `232a5483`.
+This branch also incorporates floppy drive discovery from `d5e642bd`.
+Both solvers cover the added forms. After 69,805 phases, the staged
+FreeDOS kernel reached the file-table loop's `CMP DI, -1` at
+`8F99:C6D0`. A full boot remains open.
+
 ## Wired 386DX FreeDOS drive tables — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0e762c11`.
