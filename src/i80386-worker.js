@@ -61,7 +61,8 @@ export async function createI80386Worker(options = {}, {worker, signal} = {}) {
         resume: () => request('resume'),
         pause: () => request('pause'),
         reset: () => request('reset'),
-        advance: (budgetNs, {video = true, inputs} = {}) => request('advance', {budgetNs, video, inputs}),
+        advance: (budgetNs, {video = true, registers = true, inputs} = {}) =>
+            request('advance', {budgetNs, video, registers, inputs}),
         snapshot: ({video = true} = {}) => request('snapshot', {video}),
         keyIn: byte => request('key', {byte}),
         mouseIn: ({dx, dy, buttons}) => request('mouse', {kind: 'mouse', dx, dy, buttons}),
