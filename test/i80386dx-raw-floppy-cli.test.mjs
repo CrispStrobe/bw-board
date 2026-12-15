@@ -68,3 +68,28 @@ test('raw floppy CLI keeps BIOS teletype output when guest execution later fault
     assert.equal(report.cpu.eip, 0x7c05);
     assert.equal(report.isa8237.transferred, 512);
 });
+
+test('raw floppy CLI exposes the chosen conventional memory through INT 12h', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        int 12h
+        cmp ax,640
+        jne failed
+        mov ax,632
+        mov [0413h],ax
+        mov ax,0200h
+        mov ds,ax
+        int 12h
+        cmp ax,632
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--ram-kib=640');
+    assert.equal(status, 0);
+    assert.equal(report.ramKiB, 640);
+    assert.equal(report.postByte, 0xd6);
+});

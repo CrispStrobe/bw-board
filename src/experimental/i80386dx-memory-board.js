@@ -24,6 +24,9 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const DECODE_INPUTS = [...ADDRESS, ...ENABLE, 'w_r', 'm_io'];
 const ROM_SIZE = 0x10000;
+const SRAM_BANK_BYTES = 0x20000;
+export const I80386DX_SRAM_BYTES = Object.freeze([0x10000, 0x20000, 0x40000, 0xa0000]);
+const WIRED_MEMORY_SIZE_ENTRY = 0x220;
 const COM1_BASE = 0x3f8;
 const WIRED_TELETYPE_ENTRY = 0x740;
 const COM1_9600_8N1 = [
@@ -222,9 +225,10 @@ export function createI80386DXFloppyBootImage() {
 }
 
 export function createI80386DXFloppyBootROM({cascade = true, int13 = false, floppyGeometry, serialTeletype = false, sramBytes = 0x10000} = {}) {
-    if (![0x10000, 0x20000, 0x40000].includes(sramBytes)) throw new RangeError('SRAM must be 64, 128 or 256 KiB');
+    if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
     const rom = createI80386DXBootROM();
     const diskette = int13 ? wiredDisketteParameters(floppyGeometry) : null;
+    const memoryKiB = sramBytes >>> 10;
     const bootstrap = serialTeletype ? 0x800 : 0x100;
     if (serialTeletype) {
         const displacement = bootstrap - 0x103;
@@ -240,6 +244,10 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [
+            0x66, 0xb8, WIRED_MEMORY_SIZE_ENTRY & 0xff, WIRED_MEMORY_SIZE_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x48, 0x00,                          // INT 12h reports the BIOS data area value
+            0xb8, memoryKiB & 0xff, memoryKiB >>> 8,
+            0xa3, 0x13, 0x04,                                // 0040:0013 conventional memory KiB
             0x66, 0xb8, WIRED_INT13_ENTRY & 0xff, WIRED_INT13_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
             0xb0, 0x00, 0xa2, 0x41, 0x04,                   // Clear BIOS diskette status on boot
@@ -252,7 +260,13 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...floppyBootHandoff(0x7c00)
     ], bootstrap);
     rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
-    if (int13) rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
+    if (int13) {
+        rom.set([
+            0x1e, 0xb8, 0x00, 0x00, 0x8e, 0xd8, // Save DS and select the BIOS data area
+            0xa1, 0x13, 0x04, 0x1f, 0xcf        // Read the memory word, restore DS, and IRET
+        ], WIRED_MEMORY_SIZE_ENTRY);
+        rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
+    }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     if (serialTeletype) rom.set([
         0x52, 0x50,                   // Preserve DX and AX on the caller's stack
@@ -556,8 +570,8 @@ export function createI80386DXMemoryBoard({
     if (typeof pic !== 'boolean') throw new TypeError('pic');
     if (typeof romLowAlias !== 'boolean') throw new TypeError('romLowAlias');
     if (!['reference', 'compiled'].includes(netBackend)) throw new RangeError('netBackend');
-    if (![0x10000, 0x20000, 0x40000].includes(sramBytes)) throw new RangeError('SRAM must be 64, 128 or 256 KiB');
-    const ramChips = sramBytes === 0x40000 ? 8 : 4;
+    if (!I80386DX_SRAM_BYTES.includes(sramBytes)) throw new RangeError('SRAM must be 64, 128, 256 or 640 KiB');
+    const ramChips = Math.ceil(sramBytes / SRAM_BANK_BYTES) * ENABLE.length;
     if (!getDevice('62256') || !getDevice('28c256')) registerBusMemory();
 
     const memories = new Map();

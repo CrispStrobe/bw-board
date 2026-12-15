@@ -6,7 +6,7 @@ import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
     createI80386DXFloppyBootImage, createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXFloppyWriteImage, createI80386DXFloppyWriteROM, createI80386DXFloppyBIOSWriteImage, createI80386DXCOM1EchoROM, createI80386DXCOM1InterruptROM, createI80386DXBootROM, createI80386DXMemoryBoard, createI80386DXNMIROM,
-    createI80386DXTimerInterruptROM, createI80386DXTimerPollROM
+    createI80386DXTimerInterruptROM, createI80386DXTimerPollROM, I80386DX_SRAM_BYTES
 } from '../src/experimental/i80386dx-memory-board.js';
 
 async function runCOM1(netBackend, cpuPackage, interrupts) {
@@ -85,6 +85,8 @@ if (!process.argv.includes('--experimental')) {
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
+    const memoryOptions = process.argv.filter(arg => arg === '--ram-kib' || arg.startsWith('--ram-kib='));
+    const ramKiB = memoryOptions.length ? Number(memoryOptions[0].slice('--ram-kib='.length)) : 256;
     const atDMA16 = wordOptions.length > 0;
     const channel = atDMA16 && wordOptions[0] !== '--at-dma16' ? Number(wordOptions[0].slice('--at-dma16='.length)) : 5;
     const modeOptions = process.argv.filter(arg => arg === '--dma-mode' || arg.startsWith('--dma-mode='));
@@ -100,6 +102,10 @@ if (!process.argv.includes('--experimental')) {
             !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget > 1000000)) {
         console.error('Use --phase-budget=1 through --phase-budget=1000000 with --floppy-image.');
         process.exitCode = 1;
+    } else if (memoryOptions.length && (!imagePath || memoryOptions.length > 1 ||
+            !I80386DX_SRAM_BYTES.includes(ramKiB * 1024))) {
+        console.error('Use --ram-kib=64, 128, 256 or 640 with --floppy-image.');
+        process.exitCode = 1;
     } else if (wordOptions.length > 1 || ![5, 6, 7].includes(channel)) {
         console.error('Choose one AT DMA word channel with --at-dma16=5, --at-dma16=6 or --at-dma16=7.');
         process.exitCode = 1;
@@ -113,7 +119,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget);
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, phaseBudget, ramKiB);
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -124,7 +130,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, phaseBudget) {
+function runFloppyImage(netBackend, cpuPackage, path, phaseBudget, ramKiB) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -138,7 +144,7 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget) {
         return;
     }
     const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, sramBytes: 0x40000, atDMA: true, floppy: true,
+        enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true,
         pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
     });
     board.stepPhase({reset: true});
@@ -156,7 +162,7 @@ function runFloppyImage(netBackend, cpuPackage, path, phaseBudget) {
     }
     if (outcome !== 'guest-halt') process.exitCode = 1;
     const serial = Buffer.from(board.drainSerial()).toString('latin1');
-    console.log(JSON.stringify({netBackend, cpuPackage, phaseBudget, outcome, floppyGeometry, serial, ...result}, null, 2));
+    console.log(JSON.stringify({netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result}, null, 2));
 }
 
 function runPOST(netBackend, cpuPackage, hold) {

@@ -1,3 +1,13 @@
+## Wired 386DX conventional memory — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-conventional-memory`. Base: `8c7197e4`.
+The wired board can populate five four-chip SRAM banks for 640 KiB, and
+its disk BIOS reports the installed capacity through INT 12h. Both
+solvers boot from disk and DMA a sector through the last conventional
+address. The raw disk CLI accepts `--ram-kib` with its existing 256 KiB
+default. The full FreeDOS kernel boot and Brickwright integration remain
+open.
+
 ## Wired 386DX FreeDOS kernel entry — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-entry`.

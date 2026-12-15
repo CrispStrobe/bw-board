@@ -480,7 +480,7 @@ export class I80386DXBootCPU {
             const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
             const teletype = vector === 0x10 && functionNumber === 0x0e;
             const keyboard = vector === 0x16 && functionNumber <= 0x01;
-            if (vector !== 0x13 && !(this.#serialTeletype && (teletype || keyboard))) {
+            if (vector !== 0x12 && vector !== 0x13 && !(this.#serialTeletype && (teletype || keyboard))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }

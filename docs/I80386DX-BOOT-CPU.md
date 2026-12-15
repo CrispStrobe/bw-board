@@ -390,6 +390,9 @@ Set `sramBytes: 0x20000` to use the full 128 KiB across the four 62256
 chips. CPU bus address A16 now connects to each SRAM's A14 input.
 Set `sramBytes: 0x40000` to add four more 62256 chips for 256 KiB. A17
 selects the second group of byte lanes through the address decoder.
+Set `sramBytes: 0xa0000` for 640 KiB of conventional memory. Five groups
+of four 62256 chips cover `00000h–9FFFFh`. DMA page 9 can reach the last
+byte of SRAM. The video aperture starting at `A0000h` selects no SRAM.
 The default 64 KiB topology keeps the original connections.
 
 The primary DMA counter wraps within a 64 KiB page. The secondary
@@ -657,6 +660,10 @@ Use the board's SRAM size when building the ROM separately. The BIOS
 supports one-based layouts with 512-byte sectors and up to 256 cylinders,
 two heads, and 63 sectors per track.
 
+The disk BIOS sets the installed conventional memory in KiB at
+`0040:0013`. INT 12h reads that BIOS Data Area word into AX over the
+wired memory bus. [INT 12h memory size](https://fd.lod.bz/rbil/interrup/bios/12.html).
+
 INT 13h AH=08h returns the last cylinder and sector in CX, the last head
 and drive count in DX, and the BIOS type code in BL for a recognized
 format. Custom layouts return BL=0. ES:DI and the INT 1Eh vector point to
@@ -682,8 +689,9 @@ The normal byte-lane rules handle words that cross a bus boundary.
 
 Use a standard-size raw floppy image with this diagnostic CLI. It mounts
 media read-only, enables the disk BIOS for the mounted geometry, and
-provides 256 KiB of wired SRAM. The JSON reports the final CS:IP, POST,
-serial output, DMA count and any circuit fault.
+provides 256 KiB of wired SRAM by default. Use `--ram-kib=64|128|256|640`
+to select a size. The JSON reports the configured `ramKiB`, final CS:IP,
+POST, serial output, DMA count and any circuit fault.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
