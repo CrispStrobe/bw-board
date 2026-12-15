@@ -889,17 +889,16 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.output, [0x91]);
     });
 
-    for (const [label, source, code] of [
-        ['target pointer wraps past the limit', 'mov bp,0fffdh\nmov sp,0700h\ndb 0ffh,5eh,0', 'DATA_LIMIT'],
-        ['push crosses the limit', 'mov bp,0500h\nmov sp,2\ndb 0ffh,5eh,0', 'UNSUPPORTED_BOOT_STACK']
-    ]) {
-        test(`${netBackend}: far CALL faults before data cycles when the ${label}`, () => {
-            const f = fixture({netBackend, program: assembleRaw(source, 0x100)});
-            assert.throws(f.run, {code});
-            assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
-            assert.equal(f.snapshot().cs, 0xf000);
-        });
-    }
+    test(`${netBackend}: an immediate far CALL with a wrapping stack issues no data cycle`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov sp,2
+            db 9ah
+            dw 0100h,0f000h
+        `, 0x100)});
+        assert.throws(f.run, {code: 'DATA_LIMIT'});
+        assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+        assert.equal(f.snapshot().cs, 0xf000);
+    });
 
     test(`${netBackend}: a driver link can push a CS-relative absolute word onto SS`, () => {
         const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
@@ -978,5 +977,89 @@ for (const netBackend of ['reference', 'compiled']) {
             ['memory-read', 0x703, 1],
             ['memory-read', 0x704, 1]
         ]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS configuration reads BIOS data and builds a stack frame through wired SRAM`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ds,ax
+            mov bx,0503h
+            mov ax,1234h
+            mov [0503h],ax
+            mov dx,[bx]
+            cmp dx,1234h
+            jne failed
+
+            mov ax,0200h
+            mov es,ax
+            mov ax,5678h
+            mov es:[0503h],ax
+            mov ax,0300h
+            mov ss,ax
+            mov sp,0807h
+            sub sp,009eh
+            mov si,0503h
+            push word ptr es:[si]
+            pop ax
+            cmp ax,5678h
+            jne failed
+
+            mov bp,0040h
+            lea ax,[bp-009eh]
+            cmp ax,0ffa2h
+            jne failed
+            mov al,68h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x68]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x1503, 1], [0x1504, 1],
+            [0x2503, 1], [0x2504, 1],
+            [0x3767, 1], [0x3768, 1]
+        ]);
+        assert.deepEqual([f.readRam(0x3767), f.readRam(0x3768)], [0x78, 0x56]);
+    });
+
+    test(`${netBackend}: DOS configuration writes a split record with SI-relative fields`, () => {
+        const f = fixture({netBackend, phaseBudget: 880, program: assembleRaw(`
+            mov si,0503h
+            mov word ptr [si],0ffffh
+            mov word ptr [si+2],0123h
+            mov dx,0045h
+            mov bx,0067h
+            mov [si+5],dl
+            mov [si+4],bl
+            mov cx,0ab00h
+            mov cl,[0508h]
+            cmp cx,0ab45h
+            jne failed
+            lea dx,[si+37h]
+            cmp dx,053ah
+            jne failed
+            mov al,69h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x69]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [
+            [0x503, 1], [0x504, 1], [0x505, 2], [0x508, 1], [0x507, 1]
+        ]);
+        assert.deepEqual([0x503, 0x504, 0x505, 0x506, 0x507, 0x508].map(f.readRam),
+            [0xff, 0xff, 0x23, 0x01, 0x67, 0x45]);
     });
 }

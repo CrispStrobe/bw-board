@@ -1042,3 +1042,19 @@ completed the BIOS tick read and subsequent clock arithmetic on the
 compiled board. FreeDOS also returned from the unavailable RTC write
 before stopping on `MOV DX, [BX]` at `8F59:A4A8`, after 15,026 bus
 phases.
+
+## FreeDOS device configuration
+
+The wired CPU can read the clock setup word through BX and load one
+byte into CL without changing CH. Device configuration allocates
+locals with a word-sized SP adjustment, reads call arguments from
+ES through SI, and uses BP- and SI-relative LEA to compute offsets.
+It writes the two word fields and two byte fields of its device record
+through wired SRAM. Both solvers cover split transfers, the segment
+override on the stack argument, and the lack of a data cycle for LEA.
+
+A staged checkpoint from the original FreeDOS 1.4 floppy at
+`8F99:A3C8` continued through clock setup and device record
+initialization for 20,053 phases on the compiled board. The next
+unsupported instruction was `DEC CL` at `8F99:D3F6`. A full floppy
+cold boot to the DOS prompt remains unverified.

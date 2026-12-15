@@ -1,3 +1,12 @@
+## Wired 386DX FreeDOS device configuration — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3a161a30`.
+This branch integrates the BIOS clock and device-driver branches and
+adds the stack and memory forms used to initialize device records.
+Both solvers cover the added forms. The original FreeDOS checkpoint
+continued through 20,053 phases on the compiled board and reached
+`DEC CL` at `8F99:D3F6`. A cold boot to a DOS prompt remains open.
+
 ## Wired 386DX FreeDOS BIOS ticks — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-ticks`. Base: `5413448e`.
