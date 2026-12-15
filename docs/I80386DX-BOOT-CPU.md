@@ -1079,3 +1079,21 @@ still running at `1FE0:7DD0`, with 4,961 retired instructions. This
 run used the 1.44 MB `x86BOOT.img` from the FreeDOS 1.4 Floppy Edition
 (SHA-256 `552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc`).
 Booting from reset to the DOS prompt remains unverified.
+
+## BIOS drive discovery
+
+INT 13h AH=15h reports drive A as a floppy without a media-change line
+and reports other drive numbers as absent. AH=16h reports unavailable
+change detection for drive A and an absent drive for other numbers.
+Both calls return through the saved FLAGS on the guest stack.
+The queries leave the floppy controller and DMA idle.
+[BIOS drive type](https://fd.lod.bz/rbil/interrup/bios/1315.html).
+[BIOS disk-change detection](https://fd.lod.bz/rbil/interrup/bios/1316.html).
+
+A staged checkpoint from the original FreeDOS 1.4 floppy at
+`8F59:D3F6` passed drive discovery and printed
+`no hard disks detected` over wired COM1. It stopped after 29,410 bus
+phases at `8F59:E0F7` on an unsupported `CMP SI, CX`.
+The probe staged kernel memory and BIOS vectors before execution.
+The floppy regression tests exercise the normal boot path and verify
+that the queries leave the boot-sector DMA count unchanged.

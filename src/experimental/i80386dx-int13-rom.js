@@ -56,8 +56,16 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp ax,0800h
         jb check_transfer
         cmp ax,08ffh
-        ja check_transfer
+        ja check_disk_type
         jmp get_geometry
+    check_disk_type:
+        cmp ah,15h
+        jne check_disk_change
+        jmp get_disk_type
+    check_disk_change:
+        cmp ah,16h
+        jne check_transfer
+        jmp get_disk_change
     check_transfer:
         mov [0538h],al
         cmp ax,0201h
@@ -376,6 +384,24 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp success
     reset_failed:
         jmp bad_seek
+
+    get_disk_type:
+        cmp dl,0
+        mov ax,0
+        jne save_disk_type
+        mov ax,0100h                ; Drive A has no media-change line
+    save_disk_type:
+        mov [0532h],ax
+        jmp clear_carry
+
+    get_disk_change:
+        cmp dl,0
+        mov ax,0600h                ; Media-change detection is unavailable
+        jne missing_change_drive
+        jmp fail
+    missing_change_drive:
+        mov ax,8000h                ; No other drive is wired
+        jmp fail
     `, WIRED_INT13_ENTRY);
 }
 

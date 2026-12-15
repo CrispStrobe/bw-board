@@ -6,6 +6,15 @@ ES-relative stores and drive-table updates on the compiled board.
 Both solvers cover the added forms. The next unsupported operation
 was `CMP SI, CX` at `8F99:E0F7`.
 
+## Wired 386DX FreeDOS drive discovery — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-file-setup`. Base: `0e762c11`.
+FreeDOS can query the wired floppy type and check whether media-change
+detection is available. The next group of wired instruction forms
+handles drive-table addressing and arithmetic. A staged FreeDOS 1.4
+checkpoint printed `no hard disks detected` through COM1 and reached
+`8F59:E0F7`. A cold boot to a DOS prompt remains unverified.
+
 ## Wired 386DX FreeDOS device configuration — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3a161a30`.
