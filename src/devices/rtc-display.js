@@ -17,8 +17,8 @@
  * MAX7219 (as the ubiquitous matrix module): DIN shifts MSB-first on
  * CLK rising edges into a 16-bit packet, LATCHED ON THE RISING EDGE of
  * LOAD/CS — between latches bits just flow, which is what makes
- * daisy-chaining work; DOUT re-emits bits with the 16-bit delay so a
- * second module can hang off it. Registers per datasheet: digits
+ * daisy-chaining work. DOUT updates on the falling edge so a second
+ * module samples each bit 16 clocks after DIN. Registers per datasheet: digits
  * 0x01-0x08 (the framebuffer state.digits the artwork renders),
  * decode-mode, intensity, scan-limit, shutdown (state.shutdown blanks
  * the display), display-test. LedControl (MIT) is the validation
@@ -134,7 +134,6 @@ export function registerRtcDisplay() {
                 shutdown: true,                    // datasheet power-on state
                 displayTest: false,
                 _sr: 0, _clk: false, _cs: false,
-                _out16: 0,                         // daisy-chain delay line
             };
         },
 
@@ -145,11 +144,13 @@ export function registerRtcDisplay() {
             const cs = read('cs') > th;
             let changed = false;
 
-            if (clk && !state._clk) {              // shift in; DOUT is the
-                const din = read('din') > th ? 1 : 0;   // bit 16 clocks ago
-                const outBit = (state._out16 >> 15) & 1;
-                state._out16 = ((state._out16 << 1) | ((state._sr >> 15) & 1)) & 0xffff;
+            if (clk && !state._clk) {              // Shift in on the rising edge, regardless of LOAD.
+                const din = read('din') > th ? 1 : 0;
                 state._sr = ((state._sr << 1) | din) & 0xffff;
+            } else if (!clk && state._clk) {
+                // Present bit 15 on the falling edge so the next chip can
+                // sample it on the next rise, 16 clocks after DIN sampled it.
+                const outBit = (state._sr >> 15) & 1;
                 const want = { vTh: outBit ? vcc : 0, rTh: R_OUT };
                 if (state.drives.dout.vTh !== want.vTh) { state.drives.dout = want; changed = true; }
             }
