@@ -786,3 +786,19 @@ loaded program at `0060:0000`, and halted at `0060:000C` after the program
 reported the byte from the second cluster. This exercises the directory
 search, the odd and even FAT12 entries, and the final handoff. The
 unmodified FreeDOS kernel remains a separate qualification target.
+
+## FreeDOS kernel entry relocation
+
+The FreeDOS 1.4 kernel starts by saving the boot-drive byte, moving its
+image forward through two overlapping segments, and setting up a new
+stack. It then jumps to offset zero in its current code segment. The
+wired adapter admits the remaining register forms in this stub and
+continues to schedule each MOVSB repetition on the physical SRAM bus.
+
+A diagnostic floppy loaded the first and last sectors of the original
+kernel at their real offsets using INT 13h. Both sectors matched the
+source bytes and the compiled board reached the kernel's relocation
+loop at `0060:B585`. The middle of the kernel was omitted from that
+probe. Separate tests on both solvers complete the overlapping copy
+with an authored payload and verify the boot-drive byte, the relocated
+bytes, the new stack pointer, and the final near jump.

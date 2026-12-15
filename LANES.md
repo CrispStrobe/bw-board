@@ -1,3 +1,13 @@
+## Wired 386DX FreeDOS kernel entry — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-entry`.
+Base: `0635325c`. The 386 phase adapter admits the register forms in
+the FreeDOS 1.4 kernel's entry relocation stub. A sparse diagnostic
+loads and verifies the original kernel's first and last sectors via
+the wired FDC, then reaches `0060:B585`. The authored payload tests
+complete the overlapping relocation and new-stack handoff for both
+boot-drive values and both solvers. Full kernel execution is pending.
+
 ## Wired 386DX loader string operations and far assembly — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-loader-string-forms`. Base: `1aa378c7`.

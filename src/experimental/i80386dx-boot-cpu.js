@@ -9,6 +9,7 @@ const ZERO_OPCODE_TAG = 0x10000;
 // schedule. The core decodes and executes them once from the fetched bytes.
 const FORMS = new Map([
     [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
+    [0x05, {length: 3}], // ADD AX, imm16
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
     [0x0346, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD AX, [BP+disp8]
     [0x1356, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADC DX, [BP+disp8]
@@ -38,6 +39,7 @@ const FORMS = new Map([
     [0x01d8, {length: 2}], // ADD AX, BX
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31c0, {length: 2}], // XOR AX, AX
+    [0x31ff, {length: 2}], // XOR DI, DI
     [0x3c, {length: 2}], // CMP AL, imm8
     [0x80fc, {length: 3}], // CMP AH, imm8
     [0x803d, {length: 3, kind: 'memory-read', width: 1, diDisplacement: 0}], // CMP byte [DI], imm8
@@ -87,6 +89,7 @@ const FORMS = new Map([
     [0x86e9, {length: 2}], // XCHG CH, CL
     [0x91, {length: 1}], // XCHG AX, CX
     [0x92, {length: 1}], // XCHG AX, DX
+    [0x93, {length: 1}], // XCHG AX, BX
     [0xd0c9, {length: 2}], // ROR CL, 1
     [0x08e1, {length: 2}], // OR CL, AH
     [0x41, {length: 1}], // INC CX
@@ -101,6 +104,8 @@ const FORMS = new Map([
     [0x89c6, {length: 2}], // MOV SI, AX
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
+    [0x8cc8, {length: 2}], // MOV AX, CS
+    [0x8bf7, {length: 2}], // MOV SI, DI
     [0x8a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV AL, [BP+disp8]
     [0x8a56, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV DL, [BP+disp8]
     [0x8b4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV CX, [BP+disp8]
@@ -149,6 +154,7 @@ const FORMS = new Map([
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
     [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
+    [0xffe0, {length: 2}], // JMP AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
