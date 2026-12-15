@@ -82,6 +82,25 @@ and RAM results matched the installed CLI, including 42 at address
 `2596f5543ae880865462e7d452b2ad317a59177531f61131d7d9f330d41aca30`.
 The other browser engines and a Brickwright consumer remain open.
 
+## Browser ROM runner
+
+Version 0.4.0 bundles a static demonstration in `demo/`. It uses the
+same Worker entry as an external consumer. Users can run the included
+W65C02, NMOS 6502 and Z80 programs or load a local ROM with an explicit
+load and entry address. The runner displays registers, guest cycles and
+a chosen memory byte. It supports bounded batches, single instructions,
+and reset. The [package README](../packages/cpu-cores/README.md#open-the-browser-rom-runner)
+has local serving instructions.
+
+A loopback HTTP test of the installed tarball ran in a windowless
+macOS 26.2 arm64 WebKit view at 1040 and 360 CSS pixels. It exercised
+stepping and reset, Z80 demo output and memory reads, a local ROM at a
+separate entry address, rejection of an oversized image while retaining
+the active program, and NMOS fault recovery. Neither viewport had
+horizontal overflow. The tested 0.4.0 tarball SHA-256 was
+`4a923d60a81341d4d77cf6f41275b999aab2df23ad7bce57b2bb6b7b7d3b201d`.
+Brickwright integration and further browser qualification remain open.
+
 ## External consumer check for the original API package
 
 Two builds using Node 26.4.0 and npm 11.17.0 on macOS arm64

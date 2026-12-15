@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -21,6 +21,7 @@ try {
     for (const file of ['w65c02.js', 'nmos6502.js', 'z80.js']) {
         copyFileSync(new URL('../src/' + file, import.meta.url), join(staging, 'src', file));
     }
+    cpSync(new URL('../packages/cpu-cores/demo/', import.meta.url), join(staging, 'demo'), {recursive: true});
     copyFileSync(new URL('../LICENSE', import.meta.url), join(staging, 'LICENSE'));
     execFileSync(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--pack-destination', output], {
         cwd: staging, stdio: 'inherit'

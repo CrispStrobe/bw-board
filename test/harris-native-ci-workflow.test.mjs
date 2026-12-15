@@ -11,7 +11,7 @@ function contract(source) {
     // pull_request trigger exists only for that label, so no commit is qualified twice by this job.
     assert.match(source, /\n  pull_request:\n    types: \[opened, synchronize, reopened, labeled, ready_for_review\]/);
     assert.match(source, /  workflow_dispatch:/);
-    assert.match(source, /\n  qualify:\n(?:    #.*\n)*    if: \$\{\{ \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/master'\)[^\n]*contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:full'\)/);
+    assert.match(source, /\n  qualify:\n(?:    #.*\n)*    if: "?\$\{\{ \(+github\.event_name == 'push' && github\.ref == 'refs\/heads\/master'\)[^\n]*contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:full'\)/);
     assert.match(source, /cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/master' \}\}/);
     assert.match(source, /node-version: 22/);
     for (const action of source.matchAll(/uses: [^@\s]+@([^\s]+)/g)) assert.match(action[1], /^[0-9a-f]{40}$/);
