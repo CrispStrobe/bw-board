@@ -156,3 +156,28 @@ updates, and 44.56 seconds of guest time. It used 18.35 seconds of process
 CPU, within the two unchanged runs' 17.99–18.99-second range. The experiments
 that reused rollback state or specialized byte reads did not lower this
 workload's measured process CPU, so the interpreter changes were dropped.
+
+### Byte-immediate fetch candidate
+
+The interpreter can use its existing single-byte fetch directly for an
+8-bit immediate. This bypasses the multibyte checks and generic assembly
+loop while keeping the same byte callback, instruction-length check,
+segment checks and address translation.
+
+A headless AT smoke benchmark on macOS with Node v26.4.0 compared baseline
+`61024392` and the candidate in the same checkout. Each fresh machine
+ran its loop from CS:IP 0000:0400, with 100,000 warm-up steps and 600,000
+timed steps. A new Node process ran each measurement. Each row has two
+measurements per revision, with the run order reversed for the second
+pair. Times are process CPU milliseconds.
+
+| Loop bytes | Baseline samples | Candidate samples |
+| --- | ---: | ---: |
+| `04 13 34 80 80 C3 11 EB F7` | 166.527, 165.541 | 161.811, 130.249 |
+| `05 34 12 35 78 56 81 C3 34 12 EB F4` | 158.312, 170.750 | 166.977, 163.526 |
+
+EAX, EBX, EIP and the CPU and board cycle totals matched within each
+workload. The byte loop used 12% less CPU on average and the word control
+differed by less than 1%. Host scheduling varied substantially. These
+short loops measure the immediate-fetch path, and a real guest comparison
+is still needed before drawing an end-to-end conclusion.

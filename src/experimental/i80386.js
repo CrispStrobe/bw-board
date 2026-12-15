@@ -1963,6 +1963,7 @@ export class ExperimentalI80386 {
     return v;
   }
   _fetchN(size) {
+    if (size === 1) return this._fetch8();
     // Keep the bytewise path for instruction-length, segment, and page
     // boundaries so a later fault sees the same partially consumed EIP.
     const cache = this.segmentCaches[SEG_CS];

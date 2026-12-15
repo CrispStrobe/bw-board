@@ -86,3 +86,20 @@ test('word specialization neither asks RAM32 nor changes physical unsigned addre
   cpu.fetch=address=>{seen.push(address);return address===0xffffffff?0x34:0x12;};
   assert.equal(cpu._fetchN(2),0x1234);assert.deepEqual(seen,[0xffffffff,0]);
 });
+
+test('byte immediates use the ordered single fetch and preserve unsigned values', () => {
+  const {cpu, events} = fixture([0x181]);
+  assert.equal(cpu._fetchN(1), 0x81);
+  assert.deepEqual(events, [[0x100, 0x100, 3]]);
+  assert.equal(cpu.eip, 0x101);
+  assert.equal(cpu._instructionBytes, 4);
+});
+
+test('a byte immediate at the instruction-length limit faults before fetching', () => {
+  const {cpu, events} = fixture();
+  cpu._instructionBytes = 15;
+  assert.throws(() => cpu._fetchN(1), error => error instanceof I80386Fault && error.vector === 13);
+  assert.deepEqual(events, []);
+  assert.equal(cpu.eip, 0x100);
+  assert.equal(cpu._instructionBytes, 15);
+});
