@@ -42,6 +42,14 @@ Verification: 15 Node 22 driver and Worker tests passed. The Bochs legacy BIOS
 booted an authored 1440 KiB floppy in the VGA profile and emitted `BWRUN`;
 PPM and byte-identical floppy capture succeeded. No hosted run or app build.
 
+## Wired 386DX FreeCOM command input — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-prompt`. Base: `f35d0927`.
+The raw-image CLI accepts sequenced prompt replies and can stop on
+a serial marker. Six wired decoder forms cover DOS idle handling and
+FreeCOM command entry. A staged replay accepts `ver` at the original
+FreeDOS 1.4 prompt and prints the full version line over COM1.
+
 ## Wired 386DX FreeCOM table update and banner — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-sram-load`. Base: `1c156c59`.

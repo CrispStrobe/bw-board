@@ -1655,6 +1655,24 @@ fallback, capture its exit status, and forward character output to
 the serial BIOS. A cold boot through the confirmation prompt
 remains unverified.
 
+## Running a command at the FreeCOM prompt
+
+The command input path uses a BP-relative pointer read, an ES-relative
+word divide, a split counter update, and a BX-relative table store.
+The DOS input idle path also restores words from its stack to absolute
+addresses, including ES-relative destinations. Regression tests run
+these instruction encodings on both wired solvers.
+
+A headless FreeDOS 1.4 run declined the installer and reached the
+`A:\>` prompt. The compiled board then replayed the captured DOS
+memory and CPU registers from `0070:018A`, just before the shell's
+keyboard status call. Sending `ver` and carriage return through
+the wired COM1 UART echoed the command and printed the full FreeCOM
+0.86 version line and build timestamp. The replay continued without
+a circuit fault through phase 500,000 with the standard PIT divisor.
+This checkpoint covers command entry and execution. Boot through the
+installer from reset remains unverified.
+
 ## Wired floppy completion while the timer is running
 
 The INT 13h ROM clears an IRQ6 flag before each floppy command that

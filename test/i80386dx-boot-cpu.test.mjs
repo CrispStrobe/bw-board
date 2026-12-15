@@ -3668,3 +3668,107 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM's command input reads a split pointer from a negative BP displacement`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0615h
+            mov word ptr [0507h],4321h
+            mov word ptr [1507h],0ffffh
+            mov bx,2
+            db 03h,9eh,0f2h,0feh ; ADD BX, [BP-270]
+            mov ax,bx
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 1);
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.deepEqual([f.readRam(0x1507), f.readRam(0x1508)], [0xff, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1507, 1], [0x1508, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM's command input reads its divisor through ES`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov word ptr [0503h],1
+            mov word ptr [1503h],9
+            mov ax,0100h
+            mov es,ax
+            mov bx,0503h
+            mov ax,50
+            xor dx,dx
+            db 26h,0f7h,37h ; DIV word ES:[BX]
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 5);
+        assert.equal(f.snapshot().edx & 0xffff, 5);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM's command input subtracts AX from a split memory word`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov word ptr [0503h],1
+            mov ax,2
+            db 29h,06h,03h,05h ; SUB [0503h], AX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 2);
+        assert.equal(f.snapshot().eflags & 0x8c1, 0x81);
+        assert.deepEqual([f.readRam(0x503), f.readRam(0x504)], [0xff, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM clears CX with the register-destination SUB encoding`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov cx,08100h
+            stc
+            db 2bh,0c9h ; SUB CX, CX
+            mov ax,cx
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0);
+        assert.equal(f.snapshot().eflags & 0x8c5, 0x44);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+
+    test(`${netBackend}: FreeCOM saves SI at a split BX-relative command table entry`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov bx,060fh
+            mov si,0ab12h
+            db 89h,0b7h,54h,04h ; MOV [BX+0454h], SI
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([f.readRam(0xa63), f.readRam(0xa64)], [0x12, 0xab]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [[0xa63, 1], [0xa64, 1]]);
+    });
+
+    test(`${netBackend}: DOS restores an ES-relative word from an unaligned stack`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov sp,0603h
+            mov word ptr [2603h],0a55ah
+            mov word ptr [0503h],1234h
+            mov ax,0100h
+            mov es,ax
+            db 26h,8fh,06h,03h,05h ; POP word ES:[0503h]
+            cmp sp,0605h
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eflags & 0x40, 0x40);
+        assert.deepEqual([f.readRam(0x1503), f.readRam(0x1504)], [0x5a, 0xa5]);
+        assert.deepEqual([f.readRam(0x503), f.readRam(0x504)], [0x34, 0x12]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x2603, 1], [0x2604, 1]]);
+    });
+}
