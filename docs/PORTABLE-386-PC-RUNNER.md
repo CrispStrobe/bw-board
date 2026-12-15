@@ -39,6 +39,14 @@ node --test --test-concurrency=1 test/i80386-pc-run.test.mjs \
   test/i80386-worker.test.mjs test/i80386-worker-session.test.mjs
 ```
 
-This first EMBED-3 step covers the functional 386. The independent
-distribution package, interactive terminal, other PC generations, and
-graphical player remain open.
+## Independent install
+
+Build the versioned ESM package with `npm run pack:pc-emulator -- /tmp/pc-dist`.
+The tarball includes the same CLI, a Node API, a browser Worker entry point,
+TypeScript declarations and the optional WASM modules with their source.
+No firmware or disk images are included. Run
+`npm run test:pc-emulator-package` to verify an offline installation in a
+separate project.
+
+Version 0.1 covers the functional 386. Interactive terminal, other PC
+generations, graphical player and registry publishing remain open.

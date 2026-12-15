@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {test} from 'node:test';
+import {createI80386Worker} from '@crispstrobe/pc-emulator';
+import {createNodePc} from '@crispstrobe/pc-emulator/node';
+
+const packageRoot = resolve('node_modules/@crispstrobe/pc-emulator');
+const bios = new Uint8Array(0x10000);
+bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+bios.set([
+    0xfa, 0xba, 0xf8, 0x03, 0xec, 0xee, // Echo COM1.
+    0xb8, 0x34, 0x12, 0xa3, 0x00, 0x05, 0xf4
+], 0x100);
+
+test('the installed package contains only the reviewed runtime and notices', () => {
+    assert.equal(typeof createI80386Worker, 'function');
+    assert.deepEqual(readdirSync(packageRoot).sort(), [
+        'LICENSE', 'NOTICE.md', 'README.md', 'index.d.ts', 'node.d.ts', 'package.json', 'scripts', 'src', 'wasm'
+    ]);
+    const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
+    assert.equal(manifest.dependencies, undefined);
+    const bin = process.platform === 'win32' ? 'bw-pc-run.cmd' : 'bw-pc-run';
+    assert.ok(existsSync(resolve('node_modules/.bin', bin)));
+});
+
+test('the installed CLI and Node API give the same UART and CPU result', async t => {
+    const expected = Buffer.from('Z');
+    const interpreter = await createNodePc({media: {bios}});
+    t.after(() => interpreter.close());
+    const native = await createNodePc({media: {bios}, nativeBlocks: true});
+    t.after(() => native.close());
+    for (const pc of [interpreter, native]) {
+        assert.equal(await pc.sendSerial(90), true);
+        await pc.resume();
+        const update = await pc.advance(1_000_000);
+        assert.deepEqual(Buffer.from(update.serial), expected);
+        assert.equal(update.registers.eax, 0x1234);
+        assert.equal(update.registers.halted, true);
+        assert.deepEqual([...await pc.readMemory(0x500, 2)], [0x34, 0x12]);
+        assert.equal((await pc.reset()).registers.pc, 0xfffffff0);
+    }
+
+    writeFileSync('bios.bin', bios);
+    const output = execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
+        '--bios', 'bios.bin', '--guest-ms', '1', '--serial-in', '0:90', '--report', 'state.json'],
+    {timeout: 20000});
+    assert.deepEqual(output, expected);
+    const report = JSON.parse(readFileSync('state.json', 'utf8'));
+    assert.equal(report.registers.eax, 0x1234);
+    assert.equal(report.inputsDelivered, 1);
+});
+
+test('the installed Node entry rejects a cancelled launch before it starts a Worker', async () => {
+    const reason = new Error('test cancellation');
+    await assert.rejects(createNodePc({media: {bios}}, {signal: AbortSignal.abort(reason)}), reason);
+});
