@@ -77,6 +77,7 @@ const FORMS = new Map([
     [0x31c9, {length: 2}], // XOR CX, CX
     [0x31ff, {length: 2}], // XOR DI, DI
     [0x3c, {length: 2}], // CMP AL, imm8
+    [0x80fe, {length: 3}], // CMP DH, imm8
     [0x80fa, {length: 3}], // CMP DL, imm8
     [0x80fc, {length: 3}], // CMP AH, imm8
     [0x80f9, {length: 3}], // CMP CL, imm8
@@ -121,6 +122,7 @@ const FORMS = new Map([
     [0xfd, {length: 1}], // STD
     [0xb0, {length: 2}], // MOV AL, imm8
     [0xb1, {length: 2}], // MOV CL, imm8
+    [0xb6, {length: 2}], // MOV DH, imm8
     [0xb2, {length: 2}], // MOV DL, imm8
     [0xb3, {length: 2}], // MOV BL, imm8
     [0xb7, {length: 2}], // MOV BH, imm8
@@ -974,7 +976,9 @@ export class I80386DXBootCPU {
             const right = dx & 0xff;
             const withinText = bottom < TEXT_ROWS && right < TEXT_COLUMNS;
             const cursor = functionNumber === 0x02 && (bx >>> 8) === 0 && withinText;
-            const clear = ax === 0x0600 && withinText && (cx >>> 8) <= bottom && (cx & 0xff) <= right;
+            const top = cx >>> 8;
+            const left = cx & 0xff;
+            const clear = ax === 0x0600 && top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
             const video = vector === 0x10 && (functionNumber === 0x0e || cursor || clear);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);

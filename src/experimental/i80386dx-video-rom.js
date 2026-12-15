@@ -14,6 +14,7 @@ export function assembleWiredVideo(com1Base) {
     control:
         push ax
         push cx
+        push dx
         cmp ah,2
         jne clear_window
         mov cx,dx
@@ -21,6 +22,14 @@ export function assembleWiredVideo(com1Base) {
         jmp done
 
     clear_window:
+        cmp dh,${TEXT_ROWS - 1}
+        jbe clip_column
+        mov dh,${TEXT_ROWS - 1}
+    clip_column:
+        cmp dl,${TEXT_COLUMNS - 1}
+        jbe window_clipped
+        mov dl,${TEXT_COLUMNS - 1}
+    window_clipped:
         cmp cx,0
         jne clear_rows
         cmp dx,${((TEXT_ROWS - 1) << 8) | (TEXT_COLUMNS - 1)}
@@ -57,6 +66,7 @@ export function assembleWiredVideo(com1Base) {
         mov al,'8'
         call serial_byte
     done:
+        pop dx
         pop cx
         pop ax
         iret
