@@ -277,6 +277,43 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(readRAM(board, 0x603, 1)[0], 0x41);
     });
 
+    test(`${netBackend}: the startup thunk calls wired INT 12h and saves its register results`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            mov ds,ax
+            mov bx,0601h
+            mov word ptr [bx+2],0203h
+            mov word ptr [bx+6],0140h
+            mov word ptr [bx+8],1234h
+            mov word ptr [bx+0ah],5678h
+            mov word ptr [bx+0ch],4321h
+            push bx
+            push bx
+            call memorySize
+            hlt
+
+        memorySize:
+            db 8bh,77h,8,8bh,7fh,0ah,8bh,6fh,0ch
+            db 0ffh,77h,2
+            popf
+            int 12h
+            db 36h,8eh,5fh,6
+            db 89h,07h
+            pushf
+            db 8fh,47h,2
+            db 89h,77h,8,89h,7fh,0ah,89h,6fh,0ch
+            db 0c2h,4,0
+        `, {ramKiB: 640});
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.cpu.softwareInterruptCount, 1);
+        assert.deepEqual([...readRAM(board, 0x1a01, 14)],
+            [0x80, 2, 3, 2, 0, 0, 0x40, 1, 0x34, 0x12, 0x78, 0x56, 0x21, 0x43]);
+    });
+
     test(`${netBackend}: an uninitialized INT 29h faults before writing its stack frame`, () => {
         const board = bootFloppy(netBackend, `
             mov ax,0140h

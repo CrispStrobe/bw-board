@@ -886,3 +886,27 @@ kernel at `8F99:A96A`. Over the next 83,194 phases it printed the
 kernel 2043 banner and the complete compatibility line, including
 `7.10 - WATCOMC - FAT32 support`. The probe then stopped at
 `8F99:D2E0`, a BP-relative word store outside the wired subset.
+
+## BIOS register thunk and drive setup
+
+The startup register thunk calls INT 12h to read conventional memory
+size. The wired adapter transfers the thunk's saved flags between its
+register block and the real-mode stack, reads and writes indexed
+registers through the selected segment, and handles `RET imm16` to
+discard the caller's arguments. For a memory-to-stack or
+stack-to-memory transfer, the adapter checks both segment limits
+before issuing a data cycle. A split write completes on the bus
+before the instruction retires.
+
+Both solvers boot a floppy fixture that calls the real wired INT 12h
+through this thunk and checks the reported 640 KiB, saved registers,
+flags, and restored stack pointer. The formatter and early drive
+setup use additional BP-relative and ES-overridden operands.
+
+A headless QEMU boot from the original FreeDOS 1.4 floppy captured the
+kernel at `8F59:A5B2`. This reference reports 639 KiB of conventional
+memory, so its relocation segment differs from the 640 KiB board's
+normal boot. With that checkpoint staged in SRAM, the compiled board
+executed INT 12h through its BIOS ROM, returned through the guest thunk,
+and progressed through early drive setup. It stopped at `8F59:1490`
+after 5,402 phases on the still unsupported `MOV AX, [SI+6]`.

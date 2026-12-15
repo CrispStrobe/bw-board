@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS BIOS register thunk — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-inventory`. Base: `22fd72ce`.
+The wired adapter runs the formatter and BIOS register thunk used
+after the kernel banner. Both solvers cover the INT 12h round trip,
+indexed stack transfers, split writes, wait states, and segment limits.
+A DOS prompt and Brickwright integration remain open.
+
 ## Wired 386DX FreeDOS vector setup and banner — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-drives`. Base: `d460cae3`.

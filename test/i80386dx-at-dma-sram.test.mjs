@@ -131,7 +131,7 @@ for (const backend of ['reference', 'compiled']) {
 
     test(`${backend}: MOV DS rejects unmodeled memory operand forms`, () => {
         const rom = createI80386DXBootROM();
-        rom.set([0x8e, 0x1e, 0x00, 0x00], 0x100);
+        rom.set([0x8e, 0x1f], 0x100); // MOV DS, [BX] is outside the wired subset
         const board = boot(backend, {rom});
         assert.throws(() => board.runPhases(240), {
             code: 'UNSUPPORTED_BOOT_OPCODE',

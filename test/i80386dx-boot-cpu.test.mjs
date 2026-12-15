@@ -449,10 +449,113 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1603, 1], [0x1604, 3]]);
     });
 
+    test(`${netBackend}: an indexed PUSH reads DS and retires after both SS writes`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov ax,1234h
+            mov [0603h],ax
+            mov bx,0600h
+            db 0ffh,77h,3
+            pop ax
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.runUntil(() => f.completed.filter(cycle => cycle.kind === 'memory-write').length === 3);
+        const unretired = f.snapshot();
+        for (let i = 0; i < 12; i++) f.phase({stallRam: true});
+        assert.deepEqual(f.snapshot(), unretired);
+        assert.equal(f.writingRam, true);
+        assert.deepEqual([0x16ff, 0x1700].map(f.readRam), [0x34, 0]);
+
+        f.run();
+        assert.deepEqual(f.output, [0x34]);
+        assert.deepEqual([0x16ff, 0x1700].map(f.readRam), [0x34, 0x12]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-'))
+            .slice(2).map(({kind, address}) => [kind, address]), [
+            ['memory-read', 0x603], ['memory-read', 0x604],
+            ['memory-write', 0x16ff], ['memory-write', 0x1700],
+            ['memory-read', 0x16ff], ['memory-read', 0x1700]
+        ]);
+    });
+
+    test(`${netBackend}: an indexed POP copies flags from SS to DS`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov bx,0601h
+            stc
+            pushf
+            db 8fh,47h,2
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x603, 0x604].map(f.readRam), [3, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-'))
+            .slice(2).map(({kind, address}) => [kind, address]), [
+            ['memory-read', 0x16ff], ['memory-read', 0x1700],
+            ['memory-write', 0x603], ['memory-write', 0x604]
+        ]);
+    });
+
+    test(`${netBackend}: the register thunk loads DS through SS and discards two call arguments`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov ax,0200h
+            mov bp,0607h
+            mov word ptr [bp-1],0200h
+            mov bx,0600h
+            push ax
+            push ax
+            call thunk
+            db 89h,0e3h
+            db 89h,0d8h
+            mov [0503h],ax
+            hlt
+        thunk:
+            db 36h,8eh,5fh,6
+            db 0c2h,4,0
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x2503, 0x2504].map(f.readRam), [1, 7]);
+    });
+
+    test(`${netBackend}: formatter workspace uses BP for stack and ES for output`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov ax,0200h
+            mov es,ax
+            mov bp,0607h
+            mov bx,0040h
+            db 89h,5eh,0fch
+            db 8dh,46h,0fch
+            db 26h,0c6h,87h,93h,0,7
+            db 26h,88h,87h,91h,0
+            db 0c7h,06h,3,5,34h,12h
+            mov si,0
+            db 26h,3bh,77h,3
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x1603, 0x1604, 0x20d3, 0x20d1, 0x503, 0x504].map(f.readRam),
+            [0x40, 0, 7, 3, 0x34, 0x12]);
+        assert.equal(f.snapshot().eflags & 0x40, 0x40);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x2043, 0x2044]);
+    });
+
     for (const [instruction, source] of [
         ['a word load', 'mov si,0ffffh\nlodsw'],
         ['a word store', 'mov di,0ffffh\nstosw'],
-        ['a far pointer', 'mov bp,0fffdh\ndb 0ffh,6eh,0']
+        ['a far pointer', 'mov bp,0fffdh\ndb 0ffh,6eh,0'],
+        ['an indexed PUSH destination', 'mov sp,1\nmov bx,0600h\ndb 0ffh,77h,3'],
+        ['an indexed POP destination', 'mov sp,0700h\nmov bx,0fffdh\ndb 8fh,47h,2'],
+        ['an indexed POP source', 'mov sp,0ffffh\nmov bx,0600h\ndb 8fh,47h,2']
     ]) {
         test(`${netBackend}: ${instruction} crossing the segment limit issues no data cycle`, () => {
             const f = fixture({netBackend, program: assembleRaw(`${source}\nhlt`, 0x100)});
