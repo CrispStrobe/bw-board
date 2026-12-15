@@ -137,19 +137,28 @@ export function createM74C922DeviceModel() {
         for (const key of next) if (!state.encoder.held.has(key)) state.encoder.press(key);
         state._scanMask = 0;
     };
+    const initialState = () => {
+        const drives = {
+            a: {vTh: 0, rTh: R_OUT}, b: {vTh: 0, rTh: R_OUT},
+            c: {vTh: 0, rTh: R_OUT}, d: {vTh: 0, rTh: R_OUT},
+            da: {vTh: 0, rTh: R_OUT},
+        };
+        // X outputs are open drain: exactly one sinks while the others Z.
+        for (let c = 1; c <= 4; c++) drives[`x${c}`] = c === 1 ? {vTh: 0, rTh: R_OUT} : null;
+        for (let r = 1; r <= 4; r++) drives[`y${r}`] = {vTh: 5, rTh: R_Y_PULLUP};
+        return {drives, encoder: new M74C922(), _column: 0, _scanMask: 0,
+            _connectedY: [false, false, false, false], _wakeNs: 0n};
+    };
     return {
         terminals,
-        init() {
-            const drives = {
-                a: {vTh: 0, rTh: R_OUT}, b: {vTh: 0, rTh: R_OUT},
-                c: {vTh: 0, rTh: R_OUT}, d: {vTh: 0, rTh: R_OUT},
-                da: {vTh: 0, rTh: R_OUT},
-            };
-            // X outputs are open drain: exactly one sinks while the others Z.
-            for (let c = 1; c <= 4; c++) drives[`x${c}`] = c === 1 ? {vTh: 0, rTh: R_OUT} : null;
-            for (let r = 1; r <= 4; r++) drives[`y${r}`] = {vTh: 5, rTh: R_Y_PULLUP};
-            return {drives, encoder: new M74C922(), _column: 0, _scanMask: 0,
-                _connectedY: [false, false, false, false], _wakeNs: 0n};
+        init() { return initialState(); },
+        // A board reset is a new run at t = 0. The scan wake belongs to the
+        // old timeline: kept, _wakeNs lay in the future of the rewound clock
+        // and the keypad went unscanned until board time caught up with the
+        // previous run. The encoder restarts with no key held and DA low.
+        reset(part, state) {
+            const {_connectedY} = state;
+            Object.assign(state, initialState(), {_connectedY});
         },
         stamp(ctx, part, state) {
             // read() returns zero for a terminal with no net. Record topology

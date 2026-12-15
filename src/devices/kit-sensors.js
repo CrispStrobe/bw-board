@@ -29,21 +29,29 @@ const R_OUT = 50;
 const R_OFF = 1e9;
 const R_POT_HALF = 5000;     // 10k pot, wiper mid → 5k each way at center
 
+function dhtInitialState() {
+    return {
+        drives: { data: { vTh: 0, rTh: R_OFF } },
+        _data: true, _fellNs: -1n,
+        _frame: null,          // scheduled edge list [{t, low}]
+        _frameIdx: 0,
+        _lastReadNs: -2_000_000_000n,
+    };
+}
+
 export function registerKitSensors() {
 
     // ─── DHT11 ─────────────────────────────────────────────────────────
     registerDevice('dht11', {
         terminals: ['vcc', 'gnd', 'data'],
 
-        init() {
-            return {
-                drives: { data: { vTh: 0, rTh: R_OFF } },
-                _data: true, _fellNs: -1n,
-                _frame: null,          // scheduled edge list [{t, low}]
-                _frameIdx: 0,
-                _lastReadNs: -2_000_000_000n,
-            };
-        },
+        init() { return dhtInitialState(); },
+
+        // A board reset is a new run at t = 0. _lastReadNs, _fellNs and a
+        // frame still being played out belong to the old timeline: kept,
+        // `tNs - _lastReadNs` was negative and the 1 s repoll guard held the
+        // sensor silent until board time caught up with the previous read.
+        reset(part, state) { Object.assign(state, dhtInitialState()); },
 
         stamp() { /* open-drain party line; the module has its pullup — wire one */ },
 
@@ -122,15 +130,9 @@ export function registerKitSensors() {
     registerDevice('dht22', {
         terminals: ['vcc', 'gnd', 'data'],
 
-        init() {
-            return {
-                drives: { data: { vTh: 0, rTh: R_OFF } },
-                _data: true, _fellNs: -1n,
-                _frame: null,
-                _frameIdx: 0,
-                _lastReadNs: -2_000_000_000n,
-            };
-        },
+        init() { return dhtInitialState(); },
+
+        reset(part, state) { Object.assign(state, dhtInitialState()); },
 
         stamp() {},
 

@@ -63,6 +63,24 @@ export function registerServo() {
       };
     },
 
+    // A board reset is a new run from rest at t = 0. The pulse decoder's
+    // timeline (_lastTNs, _riseNs, the level it last saw) belongs to the old
+    // clock: kept, a reset that landed mid-pulse left `_signalHigh` set and
+    // `_riseNs` in the future, so the first pulse of the new run was never
+    // decoded. A pulse-decoded target goes back to the power-up centre with
+    // the horn, as on a fresh board; a target set by setDeviceControl is the
+    // user's intent and stays.
+    reset(part, state) {
+      state._lastTNs = 0n;
+      state._signalHigh = false;
+      state._riseNs = 0n;
+      state.actualAngle = 90;
+      if (state.signal !== 'control') {
+        state.targetAngle = 90;
+        state.signal = null;
+      }
+    },
+
     // No stamp. Signal pin: an ideal high-impedance input, which is what this
     // model computes — the 1 MOhm declared here named no second terminal and
     // never stamped (spec-updates/ideal-high-z-inputs.md).

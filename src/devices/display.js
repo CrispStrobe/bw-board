@@ -51,6 +51,15 @@ export function registerDisplayDevices() {
       };
     },
 
+    // A board reset rewinds the clock to 0. The decoder's _riseNs/_fallNs
+    // and its half-received bit buffer belong to the old run: with _fallNs
+    // ahead of the clock the 50 us latch gap measured negative, so the
+    // first frame of the new run never latched (and old bits prefixed it).
+    // A reset powers the strip up dark, like a fresh board.
+    reset(part, state) {
+      Object.assign(state, this.init(part));
+    },
+
     // Boundary B setDeviceControl (spec-updates/set-device-control.md).
     // Writes the same pixels[] the WS2812B bit decoder writes; an
     // out-of-range index is refused (visibly, via the board's warning).

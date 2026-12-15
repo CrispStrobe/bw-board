@@ -125,6 +125,19 @@ export function registerUartPeer() {
             return state;
         },
 
+        // A board reset is a new run at t = 0. Configuration, bonds, the
+        // link and what was received stay, and so does _peerSeq (a peer
+        // message already delivered is not sent again). Serial traffic in
+        // flight belongs to the old timeline: kept, the queued edges lay in
+        // the future of the rewound clock and played out on TXD as a phantom
+        // frame once board time reached them.
+        reset(part, state) {
+            state._rx = null; state._rxBaud = 0;
+            state._txEdges = []; state._txIdx = 0;
+            state._lineBuf = [];
+            state.drives.txd = { vTh: 5, rTh: R_OUT };
+        },
+
         update(part, state, read, tNs) {
             const vcc = read('vcc') || 5.0;
             const th = vcc * 0.5;

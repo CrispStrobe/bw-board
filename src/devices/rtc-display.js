@@ -85,6 +85,18 @@ export function registerRtcDisplay() {
             return state;
         },
 
+        // A board reset rewinds the clock to t = 0. The time registers are
+        // battery-backed and stay, but _lastNs belongs to the old timeline:
+        // kept, `tNs - _lastNs` went negative and the clock stood still until
+        // board time caught up with the previous run. A bus transaction in
+        // flight is abandoned, as the master's own reset abandons it.
+        reset(part, state) {
+            state._lastNs = null;
+            state._first = false;
+            state._i2c = createI2CSlave(state.i2cHandlers);
+            state.drives.sda = { vTh: 0, rTh: R_OFF };
+        },
+
         update(part, state, read, tNs) {
             // The oscillator runs from power-on; only OSF says it once
             // stopped. Machine time is the crystal.

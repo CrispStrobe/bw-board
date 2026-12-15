@@ -46,6 +46,17 @@ export function registerMotorDrivers() {
       };
     },
 
+    // A board reset is a new run from rest, as for dc_motor: the step count
+    // and angle restart at zero, and the phase decoder forgets the last phase
+    // of the old run. Kept, the first phase energised after the reset was
+    // counted as a step from the old run's last phase, a step a fresh board
+    // never takes.
+    reset(part, state) {
+      state.stepCount = 0;
+      state.angle = 0;
+      state._lastPhase = -1;
+    },
+
     stamp(ctx, part) {
       const coilR = part.params?.coilR ?? 30; // typical unipolar coil resistance
       if (isBipolar(part)) {

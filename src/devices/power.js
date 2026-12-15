@@ -322,6 +322,17 @@ export function registerPowerDevices() {
     terminals: ['vout_1', 'vout_2', 'sense_adj', 'gnd', 'en', 'ss', 'vin_7', 'vin_8'],
     transientUpdateContext: true,
 
+    // A board reset is a new run from rest at t = 0: the regulator powers up
+    // again. Its startup timeline (`_startupStartNs`, `_wakeNs`,
+    // `_startupUpdateNs`) and `_enabled` belong to the old clock: kept, an
+    // enabled regulator never restarted its soft start, and the ramp was
+    // measured from an instant of the previous run, holding the output at
+    // 0 V until board time caught up with it.
+    reset(part, state) {
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, this.init(part));
+    },
+
     init(part) {
       const nominal = part.params?.adjustable ? 1.2 : (part.params?.vOut ?? 5.0);
       const rOut = part.params?.rOut ?? 0.05;

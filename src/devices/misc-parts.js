@@ -45,23 +45,31 @@ export function registerMiscParts() {
   // the default kV 0.01 and 10 Ohm winding the mechanical time constant
   // J·R/(kT·kV) is 50 ms, so it is at speed in about 0.25 s. It was 1e-3,
   // a 100 s time constant -- about 200 s of simulated time to spin up.
+  const encoderMotorInitialState = () => ({
+    drives: {
+      enc_a: { vTh: 0, rTh: R_OUT },
+      enc_b: { vTh: 0, rTh: R_OUT },
+    },
+    velocity: 0,
+    omega: 0,
+    direction: 'stopped',
+    angle: 0,      // cumulative SIGNED angle in radians
+    count: 0,      // signed quadrature edge count
+    _lastTNs: 0n,
+    _lastSlot: 0,
+  });
   registerDevice('dc_motor_encoder', {
     terminals: ['a', 'b', 'enc_a', 'enc_b'],
 
-    init(part) {
-      return {
-        drives: {
-          enc_a: { vTh: 0, rTh: R_OUT },
-          enc_b: { vTh: 0, rTh: R_OUT },
-        },
-        velocity: 0,
-        omega: 0,
-        direction: 'stopped',
-        angle: 0,      // cumulative SIGNED angle in radians
-        count: 0,      // signed quadrature edge count
-        _lastTNs: 0n,
-        _lastSlot: 0,
-      };
+    init() { return encoderMotorInitialState(); },
+
+    // A board reset is a new run from rest, as for dc_motor: the rotor stops,
+    // the count and angle restart at zero, and the integrator's clock restarts
+    // with the board's. Kept, the rotor span on at its old speed from t = 0
+    // and `_angleAtSec` lay in the future of the new clock.
+    reset(part, state) {
+      delete state._angleAtSec;
+      Object.assign(state, encoderMotorInitialState());
     },
 
     stamp(ctx, part, state) {

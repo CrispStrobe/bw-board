@@ -61,19 +61,28 @@ const R_DEM = 1000;       // demodulator follower output resistance
 const TERMS = ['pcp_out', 'pc1_out', 'comp_in', 'vco_out', 'inh', 'c1a', 'c1b', 'vss',
   'vco_in', 'dem_out', 'r1', 'r2', 'pc2_out', 'sig_in', 'zener', 'vdd'];
 
+const initialState = () => ({
+  drives: { vco_out: { vTh: 0, rTh: R_OUT }, pc1_out: { vTh: 0, rTh: R_OUT },
+    pcp_out: { vTh: 0, rTh: R_OUT }, pc2_out: null },
+  phase: 0,          // 0: c1a charging, c1b held; 1: the other way
+  sig: 0, comp: 0,   // last logic levels of the comparator inputs
+  up: false, down: false,
+  vcoHz: 0, _lastRiseNs: null, edges: 0, locked: true,
+});
+
 export function registerPll4046() {
   registerDevice('cd4046', {
     terminals: TERMS,
 
-    init() {
-      return {
-        drives: { vco_out: { vTh: 0, rTh: R_OUT }, pc1_out: { vTh: 0, rTh: R_OUT },
-          pcp_out: { vTh: 0, rTh: R_OUT }, pc2_out: null },
-        phase: 0,          // 0: c1a charging, c1b held; 1: the other way
-        sig: 0, comp: 0,   // last logic levels of the comparator inputs
-        up: false, down: false,
-        vcoHz: 0, _lastRiseNs: null, edges: 0, locked: true,
-      };
+    init() { return initialState(); },
+
+    // A board reset is a new run at t = 0 with C1 discharged. The VCO's
+    // period measurement belongs to the old timeline: kept, _lastRiseNs lay
+    // in the future of the rewound clock, the first periods went unmeasured
+    // and vcoHz and edges still showed the previous run.
+    reset(part, state) {
+      delete state.inhibited;
+      Object.assign(state, initialState());
     },
 
     stamp(ctx, part, state) {

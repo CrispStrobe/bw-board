@@ -219,6 +219,12 @@ export function registerTier2Parts() {
             };
         },
 
+        // A board reset is a new run at t = 0. The knob stays where it was
+        // turned (position, _phase), but _nextStepNs belongs to the old
+        // timeline: kept, the next turn waited until board time caught up
+        // with the previous run's last step.
+        reset(part, state) { state._nextStepNs = 0n; },
+
         stamp() { /* everything is driven; no passive paths */ },
 
         update(part, state, read, tNs) {

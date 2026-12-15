@@ -55,16 +55,24 @@ function readInputs(part, state, read, vcc) {
 }
 
 function makeGateModel(kind, evalFn) {
+  const initialState = (part) => {
+    const n = part.params?.inputs ?? (kind === 'gate_not' ? 1 : 2);
+    return {
+      drives: { out: { vTh: 0, rTh: part.params?.rOut ?? R_OUT_DEFAULT } },
+      _lastInputs: new Array(n).fill(0),
+      _outLevel: 0,
+    };
+  };
   return {
     terminals: null, // computed per-part — see init
     requiredParams: [],
-    init(part) {
-      const n = part.params?.inputs ?? (kind === 'gate_not' ? 1 : 2);
-      return {
-        drives: { out: { vTh: 0, rTh: part.params?.rOut ?? R_OUT_DEFAULT } },
-        _lastInputs: new Array(n).fill(0),
-        _outLevel: 0,
-      };
+    init(part) { return initialState(part); },
+    // A board reset is a new run at t = 0. With tpdNs, an output change
+    // pending at the reset kept its deadline (_pendingOut.atNs, _wakeNs) on
+    // the old timeline: the output held its old level until board time
+    // caught up with the previous run. Start like a fresh gate.
+    reset(part, state) {
+      Object.assign(state, initialState(part), { _pendingOut: null, _wakeNs: null });
     },
     stamp(ctx, part, state) {
       const n = part.params?.inputs ?? (kind === 'gate_not' ? 1 : 2);

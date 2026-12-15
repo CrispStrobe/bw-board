@@ -72,16 +72,22 @@ export function registerAccelerometers() {
   const PERIOD_NS = 10_000_000n;           // 100 Hz
   const duty = (gVal) => Math.max(0.05, Math.min(0.95, 0.5 + 0.125 * gVal));
 
+  const memsicInitialState = () => ({
+    drives: { xout: { vTh: 0, rTh: 200 }, yout: { vTh: 0, rTh: 200 } },
+    _t0: null,                          // period start
+    _nextEdgeNs: 0n,                    // board substeps to this
+  });
+
   registerDevice('memsic2125', {
     terminals: ['vcc', 'gnd', 'xout', 'yout'],
 
-    init() {
-      return {
-        drives: { xout: { vTh: 0, rTh: 200 }, yout: { vTh: 0, rTh: 200 } },
-        _t0: null,                          // period start
-        _nextEdgeNs: 0n,                    // board substeps to this
-      };
-    },
+    init() { return memsicInitialState(); },
+
+    // A board reset is a new run at t = 0 with the supply rising again: the
+    // PWM period re-anchors at the new power-on. Kept, _t0 (and the wake at
+    // _nextEdgeNs) lay in the future of the rewound clock, the phase went
+    // negative and the duty cycle was wrong until board time caught up.
+    reset(part, state) { Object.assign(state, memsicInitialState()); },
 
     stamp() { /* output drives carry it */ },
 

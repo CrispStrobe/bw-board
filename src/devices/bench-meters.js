@@ -179,6 +179,13 @@ export function registerBenchMeters() {
             };
         },
 
+        // A board reset rewinds the clock to 0; edge times from the old run
+        // all lie within "the last 100 ms" of the new clock, so a steady
+        // level read PULSE after the reset. Start like a fresh probe.
+        reset(part, state) {
+            Object.assign(state, this.init(part));
+        },
+
         stamp(ctx) {
             // The instrument's real trick: the tip is biased MID-RAIL through
             // high impedance (1 MΩ to each rail), so a floating node sits in
