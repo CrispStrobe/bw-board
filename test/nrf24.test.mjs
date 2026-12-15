@@ -33,7 +33,8 @@ function rig(ids) {
     parts.push({ id: 'MCU', kind: 'mcu', params: {}, terminals: mcuTerms });
     board.setNetlist(parts, nets);
     let t = 0n;
-    const tick = () => { t += 2_000n; board.advanceTo(t); };
+    const advance = us => { t += BigInt(us) * 1_000n; board.advanceTo(t); };
+    const tick = () => advance(2);
     const pinName = (i, t2) => `P${i}.${['ce', 'csn', 'sck', 'mosi', 'miso', 'irq'].indexOf(t2)}`;
     const pin = (i, t2, h) => { board.setPin(pinName(i, t2), 'pushpull', h); tick(); };
     ids.forEach((_, i) => {
@@ -59,7 +60,7 @@ function rig(ids) {
         return out;
     };
     const irqLow = (i) => board.readAnalog(pinName(i, 'irq')) < 2.5;
-    return { board, xfer, pin, irqLow };
+    return { board, xfer, pin, irqLow, advance };
 }
 
 const ADDR = [0xce, 0xcc, 0xce, 0xcc, 0xce];
@@ -86,6 +87,7 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x05, 76]);
         r.xfer(0, [0x20 | 0x10, ...ADDR]);              // TX_ADDR
+        r.xfer(0, [0x20 | 0x0a, ...ADDR]);              // RX_ADDR_P0 receives ACK
         r.xfer(0, [0xa0, ...[...'HELLO'].map((c) => c.charCodeAt(0))]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
 
@@ -113,11 +115,59 @@ describe('nRF24L01+', () => {
         r.xfer(0, [0x20 | 0x00, 0x0a]);
         r.xfer(0, [0x20 | 0x05, 76]);
         r.xfer(0, [0x20 | 0x10, ...ADDR]);
+        r.xfer(0, [0x20 | 0x0a, ...ADDR]);
+        r.xfer(0, [0x24, 0x12]);                        // 2 retries spaced by 500 µs
         r.xfer(0, [0xa0, 1, 2, 3, 4, 5]);
         r.pin(0, 'ce', true); r.pin(0, 'ce', false);
         const [strx] = r.xfer(1, [0xff]);
         assert.equal(strx & 0x40, 0, 'nothing arrived across channels');
+        assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0);
+        r.advance(1300);
         const [sttx] = r.xfer(0, [0xff]);
         assert.equal(sttx & 0x10, 0x10, 'auto-ack silence → MAX_RT');
+        assert.equal(r.xfer(0, [0x08, 0])[1], 0x12, 'one loss, two retries');
+        assert.equal(r.xfer(0, [0x17, 0])[1] & 0x10, 0, 'MAX_RT leaves the TX FIFO head');
+        r.xfer(0, [0x25, 76]);
+        assert.equal(r.xfer(0, [0x08, 0])[1], 2, 'writing RF_CH clears the loss counter');
+    });
+
+    it('retries when the matching receiver enables ACK and enqueues the packet only once', () => {
+        const r = rig(['NTX', 'NRX']);
+        r.xfer(1, [0x20, 0x0f]);
+        r.xfer(1, [0x2a, ...ADDR]);
+        r.xfer(1, [0x31, 1]);
+        r.xfer(1, [0x21, 0]);
+        r.pin(1, 'ce', true);
+        r.xfer(0, [0x20, 0x0e]);
+        r.xfer(0, [0x2a, ...ADDR]);
+        r.xfer(0, [0x30, ...ADDR]);
+        r.xfer(0, [0x24, 0x31]);  // a single retry after 1 ms
+        r.xfer(0, [0xa0, 73]);
+        r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0);
+        assert.equal(r.xfer(1, [0x61, 0])[1], 73);
+        r.xfer(1, [0x21, 1]);
+        r.advance(1000);
+        assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0x20);
+        assert.equal(r.xfer(0, [0x08, 0])[1], 1);
+        assert.equal(r.xfer(1, [0x17, 0])[1] & 1, 1, 'retry was acknowledged without another RX entry');
+    });
+
+    it('sends successive FIFO entries without a peer when ACK is disabled', () => {
+        const r = rig(['NTX']);
+        r.xfer(0, [0x20, 0x0e]);
+        r.xfer(0, [0x21, 0]);
+        r.xfer(0, [0xa0, 3]);
+        r.xfer(0, [0xa0, 7]);
+        r.xfer(0, [0xa0, 9]);
+        r.xfer(0, [0xa0, 11]);
+        assert.equal(r.xfer(0, [0x17, 0])[1] & 0x20, 0x20);
+        assert.deepEqual(r.board.getDeviceState('NTX').txFifo.map(packet => packet.bytes), [[3], [7], [9]]);
+        for (let remaining = 2; remaining >= 0; remaining--) {
+            r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+            assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0x20);
+            assert.equal(r.board.getDeviceState('NTX').txFifo.length, remaining);
+            r.xfer(0, [0x27, 0x20]);
+        }
     });
 });

@@ -21,16 +21,15 @@
  * pipe gets the payload, RX_DR, RX_P_NO, and its IRQ pin LOW (active
  * low, honoring the mask bits).
  *
- * Simplified, stated: auto-ack marks TX_DS when at least one receiver
- * accepted and MAX_RT when none did (EN_AA set) — the retry ladder and
- * ack payloads are not modeled; dynamic payloads (FEATURE/DYNPD) are
- * not yet. RF24's canonical begin/openPipe/write/read flow works.
+ * The ideal air path supports empty ACKs and scheduled SETUP_RETR retries.
+ * Delivery is instantaneous within each attempt. ACK payloads, dynamic
+ * payload widths, range, and interference are outside this model.
  *
  * @module
  */
 
 import { registerDevice } from '../devices.js';
-import { joinAir, airSend } from '../air.js';
+import { joinAir, leaveAir, airSend } from '../air.js';
 
 const R_OUT = 50;
 const R_OFF = 1e9;
@@ -43,16 +42,18 @@ const R_OFF = 1e9;
 
 const REG = {
     CONFIG: 0x00, EN_AA: 0x01, EN_RXADDR: 0x02, SETUP_AW: 0x03,
-    SETUP_RETR: 0x04, RF_CH: 0x05, RF_SETUP: 0x06, STATUS: 0x07,
+    SETUP_RETR: 0x04, RF_CH: 0x05, RF_SETUP: 0x06, STATUS: 0x07, OBSERVE_TX: 0x08,
     RX_ADDR_P0: 0x0a, TX_ADDR: 0x10, RX_PW_P0: 0x11, FIFO_STATUS: 0x17,
 };
+const ACK_WAIT_NS = 250_000n;
+const receivedPayloads = new WeakMap();
 
 export function registerNrf24() {
 
     registerDevice('nrf24l01', {
         terminals: ['vcc', 'gnd', 'ce', 'csn', 'sck', 'mosi', 'miso', 'irq'],
 
-        init(part) {
+        init() {
             const state = {
                 drives: {
                     miso: { vTh: 0, rTh: R_OFF },
@@ -70,12 +71,17 @@ export function registerNrf24() {
                 _cmd: null, _byteIdx: 0, _inByte: 0, _bit: 0,
                 _outByte: 0, _multi: [],
                 _ch: null, _member: null,
+                _wakeNs: null, _retry: null, _retries: 0, _lost: 0,
             };
-            joinChannel(part, state);
+            joinChannel(state);
             return state;
         },
 
-        update(part, state, read, tNs) {
+        reset(_part, state) {
+            cancelRetry(state);
+        },
+
+        update(_part, state, read, tNs) {
             const vcc = read('vcc') || 5.0;
             const th = vcc * 0.5;
             const csn = read('csn') > th;
@@ -84,9 +90,12 @@ export function registerNrf24() {
             let changed = false;
 
             // Channel follows RF_CH live: retunes move the member.
-            if (state._ch !== state.regs[REG.RF_CH]) joinChannel(part, state);
+            if (state._ch !== state.regs[REG.RF_CH]) joinChannel(state);
 
             if (csn && !state._csn) {                   // transaction end
+                if (state._cmd === 0xa0 && state._multi.length && state.txFifo.length < 3) {
+                    state.txFifo.push({bytes: state._multi});
+                }
                 state._cmd = null;
                 state.drives.miso = { vTh: 0, rTh: R_OFF };
                 changed = true;
@@ -118,10 +127,24 @@ export function registerNrf24() {
             state._csn = csn; state._sck = sck;
 
             // CE rising in TX mode transmits the FIFO head.
-            if (ce && !state._ce) {
+            if (state._retry && tNs >= state._wakeNs) {
+                if (state._retries === state._retry.limit) {
+                    state._lost = Math.min(15, state._lost + 1);
+                    state._stFlags = (state._stFlags || 0) | 0x10;
+                    cancelRetry(state);
+                } else {
+                    state._retries++;
+                    transmit(state, tNs);
+                }
+                changed = true;
+            }
+            if (ce && !state._ce && !state._retry && !(status(state) & 0x10)) {
                 const cfg = state.regs[REG.CONFIG];
-                if ((cfg & 0x02) && !(cfg & 0x01) && state.txFifo.length) {
-                    transmit(part, state);
+                if ((cfg & 0x03) === 0x02 && state.txFifo.length) {
+                    const setup = state.regs[REG.SETUP_RETR];
+                    state._retries = 0;
+                    state._retry = {limit: setup & 15, delayNs: BigInt((setup >> 4) + 1) * ACK_WAIT_NS};
+                    transmit(state, tNs);
                     changed = true;
                 }
             }
@@ -149,7 +172,7 @@ export function registerNrf24() {
                 } else if (b === 0x61) {                // R_RX_PAYLOAD
                     const pkt = state.rxFifo[0];
                     state._outByte = pkt ? (pkt.bytes[0] ?? 0) : 0;
-                } else if (b === 0xe1) { state.txFifo = []; state._outByte = 0; }
+                } else if (b === 0xe1) { state.txFifo = []; cancelRetry(state); state._outByte = 0; }
                 else if (b === 0xe2) { state.rxFifo = []; state._outByte = 0; }
                 else state._outByte = 0;
                 return;
@@ -162,9 +185,7 @@ export function registerNrf24() {
             } else if ((cmd & 0xe0) === 0x00) {         // R_REGISTER continues
                 state._outByte = readReg(state, cmd & 0x1f, state._byteIdx);
             } else if (cmd === 0xa0) {                  // W_TX_PAYLOAD
-                state._multi.push(b);
-                if (state.txFifo.length === 0) state.txFifo.push({ bytes: [] });
-                state.txFifo[state.txFifo.length - 1].bytes = [...state._multi];
+                if (state._multi.length < 32) state._multi.push(b);
                 state._outByte = 0;
             } else if (cmd === 0x61) {                  // R_RX_PAYLOAD continues
                 const pkt = state.rxFifo[0];
@@ -173,12 +194,8 @@ export function registerNrf24() {
                 // remove when the last expected byte has shifted out.
                 if (pkt) {
                     const width = state.regs[REG.RX_PW_P0 + pkt.pipe] || pkt.bytes.length;
-                    if (state._byteIdx >= width) {
-                        state.rxFifo.shift();
-                        if (!state.rxFifo.length) {
-                            // RX_DR remains until written clear — datasheet.
-                        }
-                    }
+                    // RX_DR remains until written clear.
+                    if (state._byteIdx >= width) state.rxFifo.shift();
                 }
             }
         },
@@ -207,6 +224,7 @@ function status(state) {
 
 function readReg(state, reg, idx) {
     if (reg === REG.STATUS) return status(state);
+    if (reg === REG.OBSERVE_TX) return (state._lost << 4) | state._retries;
     if (reg === REG.RX_ADDR_P0) return state.addrs.p0[idx] ?? 0;
     if (reg === REG.RX_ADDR_P0 + 1) return state.addrs.p1[idx] ?? 0;
     if (reg >= REG.RX_ADDR_P0 + 2 && reg <= REG.RX_ADDR_P0 + 5) {
@@ -231,10 +249,17 @@ function writeReg(state, reg, idx, b) {
         state.addrs[`p${reg - REG.RX_ADDR_P0}`] = b; return;
     }
     if (reg === REG.TX_ADDR) { if (idx < 5) state.addrs.tx[idx] = b; return; }
-    if (idx === 0 && reg < 0x18) state.regs[reg] = b;
+    if (idx !== 0 || reg >= 0x18 || reg === REG.OBSERVE_TX) return;
+    if (reg === REG.RF_CH) {
+        state._lost = 0;
+        if (state.regs[reg] !== b) cancelRetry(state);
+    }
+    if (reg === REG.CONFIG && (b & 0x03) !== 0x02) cancelRetry(state);
+    state.regs[reg] = b;
 }
 
-function joinChannel(part, state) {
+function joinChannel(state) {
+    if (state._member) leaveAir(state._member);
     state._ch = state.regs[REG.RF_CH];
     state._member = joinAir(`nrf24:${state._ch}`, {
         state,
@@ -257,25 +282,33 @@ function receive(state, pkt) {
         if (!(en & (1 << pipe))) continue;
         const a = pipeAddr(state, pipe);
         if (a.join(',') !== pkt.to.join(',')) continue;
-        if (state.rxFifo.length < 3) {
+        if (!pkt.received.has(state) && state.rxFifo.length < 3) {
             state.rxFifo.push({ pipe, bytes: pkt.bytes });
             state._stFlags = (state._stFlags || 0) | 0x40;      // RX_DR
+            pkt.received.add(state);
         }
-        pkt.accepted = true;
+        if (pkt.received.has(state) && (state.regs[REG.EN_AA] & (1 << pipe))) pkt.acknowledged = true;
         return;
     }
 }
 
-function transmit(part, state) {
-    const payload = state.txFifo.shift();
-    const pkt = { to: [...state.addrs.tx], bytes: payload.bytes, accepted: false };
+function cancelRetry(state) {
+    state._retry = null;
+    state._wakeNs = null;
+}
+
+function transmit(state, now) {
+    const payload = state.txFifo[0];
+    if (!receivedPayloads.has(payload)) receivedPayloads.set(payload, new WeakSet());
+    const pkt = {to: state.addrs.tx, bytes: payload.bytes, received: receivedPayloads.get(payload), acknowledged: false};
     airSend(state._member, pkt);
-    if (pkt.accepted) {
-        state._stFlags = (state._stFlags || 0) | 0x20;          // TX_DS
-    } else if (state.regs[REG.EN_AA]) {
-        state._stFlags = (state._stFlags || 0) | 0x10;          // MAX_RT
-    } else {
+    const expectsAck = state.regs[REG.EN_AA] & 1;
+    if (!expectsAck || (pkt.acknowledged && state.addrs.p0.join(',') === pkt.to.join(','))) {
+        state.txFifo.shift();
         state._stFlags = (state._stFlags || 0) | 0x20;
+        cancelRetry(state);
+    } else {
+        state._wakeNs = now + (state._retries < state._retry.limit ? state._retry.delayNs : ACK_WAIT_NS);
     }
 }
 
