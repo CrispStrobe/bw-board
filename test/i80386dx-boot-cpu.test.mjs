@@ -2842,3 +2842,176 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1503, 1], [0x503, 1], [0x504, 3]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM propagates the batch file offset across split words`, () => {
+        const f = fixture({netBackend, phaseBudget: 1200, program: assembleRaw(`
+            mov bx,0500h
+            mov ax,0ffffh
+            mov [0503h],ax
+            mov ax,3
+            mov [0507h],ax
+            add word ptr [bx+3],1
+            adc word ptr [bx+7],0
+            jc failed
+            mov dx,2
+            adc [bx+7],dx
+            mov di,bx
+            mov si,[di]
+            mov ax,1
+            mov [0500h],ax
+            add si,[0500h]
+            cmp si,1
+            jne failed
+            mov al,87h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x87]);
+        assert.deepEqual([0x503, 0x504, 0x507, 0x508].map(f.readRam), [0, 0, 6, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x503, 1], [0x504, 1], [0x507, 1], [0x508, 1],
+                [0x507, 1], [0x508, 1], [0x500, 2], [0x500, 2]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM parses batch path bytes using word displacements and SS locals`, () => {
+        const f = fixture({netBackend, phaseBudget: 1450, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0605h
+            mov word ptr [bp-102h],5c3ah
+            mov al,41h
+            mov [bp-103h],al
+            cmp byte ptr [bp-103h],41h
+            jne failed
+            lea dx,[bp-103h]
+            cmp dx,0502h
+            jne failed
+            mov dx,[bp-102h]
+            cmp dx,5c3ah
+            jne failed
+            mov ax,0
+            mov [0503h],ax
+            mov [0507h],ax
+            mov ax,0241h
+            mov [0505h],ax
+            mov [0605h],ax
+            mov si,0400h
+            mov al,[si+0105h]
+            cmp al,41h
+            jne failed
+            cmp byte ptr [si+0103h],0
+            jne failed
+            test byte ptr [si+0106h],2
+            jz failed
+            mov di,0401h
+            lea bx,[di+0100h]
+            cmp byte ptr [bx+0104h],41h
+            jne failed
+            test byte ptr [bx+0105h],2
+            jz failed
+            mov al,88h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x88]);
+        assert.deepEqual([0x1502, 0x1503, 0x1504].map(f.readRam), [0x41, 0x3a, 0x5c]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x1502, 1], [0x1503, 1], [0x1504, 1],
+                [0x505, 1], [0x503, 1], [0x506, 1], [0x605, 1], [0x606, 1]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM calls an indexed command handler and leaves its split return frame intact`, () => {
+        const f = fixture({netBackend, phaseBudget: 1200, program: assembleRaw(`
+            mov di,0500h
+            db 0b8h
+            dw handler
+            mov [0503h],ax
+            mov sp,0705h
+            call word ptr [di+3]
+            jnc failed
+            mov cx,3
+            mov al,42h
+            mov si,0
+        search:
+            inc si
+            cmp al,42h
+            loopne search
+            cmp cx,2
+            jne failed
+            mov bx,0507h
+            mov [di],si
+            mov [bx],bx
+            cmp bx,[bx]
+            jne failed
+            mov al,89h
+            out 80h,al
+            hlt
+        handler:
+            stc
+            ret
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x89]);
+        assert.deepEqual([0x500, 0x501].map(f.readRam), [1, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x503, 1], [0x504, 1], [0x703, 1], [0x704, 1], [0x507, 1], [0x508, 1]
+            ]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM tests a register after loading through ES`, () => {
+        const f = fixture({netBackend, phaseBudget: 850, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov ax,0
+            mov es:[0511h],ax
+            mov ax,es:[0511h]
+            db 26h,85h,0c0h      ; ES prefix on TEST AX, AX
+            jnz failed
+            mov ax,08000h
+            mov es:[0511h],ax
+            mov ax,es:[0511h]
+            stc
+            db 26h,85h,0c0h
+            jnc finished
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        finished:
+            jz failed
+            lahf
+            mov al,ah
+            test al,80h
+            jz failed
+            mov al,8ah
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8a]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1511, 2], [0x1511, 2]]);
+    });
+}

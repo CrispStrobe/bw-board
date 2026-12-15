@@ -1435,3 +1435,27 @@ with the leading-zero `ADD AL, DL` encoding.
 This replay ran for 131,072 phases without a circuit fault, retiring
 11,961 instructions and handling 141 software interrupts. Booting
 from reset to an interactive prompt remains unverified.
+
+## FreeCOM startup batch file
+
+The wired phase adapter now admits the file offsets, path fields and
+command table accesses traced during startup batch processing.
+FreeCOM explicitly prefixes a register-only `TEST AX, AX` with ES.
+The adapter fetches the complete instruction and executes it without
+an operand bus cycle. Both solvers cover the flags, split offset
+updates and indirect handler return frame.
+
+A replay of the DOS request to open `A:\FDAUTO.BAT` on the original
+FreeDOS 1.4 floppy reproduced an unsupported file-offset increment.
+A later checkpoint at `06B3:A429` replayed the actual INT 13h read.
+The wired floppy controller and DMA transferred all 512 bytes of
+image sector 124 to physical SRAM address `3BC8h`. The transferred
+bytes matched the image, including the opening `@echo off` line,
+and the starting checkpoint did not contain that sector at the
+destination.
+
+Starting from FreeCOM's prefixed register test at `1118:3025` also
+reached the same sector through the wired controller and DMA. The
+compiled board ran 196,608 phases without a circuit fault, retiring
+19,326 instructions with the 512-byte block still present in SRAM.
+A full run from reset to an interactive prompt remains unverified.

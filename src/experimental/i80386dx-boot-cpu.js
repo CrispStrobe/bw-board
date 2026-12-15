@@ -147,7 +147,7 @@ const FORMS = new Map([
     [0x41, {length: 1}], // INC CX
     [0x84d2, {length: 2}], // TEST DL, DL
     [0x09c8, {length: 2}], // OR AX, CX
-    [0x85c0, {length: 2}], // TEST AX, AX
+    [0x85c0, {length: 2, allowSegmentOverride: true}], // TEST AX, AX
     [0x8d4c, {length: 3}], // LEA CX, [SI+disp8]
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc1, {length: 2}], // MOV CX, ES
@@ -856,6 +856,50 @@ const FORMS = new Map([
     [0x8b1d, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV BX, [DI]
     [0x8b05, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV AX, [DI]
     [0x2907, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx', writeBack: true}], // SUB [BX], AX
+    // FreeCOM batch file input, path parsing and command lookup.
+    [0x8347, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // ADD word [BX+disp8], imm8
+    [0x8357, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // ADC word [BX+disp8], imm8
+    [0x0336, {length: 4, kind: 'memory-read', width: 2}], // ADD SI, [disp16]
+    [0x1157, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // ADC [BX+disp8], DX
+    [0x8b35, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV SI, [DI]
+    [0x8a25, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV AH, [DI]
+    [0x8d96, {length: 4}], // LEA DX, [BP+disp16]
+    [0x80be, {length: 5, kind: 'memory-read', width: 1, bpDisplacement: 2}], // CMP byte [BP+disp16], imm8
+    [0x8d9d, {length: 4}], // LEA BX, [DI+disp16]
+    [0x80bf, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // CMP byte [BX+disp16], imm8
+    [0x29d3, {length: 2}], // SUB BX, DX
+    [0x80bc, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 2}], // CMP byte [SI+disp16], imm8
+    [0xf687, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // TEST byte [BX+disp16], imm8
+    [0x8a84, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 2}], // MOV AL, [SI+disp16]
+    [0x83d8, {length: 3}], // SBB AX, imm8
+    [0x2bf9, {length: 2}], // SUB DI, CX
+    [0x833d, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di'}], // CMP word [DI], imm8
+    [0xff55, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1, stack: 'push'}], // CALL [DI+disp8]
+    [0xf684, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 2}], // TEST byte [SI+disp16], imm8
+    [0x01ce, {length: 2}], // ADD SI, CX
+    [0x8935, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'di'}], // MOV [DI], SI
+    [0x3b1f, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx'}], // CMP BX, [BX]
+    [0x291e, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // SUB [disp16], BX
+    [0xc786, {length: 6, kind: 'memory-write', width: 2, bpDisplacement: 2}], // MOV word [BP+disp16], imm16
+    [0x8dbe, {length: 4}], // LEA DI, [BP+disp16]
+    [0x8886, {length: 4, kind: 'memory-write', width: 1, bpDisplacement: 2}], // MOV [BP+disp16], AL
+    [0xe0, {length: 2}], // LOOPNE rel8
+    [0x83cf, {length: 3}], // OR DI, imm8
+    [0x893c, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'si'}], // MOV [SI], DI
+    [0x80c9, {length: 3}], // OR CL, imm8
+    [0x01d7, {length: 2}], // ADD DI, DX
+    [0x890d, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'di'}], // MOV [DI], CX
+    [0x81c2, {length: 4}], // ADD DX, imm16
+    [0x8b96, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2}], // MOV DX, [BP+disp16]
+    [0x891d, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'di'}], // MOV [DI], BX
+    [0x31ce, {length: 2}], // XOR SI, CX
+    [0xd1e2, {length: 2}], // SHL DX, 1
+    [0x29f1, {length: 2}], // SUB CX, SI
+    [0x8b86, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2}], // MOV AX, [BP+disp16]
+    [0x8a0c, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'si'}], // MOV CL, [SI]
+    [0x337e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // XOR DI, [BP+disp8]
+    [0x2b16, {length: 4, kind: 'memory-read', width: 2}], // SUB DX, [disp16]
+    [0xd1fa, {length: 2}], // SAR DX, 1
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1159,7 +1203,7 @@ export class I80386DXBootCPU {
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
         const form = FORMS.get(this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode);
-        if (!form || (override !== null && !form.kind)) {
+        if (!form || (override !== null && !form.kind && !form.allowSegmentOverride)) {
             const prefix = override === null ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);

@@ -1,3 +1,12 @@
+## Wired 386DX FreeCOM startup batch file — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-autoexec`. Base: `8a789ec6`.
+The wired CPU now handles the first FreeCOM batch file offset updates
+and the redundant segment prefix on its register test. A staged
+replay reads the first `FDAUTO.BAT` sector through the floppy
+controller and DMA. Both solvers cover split offsets and the
+batch command table's indirect call.
+
 ## Wired 386DX FreeCOM version banner — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-resource-load`. Base: `2eb8f954`.
