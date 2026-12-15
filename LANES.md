@@ -1,3 +1,13 @@
+## Standalone functional 386 browser player — CLAIMED, 2026-12-15
+
+Owner: Codex. Base: `21717f13`. Scope: add a static browser player
+to the existing independent 386 package, with local media, screen and
+keyboard, serial output, floppy download and bounded Worker controls.
+Own `packages/pc-emulator/`, its pack script, the shared Worker
+session's keyboard queue and its regression test, and installed browser
+qualification. App code and pins, worker protocol, firmware and CPU
+semantics stay outside this lane.
+
 ## Independent functional 386 PC package — DONE, 2026-12-15
 
 Owner: Codex. Base: `76bc444c`. Scope: package the existing functional
