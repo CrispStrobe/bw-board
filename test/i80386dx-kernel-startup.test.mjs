@@ -262,7 +262,7 @@ for (const netBackend of ['reference', 'compiled']) {
             mov ax,5000h
             mov bx,1234h
             int 21h
-            mov ax,[0700h]
+            mov ax,[0500h]
             cmp ax,1234h
             jne failed
             mov al,0dbh
@@ -279,7 +279,7 @@ for (const netBackend of ['reference', 'compiled']) {
             pop ax
             iret
         dosHandler:
-            db 89h,1eh,00h,07h    ; MOV [0700h], BX
+            db 89h,1eh,00h,05h    ; MOV [0500h], BX
             iret
         `, {com1: true});
         const result = board.runPhases(24000);
