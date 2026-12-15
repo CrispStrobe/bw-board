@@ -846,6 +846,16 @@ const FORMS = new Map([
     [0x19c9, {length: 2}], // SBB CX, CX
     [0x0946, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // OR [BP+disp8], AX
     [0xff4c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // DEC word [SI+disp8]
+    // DOS buffered console output and column tracking.
+    [ZERO_OPCODE_TAG | 0x00d0, {length: 2}], // ADD AL, DL
+    [0xc41c, {length: 2, kind: 'memory-read', width: 4, indexRegister: 'si'}], // LES BX, [SI]
+    [0x8866, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], AH
+    [0xfe46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // INC byte [BP+disp8]
+    [0xfe4e, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // DEC byte [BP+disp8]
+    [0x2b1e, {length: 4, kind: 'memory-read', width: 2}], // SUB BX, [disp16]
+    [0x8b1d, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV BX, [DI]
+    [0x8b05, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'di'}], // MOV AX, [DI]
+    [0x2907, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx', writeBack: true}], // SUB [BX], AX
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -947,12 +957,24 @@ export class I80386DXBootCPU {
         return part;
     }
 
-    snapshot() {
-        return {...this.#visibleState, status: this.#status,
-            ...(this.#hasNMI ? {nmiPending: this.#nmiPending || this.#frame?.nmi === true} : {})};
+    get nmiPending() { return this.#nmiPending || this.#frame?.nmi === true; }
+
+    get haltedWithoutWake() {
+        return this.#status === 'halted' && !this.nmiPending &&
+            !(this.#interrupts && (this.#visibleState.eflags & 0x200));
     }
 
-    beginPhase(read) {
+    atExecutionAddress(cs, eip) {
+        return this.#status === 'running' && this.#bus.canSubmit &&
+            this.#atInstructionBoundary() && this.#visibleState.cs === cs && this.#visibleState.eip === eip;
+    }
+
+    snapshot() {
+        return {...this.#visibleState, status: this.#status,
+            ...(this.#hasNMI ? {nmiPending: this.nmiPending} : {})};
+    }
+
+    beginPhase(read, packed = false) {
         try {
             const reset = read('reset') === 1;
             if (reset) this.#reset();
@@ -970,7 +992,7 @@ export class I80386DXBootCPU {
                 if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
                 else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
-            return this.#bus.beginPhase(read);
+            return this.#bus.beginPhase(read, packed);
         } catch (error) {
             this.#status = 'faulted';
             throw error;

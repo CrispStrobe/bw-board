@@ -130,7 +130,7 @@ for (const [name, sramBytes, segment, offset] of [
     ['would address page two on a 128 KiB board', 0x20000, 0x2000, 0],
     ['would address page four on a 256 KiB board', 0x40000, 0x3fff, 0x10],
     ['would exceed one MiB without wrapping into low SRAM', 0x40000, 0xffff, 0x9000],
-    ['would alias into reserved page-zero SRAM', 0x40000, 0x0700, 0x0fff]
+    ['would start on the final BIOS-reserved byte', 0x40000, 0x0030, 0x0251]
 ]) {
     test(`compiled: BIOS rejects a read that ${name} before the FDC seek`, () => {
         const {board, floppyImage, result} = boot('compiled', {sramBytes, segment, offset, source: readOne});

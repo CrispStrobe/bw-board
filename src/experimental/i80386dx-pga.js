@@ -65,15 +65,22 @@ export class I80386DXPGA {
         };
     }
 
+    get nmiPending() { return this.#cpu.nmiPending; }
+
+    get haltedWithoutWake() { return this.#cpu.haltedWithoutWake; }
+
+    atExecutionAddress(cs, eip) { return this.#cpu.atExecutionAddress(cs, eip); }
+
     snapshot() {
         return this.#cpu.snapshot();
     }
 
-    beginPhase(read) {
+    beginPhase(read, packed = false) {
         this.#checkPins(read);
-        const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)));
-        return Object.fromEntries(Object.entries(drive)
+        const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)), packed);
+        const pins = Object.fromEntries(Object.entries(packed ? drive.controls : drive)
             .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
+        return packed ? {...drive, controls: pins} : pins;
     }
 
     endPhase(read) {

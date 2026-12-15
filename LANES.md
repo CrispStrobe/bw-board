@@ -1,3 +1,11 @@
+## Wired 386DX FreeCOM version banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-resource-load`. Base: `2eb8f954`.
+Staged replays cover resource-table traversal and the DOS console
+handoff. The compiled board prints the FreeCOM version line over
+wired COM1. This branch also integrates packed phase batches and
+the functional PC worker.
+
 ## Wired 386DX FreeCOM console and resource startup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-console-startup`. Base: `46f0ac40`.

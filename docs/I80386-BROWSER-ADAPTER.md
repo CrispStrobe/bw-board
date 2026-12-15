@@ -56,3 +56,42 @@ DOSBox configs are handled declaratively by `parseDosboxConfig()` and
 browser never executes `autoexec` commands. Primary HDD `imgmount 2` is
 resolved as drive C; `boot -l c` selects that drive rather than naming another
 image. Conflicting mounts for the same drive are refused.
+
+## Persistent functional PC worker
+
+The opt-in `bw-board/i80386-worker.js` entry owns a functional 386
+machine in one module worker. The caller supplies structured-cloneable
+adapter options and may supply the standard media slot bytes. The
+worker keeps CPU, RAM, ATA/floppy, and video device state between slices.
+
+```js
+import {createI80386Worker} from 'bw-board/i80386-worker.js';
+
+const pc = await createI80386Worker({
+  profile: 'freedos-vga',
+  media: {bios, 'vga-rom': vgaRom, floppy}
+});
+try {
+  await pc.resume();
+  const update = await pc.advance(5_000_000);
+  // update.registers and update.status describe this slice's stop point.
+  // update.frame is present on the first video read and when video changes.
+  await pc.pause();
+} finally {
+  pc.close();
+}
+```
+
+Await one command before sending another. Each advance is capped at
+10 ms of simulated time, which is independent of host wall time.
+Keyboard and serial inputs, code breakpoints, and reset run between
+slices. RAM stays in the worker and passive debugger reads are capped
+at 4 KiB per request. A reply can include up to 4 KiB of new serial
+output plus a count of any bytes dropped. Pass `{video: false}` to
+skip video work for a slice.
+
+This is a forward-execution API. Existing consumers of
+`createDebugTarget` keep their synchronous API until they opt in.
+The worker uses the same interpreter and optional native-block
+dispatcher as the direct functional target. The wired breadboard
+continues to use its phase-level solver.

@@ -803,7 +803,10 @@ export function createI80386DXMemoryBoard({
     const chips = [...memories.values()];
     const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
     const settleMemory = () => settleBusMemories(circuit, chips, 8, memoryPins);
-    const readCPUTerminal = pin => circuit.require('cpu', pin);
+    const cpuPins = compiled ? circuit.bind('cpu') : null;
+    const driveAddress = cpuPins?.vectorDriver(ADDRESS.map(cpuTerminal));
+    const driveData = cpuPins?.vectorDriver(DATA.map(cpuTerminal));
+    const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
     const readControl = pin => circuit.require('control', pin);
     const readDMA = pin => circuit.require('dma', pin);
@@ -1040,7 +1043,12 @@ export function createI80386DXMemoryBoard({
                 circuit.drive('dma_secondary', {hold_out: cascadeLines.hold});
                 circuit.settle();
             }
-            circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
+            if (cpuPins) {
+                const {address, data, controls} = cpu.beginPhase(readCPUTerminal, true);
+                driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+                driveData(data ?? 0, data === null ? 0xffffffff : 0);
+                cpuPins.drive(controls);
+            } else circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
             if (cascade) {
                 const granted = cascadeLines.hold && circuit.require('dma_secondary', 'hlda');
@@ -1202,6 +1210,15 @@ export function createI80386DXMemoryBoard({
         };
     }
 
+    function canStopAtHalt() {
+        return cpu.haltedWithoutWake && !dmaJob && !isaDMA?.requesting &&
+            !cascade?.requesting && !(dma && busHeld);
+    }
+
+    function checkBudget(budget) {
+        if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
+    }
+
     return {
         stepPhase,
         snapshot,
@@ -1248,14 +1265,36 @@ export function createI80386DXMemoryBoard({
             return {parts: describeParts(), wires: editedWires.map(link => ({...link}))};
         },
         runPhases(budget) {
-            if (!Number.isSafeInteger(budget) || budget < 1) throw new RangeError('positive phase budget required');
-            for (let i = 0; i < budget; i++) {
-                const state = cpu.snapshot();
-                if (state.status === 'halted' && !dmaJob && !isaDMA?.requesting && !cascade?.requesting && !(dma && busHeld) &&
-                    !state.nmiPending && !(interrupts && (state.eflags & 0x200))) break;
-                stepPhase();
-            }
+            checkBudget(budget);
+            for (let i = 0; i < budget && !canStopAtHalt(); i++) stepPhase();
             return snapshot();
+        },
+        runUntilEvent(budget, {stopOnBus = true, breakpoint, inputs} = {}) {
+            checkBudget(budget);
+            if (breakpoint && ![breakpoint.cs, breakpoint.eip].every(
+                value => Number.isInteger(value) && value >= 0 && value <= 0xffff)) {
+                throw new RangeError('breakpoint requires 16-bit CS and IP');
+            }
+            const atBreakpoint = () => breakpoint && cpu.atExecutionAddress(breakpoint.cs, breakpoint.eip);
+            let reason = 'budget', transfer = null;
+            for (let i = 0; i < budget; i++) {
+                if (atBreakpoint()) { reason = 'breakpoint'; break; }
+                if (!inputs && canStopAtHalt()) { reason = 'halted'; break; }
+                const held = busHeld, irq = previousIRQ, int = picLevel;
+                const pendingNMI = nmi && cpu.nmiPending;
+                const completed = stepPhase(inputs);
+                if (held !== busHeld || completed?.master === 'dma') reason = 'dma';
+                else if (irq !== previousIRQ || int !== picLevel || (nmi && pendingNMI !== cpu.nmiPending) ||
+                    completed?.kind === 'interrupt-acknowledge') reason = 'irq';
+                else if (completed && stopOnBus) reason = 'bus';
+                else if (atBreakpoint()) reason = 'breakpoint';
+                else if (!inputs && canStopAtHalt()) reason = 'halted';
+                if (reason !== 'budget') {
+                    transfer = completed;
+                    break;
+                }
+            }
+            return {reason, transfer, state: snapshot()};
         },
         inspectMemory(id) {
             const chip = memories.get(id);

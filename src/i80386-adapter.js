@@ -167,7 +167,10 @@ export function createI80386Adapter(opts = {}) {
     ataIntersectorDelayCycles: opts.ataIntersectorDelayCycles,
     ataImmediateWriteDrq: immediateWriteDrq,
     onInterrupt: opts.onInterrupt, onPortAccess: opts.onPortAccess,
-    onSerial: xv6 ? byte => serialListener?.(byte) : undefined,
+    onSerial: xv6 || opts.onSerial ? (byte, tMs) => {
+      serialListener?.(byte);
+      opts.onSerial?.(byte, tMs);
+    } : undefined,
   });
   const filesystemBytes = xv6 ? filesystem.length : 0;
   let board = null;

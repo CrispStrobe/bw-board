@@ -1387,3 +1387,51 @@ phases without a circuit fault, retiring 33,590 instructions and
 handling 115 software interrupts. Both runs ended before the shell
 produced serial output. Booting from reset to an interactive prompt
 remains unverified.
+
+## Event-bounded phase batches
+
+The compiled board binds the CPU's 30 address and 32 data lines once.
+It drives packed vectors through those same wired nets. Disconnected
+pins, READY# waits, DMA ownership, and SRAM/ROM data still pass through
+electrical resolution. The reference solver retains its pin map.
+
+`runPhases(budget)` keeps its existing return shape and avoids taking
+CPU snapshots in its inner loop. `runUntilEvent(budget, options)` returns
+`{reason, transfer, state}` after a READY# transfer, sampled PIC or NMI
+change, interrupt acknowledge, DMA ownership change or transfer, requested
+real-mode breakpoint, idle halt, or phase-budget exhaustion. Set
+`stopOnBus: false` to continue through ordinary bus beats. An optional
+`inputs` object holds the chosen external input levels for the whole
+batch. While those levels are supplied, a halted CPU keeps sampling
+them. The breakpoint is a `{cs, eip}` pair at an instruction boundary.
+Use `stepPhase` to change inputs or inspect signals at every phase.
+
+Both methods still evaluate every physical phase they advance. The
+regression test compares the compiled batch's completed bus receipts,
+PIC/DMA state, and RAM against a reference board stepped one phase at a
+time.
+
+With 640 KiB of SRAM, the PGA model and compiled nets, three paired runs
+of 512 unaligned `REP STOSW` stores took a median 1.55 s of host CPU on
+`46f0ac40` and 1.10 s with packed pins and the snapshot-free phase loop.
+Each run took 7,250 phases and produced the same final state and RAM
+contents. This measures the wired loop over the same ROM on the same Mac.
+
+## FreeCOM resource tables and serial banner
+
+A checkpoint from the original FreeDOS 1.4 floppy at `1118:78F3`
+previously stopped on the first resource-flag test. With the new
+instruction forms, the compiled board ran 327,680 phases without a
+circuit fault and retired 30,496 instructions. The reference and
+compiled solvers both verify the header reads, split table updates
+and stream offsets.
+
+A separate checkpoint at `0070:01E8`, the guest INT 29h entry for
+the banner's first printable character, emitted the complete
+`FreeCom version 0.86 - WATCOMC - XMS_Swap` line and build timestamp
+through the wired UART, followed by CR and LF. The DOS output loop
+uses byte-sized writes to its stack frame and tracks its output column
+with the leading-zero `ADD AL, DL` encoding.
+This replay ran for 131,072 phases without a circuit fault, retiring
+11,961 instructions and handling 141 software interrupts. Booting
+from reset to an interactive prompt remains unverified.

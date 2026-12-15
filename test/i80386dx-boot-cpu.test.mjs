@@ -2774,6 +2774,14 @@ for (const netBackend of ['reference', 'compiled']) {
             jne failed
             cmp cx,0ffffh
             jne failed
+            mov di,0503h
+            mov bx,[di]
+            sub bx,[0503h]
+            jnz failed
+            mov ax,[di]
+            mov bx,di
+            db 29h,07h          ; SUB [BX], AX
+            jnz failed
             mov al,85h
             out 80h,al
             hlt
@@ -2784,6 +2792,53 @@ for (const netBackend of ['reference', 'compiled']) {
         `, 0x100)});
         f.run();
         assert.deepEqual(f.output, [0x85]);
-        assert.deepEqual([0x503, 0x504].map(f.readRam), [3, 0]);
+        assert.deepEqual([0x503, 0x504].map(f.readRam), [0, 0]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS buffered output updates its byte count and advances the column`, () => {
+        const f = fixture({netBackend, phaseBudget: 1250, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0505h
+            mov ax,5affh
+            mov [bp-2],ax
+            stc
+            inc byte ptr [bp-2]
+            jnz failed
+            jnc failed
+            dec byte ptr [bp-2]
+            jnc failed
+            mov ax,3c01h
+            mov dx,2
+            db 00h,0d0h         ; ADD AL, DL
+            cmp ax,3c03h
+            jne failed
+            mov [bp-2],ah
+            mov ax,0701h
+            mov [0503h],ax
+            mov ax,0200h
+            mov [0505h],ax
+            mov si,0503h
+            les bx,[si]
+            cmp bx,0701h
+            jne failed
+            mov ax,es
+            cmp ax,0200h
+            jne failed
+            mov al,86h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x86]);
+        assert.deepEqual([0x1503, 0x1504].map(f.readRam), [0x3c, 0x5a]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1503, 1], [0x503, 1], [0x504, 3]]);
     });
 }
