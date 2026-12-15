@@ -5,13 +5,12 @@ const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const INPUTS = ['reset', 'ready_n', 'bs16_n'];
 const OUTPUTS = [...ADDRESS, ...DATA, ...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
-const HELD_PINS = Object.freeze({...Object.fromEntries(OUTPUTS.map(pin => [pin, 'Z'])), hlda: 1});
+const CONTROL = [...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
+const HELD_CONTROL = Object.freeze({...Object.fromEntries(CONTROL.map(pin => [pin, 'Z'])), hlda: 1});
+const RELEASED_ADDRESS = Object.freeze(Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])));
 const RELEASED_DATA = Object.freeze(Object.fromEntries(DATA.map(pin => [pin, 'Z'])));
-const IDLE = Object.freeze({
-    ...Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])),
-    ...RELEASED_DATA,
-    ...Object.fromEntries(ENABLE.map(pin => [pin, 1])),
-    ads_n: 1, w_r: 0, m_io: 0, d_c: 0
+const IDLE_CONTROL = Object.freeze({
+    ...Object.fromEntries(ENABLE.map(pin => [pin, 1])), ads_n: 1, w_r: 0, m_io: 0, d_c: 0
 });
 const INTERRUPT_ACKNOWLEDGE = 'interrupt-acknowledge';
 const INTERRUPT_GAP_STATES = 4;
@@ -53,7 +52,7 @@ export class I80386DXBus {
     #phase = 1;
     #open = false;
     #cycle = null;
-    #writeHold = RELEASED_DATA;
+    #writeHold = null;
     #interruptBeat = 0;
     #interruptGap = 0;
     #holdEnabled;
@@ -111,17 +110,16 @@ export class I80386DXBus {
         this.#cycle = {
             kind, address, width, lane, write, word, waits: 0, secondBeat: false, lowerWord: 0,
             pins: {
-                ...bitDrives(ADDRESS, address >>> 2),
                 ...bitDrives(ENABLE, ~enables),
                 w_r: write, m_io: memory, d_c: data
             },
             // Upper-only writes always mirror their bytes to the lower pins.
-            data: write ? bitDrives(DATA, lane >= 2 ? mirrorUpperWord(word) : word) : RELEASED_DATA
+            data: write ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null
         };
         this.#state = 'T1';
     }
 
-    beginPhase(read) {
+    beginPhase(read, packed = false) {
         if (this.#open) throw new CircuitFault('CLOCK_ORDER', 'endPhase required');
         const reset = input(read, 'reset');
         if (reset) this.#reset();
@@ -133,14 +131,17 @@ export class I80386DXBus {
             this.#state = input(read, 'hold') ? 'hold' : 'idle';
         }
         this.#open = true;
-        if (this.#state === 'hold') return {...HELD_PINS};
-
+        const held = this.#state === 'hold';
         const cycle = this.#cycle;
         // Hold the previous write through phase one of the following state.
-        const data = this.#phase === 1 && this.#state !== 'T2'
-            ? this.#writeHold : cycle?.data ?? RELEASED_DATA;
-        return {...IDLE, ...cycle?.pins, ...data,
+        const data = held ? null : this.#phase === 1 && this.#state !== 'T2'
+            ? this.#writeHold : cycle?.data ?? null;
+        const address = held || !cycle ? null : cycle.address >>> 2;
+        const controls = held ? HELD_CONTROL : {...IDLE_CONTROL, ...cycle?.pins,
             ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(this.#interruptBeat === 0), hlda: 0};
+        if (packed) return {address, data, controls};
+        return {...(address === null ? RELEASED_ADDRESS : bitDrives(ADDRESS, address)),
+            ...(data === null ? RELEASED_DATA : bitDrives(DATA, data)), ...controls};
     }
 
     endPhase(read) {
@@ -153,7 +154,7 @@ export class I80386DXBus {
             }
             if (this.#phase === 1) {
                 this.#phase = 2;
-                this.#writeHold = RELEASED_DATA;
+                this.#writeHold = null;
                 return null;
             }
             this.#phase = 1;
@@ -207,7 +208,7 @@ export class I80386DXBus {
             cycle.secondBeat = true;
             cycle.lowerWord = data & 0xffff;
             cycle.pins = {...cycle.pins, be0_n: 1, be1_n: 1};
-            if (cycle.write) cycle.data = bitDrives(DATA, mirrorUpperWord(cycle.word));
+            if (cycle.write) cycle.data = mirrorUpperWord(cycle.word) >>> 0;
             this.#state = 'T1';
             return null;
         }
@@ -225,7 +226,7 @@ export class I80386DXBus {
         this.#state = 'reset';
         this.#phase = 1;
         this.#cycle = null;
-        this.#writeHold = RELEASED_DATA;
+        this.#writeHold = null;
         this.#interruptBeat = 0;
         this.#interruptGap = 0;
     }

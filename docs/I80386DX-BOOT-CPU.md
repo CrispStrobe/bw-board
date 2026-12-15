@@ -1366,3 +1366,32 @@ checkpoint ran for 160,000 phases without a circuit fault, retiring
 16,201 instructions and handling 19 software interrupts. There was
 no serial output by that point. A cold boot to an interactive prompt
 remains unverified.
+
+## Event-bounded phase batches
+
+The compiled board binds the CPU's 30 address and 32 data lines once.
+It drives packed vectors through those same wired nets. Disconnected
+pins, READY# waits, DMA ownership, and SRAM/ROM data still pass through
+electrical resolution. The reference solver retains its pin map.
+
+`runPhases(budget)` keeps its existing return shape and avoids taking
+CPU snapshots in its inner loop. `runUntilEvent(budget, options)` returns
+`{reason, transfer, state}` after a READY# transfer, sampled PIC or NMI
+change, interrupt acknowledge, DMA ownership change or transfer, requested
+real-mode breakpoint, idle halt, or phase-budget exhaustion. Set
+`stopOnBus: false` to continue through ordinary bus beats. An optional
+`inputs` object holds the chosen external input levels for the whole
+batch. While those levels are supplied, a halted CPU keeps sampling
+them. The breakpoint is a `{cs, eip}` pair at an instruction boundary.
+Use `stepPhase` to change inputs or inspect signals at every phase.
+
+Both methods still evaluate every physical phase they advance. The
+regression test compares the compiled batch's completed bus receipts,
+PIC/DMA state, and RAM against a reference board stepped one phase at a
+time.
+
+With 640 KiB of SRAM, the PGA model and compiled nets, three paired runs
+of 512 unaligned `REP STOSW` stores took a median 1.55 s of host CPU on
+`46f0ac40` and 1.10 s with packed pins and the snapshot-free phase loop.
+Each run took 7,250 phases and produced the same final state and RAM
+contents. This measures the wired loop over the same ROM on the same Mac.

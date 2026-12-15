@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
+import {WIRED_VIDEO_ENTRY} from '../src/experimental/i80386dx-video-rom.js';
 import {createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
 function boot(netBackend, source, options = {}) {
@@ -69,7 +70,7 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.isa8237.transferred, 512);
         assert.deepEqual(board.drainSerial(), [0x2e, 0x0d, 0x0a]);
         assert.deepEqual(board.drainSerial(), []);
-        assert.deepEqual(read(board, 0x40, 4), [0x40, 0x07, 0x00, 0xf0]);
+        assert.deepEqual(read(board, 0x40, 4), [WIRED_VIDEO_ENTRY & 0xff, WIRED_VIDEO_ENTRY >>> 8, 0x00, 0xf0]);
         assert.deepEqual(board.exportFloppyImage(), media.floppyImage);
     });
 

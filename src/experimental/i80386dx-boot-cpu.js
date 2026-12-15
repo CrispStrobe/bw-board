@@ -870,12 +870,24 @@ export class I80386DXBootCPU {
         return part;
     }
 
-    snapshot() {
-        return {...this.#visibleState, status: this.#status,
-            ...(this.#hasNMI ? {nmiPending: this.#nmiPending || this.#frame?.nmi === true} : {})};
+    get nmiPending() { return this.#nmiPending || this.#frame?.nmi === true; }
+
+    get haltedWithoutWake() {
+        return this.#status === 'halted' && !this.nmiPending &&
+            !(this.#interrupts && (this.#visibleState.eflags & 0x200));
     }
 
-    beginPhase(read) {
+    atExecutionAddress(cs, eip) {
+        return this.#status === 'running' && this.#bus.canSubmit &&
+            this.#atInstructionBoundary() && this.#visibleState.cs === cs && this.#visibleState.eip === eip;
+    }
+
+    snapshot() {
+        return {...this.#visibleState, status: this.#status,
+            ...(this.#hasNMI ? {nmiPending: this.nmiPending} : {})};
+    }
+
+    beginPhase(read, packed = false) {
         try {
             const reset = read('reset') === 1;
             if (reset) this.#reset();
@@ -893,7 +905,7 @@ export class I80386DXBootCPU {
                 if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
                 else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
-            return this.#bus.beginPhase(read);
+            return this.#bus.beginPhase(read, packed);
         } catch (error) {
             this.#status = 'faulted';
             throw error;
