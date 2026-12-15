@@ -27,7 +27,10 @@ final newline before comparing. The [6502 probe](PORTABLE-6502-PROBE.md) and
 
 Deno 2.7.7 built all four executables on macOS arm64. The ELF files use the
 GNU/Linux x86-64 dynamic loader. Both Windows files are x86-64 PE32+
-console executables. Windows execution and installation remain open.
+console executables. The on-demand Windows workflow builds both probes
+with Deno 2.7.7 and compares their output to the reference hashes after
+relocation. The first run is pending. Installation remains a separate check.
+[Windows probe run](https://github.com/CrispStrobe/bw-board/actions/runs/49640643845)
 
 | Target | 6502 bytes | Z80 bytes |
 | --- | ---: | ---: |
