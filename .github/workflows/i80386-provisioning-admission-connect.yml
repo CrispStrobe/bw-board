@@ -1,7 +1,7 @@
 name: i80386 provisioning admission connection controls
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/i80386-full-tree-provisioning-launcher/controller.py'
       - 'scripts/i80386-full-tree-provisioning-launcher/controller-controls.py'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   synthetic-controls:
-    if: github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'lane/386-provisioning-admission-connect-20261013' && github.run_attempt == 1
+    if: "${{ (github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'lane/386-provisioning-admission-connect-20261013' && github.run_attempt == 1) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

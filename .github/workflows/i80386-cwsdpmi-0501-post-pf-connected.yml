@@ -2,7 +2,7 @@ name: 386 owned CWSDPMI AX=0501 post-PF observer source
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       - scripts/pr-backlog-current-source.py
       - test/pr-backlog-current-source.test.py
@@ -18,9 +18,7 @@ concurrency:
 
 jobs:
   mock-controls:
-    if: >-
-      github.event.action != 'labeled' && github.run_attempt == 1 &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: "${{ (github.event.action != 'labeled' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -93,11 +91,7 @@ jobs:
           if-no-files-found: error
 
   post-pf-observer:
-    if: >-
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'x86-cwsdpmi-0501-post-pf-connected' &&
-      github.run_attempt == 1 &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: "${{ (github.event.action == 'labeled' && github.event.label.name == 'x86-cwsdpmi-0501-post-pf-connected' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

@@ -1,7 +1,7 @@
 name: Current ordinary JS 386 AT cost capture
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       - '.github/workflows/i80386-current-at-cost.yml'
       - 'scripts/i80386-current-at-cost/**'
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source-controls:
-    if: ${{ github.event_name == 'pull_request' && github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: "${{ (github.event_name == 'pull_request' && github.repository == 'CrispStrobe/bw-board' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -43,7 +43,7 @@ jobs:
           /usr/bin/timeout 30s /usr/bin/python3 -I -B scripts/i80386-current-at-cost/run.py --controls
           /usr/bin/timeout 30s /usr/bin/python3 -I -B scripts/i80386-current-at-cost/reader.py --controls
   profiles:
-    if: ${{ true && github.event.action == 'labeled' && github.event.label.name == 'x86-current-at-cost-profile-v1' && github.actor == 'CrispStrobe' && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false }}
+    if: "${{ (true && github.event.action == 'labeled' && github.event.label.name == 'x86-current-at-cost-profile-v1' && github.actor == 'CrispStrobe' && github.repository == 'CrispStrobe/bw-board' && github.run_attempt == '1' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
