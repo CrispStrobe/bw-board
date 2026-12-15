@@ -1,3 +1,15 @@
+## Wired 386DX FreeDOS device-driver far calls — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-device-call`. Base: `447fe27a`.
+The wired adapter reads far-call pointers and stages the return address
+through ordered SRAM bus writes. Both solvers cover split transfers,
+READY# waits, reset recovery, segment limits, and RETF argument
+cleanup. The original FreeDOS driver strategy and interrupt routines
+both returned to the kernel in a compiled-board checkpoint probe.
+The candidate also separates the BIOS serial and keyboard ROM entries
+and tests both interrupts in one boot. The DOS prompt and Brickwright
+integration remain open.
+
 ## Wired 386DX FreeDOS equipment and serial initialization — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-bios-query`. Base: `48516f2e`.

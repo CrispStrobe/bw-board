@@ -224,7 +224,12 @@ const FORMS = new Map([
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e1e, {length: 4, kind: 'memory-read', width: 2}], // MOV DS, [disp16]
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
+    [0x9a, {length: 5, farCall: true}], // CALL FAR ptr16:16
+    [0xff1e, {length: 4, kind: 'memory-read', width: 4, farCall: true}], // CALL FAR [disp16]
+    [0xff5e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1, farCall: true}], // CALL FAR [BP+disp8]
+    [0xff5f, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1, farCall: true}], // CALL FAR [BX+disp8]
     [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
+    [0xff95, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2, stack: 'push'}], // CALL [DI+disp16]
     [0xffe0, {length: 2}], // JMP AX
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
@@ -263,6 +268,7 @@ const FORMS = new Map([
     [0xee, {length: 1}], // OUT DX, AL
     [0x90, {length: 1}], // NOP
     [0xfb, {length: 1}], // STI
+    [0xca, {length: 3, returnWords: 2}], // RETF imm16
     [0xcb, {length: 1, returnWords: 2}], // RETF
     [0xcf, {length: 1, returnWords: 3}], // IRET
 
@@ -302,6 +308,7 @@ const FORMS = new Map([
     [0x8b7f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV DI, [BX+disp8]
     [0x8b6f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV BP, [BX+disp8]
     [0x8e47, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV ES, [BX+disp8]
+    [0xff36, {length: 4, kind: 'memory-read', width: 2, stack: 'push'}], // PUSH word [disp16]
     [0xff77, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, stack: 'push'}], // PUSH word [BX+disp8]
     [0x8b5c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV BX, [SI+disp8]
     [0x8b9f, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // MOV BX, [BX+disp16]
@@ -495,9 +502,9 @@ export class I80386DXBootCPU {
             write: (address, value) => {
                 if (this.#frame) {
                     const frame = this.#frame;
-                    if (frame.stage !== 'entry' || frame.writes.length >= 6 ||
+                    if ((frame.stage !== 'entry' && frame.stage !== 'call') || frame.writes.length >= frame.stackBytes ||
                         address !== frame.stackAddress + frame.writes.length) {
-                        throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected interrupt frame write');
+                        throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected stack frame write');
                     }
                     frame.writes.push(value);
                     return;
@@ -609,13 +616,52 @@ export class I80386DXBootCPU {
         if (4 * vector + 3 > table.limit || (address & 3)) {
             throw new CircuitFault('UNSUPPORTED_BOOT_IVT', 'requires an aligned real-mode IVT entry');
         }
-        const stack = this.#realModeStack();
-        const offset = (this.#cpu.sp - 6) & 0xffff;
-        if (offset + 5 > stack.limit) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'interrupt frame exceeds the SS limit');
-        }
-        this.#frame = {stage: 'entry', vector, nmi, software, stackAddress: (stack.base + offset) >>> 0,
+        const stackAddress = this.#pushFrameAddress(6);
+        this.#frame = {stage: 'entry', vector, nmi, software, stackAddress, stackBytes: 6,
             transfers: [{kind: 'memory-read', address, width: 4}], reads: [], accessed: 0, writes: []};
+    }
+
+    #pushFrameAddress(bytes) {
+        const stack = this.#realModeStack();
+        const offset = (this.#cpu.sp - bytes) & 0xffff;
+        if (offset + bytes - 1 > stack.limit) {
+            throw new CircuitFault('UNSUPPORTED_BOOT_STACK', 'stack frame exceeds the SS limit');
+        }
+        return (stack.base + offset) >>> 0;
+    }
+
+    #startFarCall(pointer) {
+        const stackAddress = this.#pushFrameAddress(4);
+        const transfers = [];
+        if (pointer) {
+            const {address, kind} = pointer;
+            const width = Math.min(pointer.width, 4 - (address & 3));
+            transfers.push({kind, address, width});
+            if (width < pointer.width) transfers.push({kind, address: address + width, width: pointer.width - width});
+        }
+        this.#frame = {stage: 'call', stackAddress, stackBytes: 4, pointerBytes: pointer?.width ?? 0,
+            transfers, reads: [], accessed: 0, writes: []};
+        if (!pointer) this.#completeFarCall();
+    }
+
+    #completeFarCall() {
+        const frame = this.#frame;
+        this.#execute();
+        if (frame.accessed !== frame.pointerBytes || frame.writes.length !== frame.stackBytes) {
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode far call frame');
+        }
+        this.#scheduleFrameWrites();
+    }
+
+    #scheduleFrameWrites() {
+        const frame = this.#frame;
+        // The core writes in ascending memory order. The bus pushes higher words first.
+        frame.stage = 'push';
+        frame.transfers = [];
+        for (let offset = frame.stackBytes - 2; offset >= 0; offset -= 2) {
+            const value = frame.writes[offset] | (frame.writes[offset + 1] << 8);
+            frame.transfers.push(...stackWordTransfers('memory-write', frame.stackAddress + offset, value));
+        }
     }
 
     #startStackReturn(words) {
@@ -634,7 +680,7 @@ export class I80386DXBootCPU {
         const frame = this.#frame;
         const byte = frame.reads[frame.accessed++];
         if (!byte || byte.address !== address) {
-            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected IVT or stack read');
+            throw new CircuitFault('BOOT_FRAME_MISMATCH', 'unexpected frame data read');
         }
         return byte.value;
     }
@@ -660,17 +706,14 @@ export class I80386DXBootCPU {
             if (!delivered || frame.accessed !== 4 || frame.writes.length !== 6) {
                 throw new CircuitFault('BOOT_FRAME_MISMATCH', 'core did not deliver the real-mode interrupt frame');
             }
-            frame.stage = 'push';
-            // The core stages IP, CS and FLAGS in final memory order.
-            // Issue the external transfers in architectural push order.
-            frame.transfers = [4, 2, 0].flatMap(offset => stackWordTransfers(
-                'memory-write', frame.stackAddress + offset, frame.writes[offset] | (frame.writes[offset + 1] << 8)
-            ));
+            this.#scheduleFrameWrites();
+        } else if (frame.stage === 'call') {
+            this.#completeFarCall();
         } else if (frame.stage === 'return') {
             this.#execute();
         } else {
             if (frame.software) this.#softwareInterruptCount++;
-            else {
+            else if (frame.vector !== undefined) {
                 this.#lastVector = frame.vector;
                 this.#interruptCount++;
             }
@@ -739,6 +782,14 @@ export class I80386DXBootCPU {
 
         if (form.returnWords) {
             this.#startStackReturn(form.returnWords);
+            return;
+        }
+
+        if (form.farCall) {
+            const pointer = form.kind
+                ? this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-read')
+                : null;
+            this.#startFarCall(pointer);
             return;
         }
 
@@ -887,7 +938,7 @@ export class I80386DXBootCPU {
             this.#frame = null;
         }
         this.#bytes = [];
-        if (this.#frame?.stage === 'entry') return true;
+        if (this.#frame?.stage === 'entry' || this.#frame?.stage === 'call') return true;
         if (this.#pendingOutput || this.#memory?.kind === 'memory-write') return;
         this.#memory = null;
         this.#publish();

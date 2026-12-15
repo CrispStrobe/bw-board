@@ -28,7 +28,7 @@ function runToPost(board, marker) {
 }
 
 for (const backend of ['reference', 'compiled']) {
-    test(`${backend}: BIOS polls, peeks and consumes a key through COM1 on a relocated stack`, () => {
+    test(`${backend}: BIOS initializes COM1, then polls, peeks and consumes a key on a relocated stack`, () => {
         const board = boot(backend, `
             mov ax,0200h
             mov ss,ax
@@ -37,6 +37,11 @@ for (const backend of ['reference', 'compiled']) {
             mov bp,0160h
             mov al,0a5h
             mov [0400h],al
+            xor dx,dx
+            mov ax,00a3h
+            int 14h
+            test ax,8000h
+            jne failed
             mov dx,4567h
             mov ax,0100h
             stc
@@ -84,7 +89,7 @@ for (const backend of ['reference', 'compiled']) {
         const {cpu} = board.runPhases(120);
         assert.equal(cpu.status, 'halted');
         assert.equal(cpu.sp, 0x0605);
-        assert.equal(cpu.softwareInterruptCount, 5);
+        assert.equal(cpu.softwareInterruptCount, 6);
         assert.deepEqual(board.drainSerial(), []);
     });
 }

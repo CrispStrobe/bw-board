@@ -603,3 +603,202 @@ test('disconnecting the CPU READY# input prevents a hidden memory write', () => 
     assert.equal(board.snapshot().fault.code, 'FLOATING');
     assert.throws(() => board.stepPhase(), /BOARD_FAULTED/);
 });
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: far CALL through SS waits for the split return frame`, () => {
+        const f = fixture({netBackend, phaseBudget: 1440, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0705h
+            mov bp,0603h
+            db 0b8h
+            dw callee-0100h
+            mov [bp],ax
+            mov ax,0f010h
+            mov [bp+2],ax
+            mov ax,0300h
+            mov ds,ax
+            db 0ffh,5eh,0        ; CALL FAR [BP]
+            mov al,73h
+            out 80h,al
+            hlt
+        callee:
+            mov al,52h
+            out 80h,al
+            retf
+        `, 0x100)});
+        f.runUntil(() => f.completed.some(cycle => cycle.kind === 'memory-write' && cycle.address === 0x1703));
+        const pending = f.snapshot();
+        assert.equal(pending.cs, 0xf000);
+        for (let i = 0; i < 12; i++) f.phase({stallRam: true});
+        assert.deepEqual(f.snapshot(), pending);
+        assert.equal(f.writingRam, true);
+        assert.deepEqual(f.output, []);
+
+        f.run();
+        assert.deepEqual(f.output, [0x52, 0x73]);
+        assert.equal(f.snapshot().cs, 0xf000);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-')).slice(3)
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x1603, 1],
+            ['memory-read', 0x1604, 3],
+            ['memory-write', 0x1703, 1], // Return CS, then return IP.
+            ['memory-write', 0x1704, 1],
+            ['memory-write', 0x1701, 2],
+            ['memory-read', 0x1701, 2],
+            ['memory-read', 0x1703, 1],
+            ['memory-read', 0x1704, 1]
+        ]);
+        assert.equal(f.readRam(0x1704), 0xf0);
+        const returnIP = f.readRam(0x1701) | (f.readRam(0x1702) << 8);
+        assert.equal(returnIP, pending.eip + 3);
+    });
+
+    test(`${netBackend}: a far CALL immediate can return and discard its arguments`, () => {
+        const f = fixture({netBackend, phaseBudget: 1440, program: assembleRaw(`
+            mov sp,0705h
+            mov ax,3344h
+            push ax
+            push ax
+            db 9ah
+            dw callee-0100h,0f010h
+            mov ax,sp
+            cmp ax,0705h
+            jne failed
+            mov al,64h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        callee:
+            mov al,35h
+            out 80h,al
+            db 0cah,4,0          ; RETF 4
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x35, 0x64]);
+        assert.equal(f.snapshot().cs, 0xf000);
+    });
+
+    test(`${netBackend}: a far CALL through a direct pointer keeps half of a split stack word after RESET`, () => {
+        const f = fixture({netBackend, phaseBudget: 1440, program: assembleRaw(`
+            db 0eah
+            dw start-0100h,0f010h
+        start:
+            mov sp,0705h
+            db 0b8h
+            dw callee
+            mov [0603h],ax
+            mov ax,0f000h
+            mov [0605h],ax
+            db 0ffh,1eh,3,6      ; CALL FAR [0603h]
+            hlt
+        callee:
+            mov al,91h
+            out 80h,al
+            retf
+        `, 0x100)});
+        f.runUntil(() => f.completed.some(cycle => cycle.kind === 'memory-write' && cycle.address === 0x703));
+        f.runUntil(() => f.writingRam, {stallRam: true});
+        f.phase({reset: true});
+        assert.equal(f.snapshot().csBase, 0xffff0000);
+        assert.equal(f.snapshot().retired, 0);
+        assert.deepEqual([f.readRam(0x703), f.readRam(0x704)], [0x10, 0]);
+        assert.deepEqual(f.output, []);
+        f.run();
+        assert.deepEqual(f.output, [0x91]);
+    });
+
+    for (const [label, source, code] of [
+        ['target pointer wraps past the limit', 'mov bp,0fffdh\nmov sp,0700h\ndb 0ffh,5eh,0', 'DATA_LIMIT'],
+        ['push crosses the limit', 'mov bp,0500h\nmov sp,2\ndb 0ffh,5eh,0', 'UNSUPPORTED_BOOT_STACK']
+    ]) {
+        test(`${netBackend}: far CALL faults before data cycles when the ${label}`, () => {
+            const f = fixture({netBackend, program: assembleRaw(source, 0x100)});
+            assert.throws(f.run, {code});
+            assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+            assert.equal(f.snapshot().cs, 0xf000);
+        });
+    }
+
+    test(`${netBackend}: a driver link can push a CS-relative absolute word onto SS`, () => {
+        const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0705h
+            mov ax,0200h
+            mov ds,ax
+            db 2eh,0ffh,36h      ; PUSH word CS:[target]
+            dw target
+            pop ax
+            cmp ax,1234h
+            jne failed
+            mov al,65h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        target:
+            dw 1234h
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x65]);
+        assert.deepEqual([f.readRam(0x1703), f.readRam(0x1704)], [0x34, 0x12]);
+    });
+
+    test(`${netBackend}: a CS override selects the far CALL pointer in the driver code segment`, () => {
+        const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
+            mov sp,0705h
+            mov ax,0200h
+            mov ds,ax
+            db 0bbh
+            dw target-2
+            db 2eh,0ffh,5fh,2  ; CALL FAR CS:[BX+2]
+            mov al,66h
+            out 80h,al
+            hlt
+        callee:
+            mov al,51h
+            out 80h,al
+            retf
+        target:
+            dw callee-0100h,0f010h
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x51, 0x66]);
+        assert.equal(f.snapshot().cs, 0xf000);
+    });
+
+    test(`${netBackend}: a driver near CALL reads a DI-indexed target before pushing IP`, () => {
+        const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
+            mov sp,0705h
+            mov di,0100h
+            db 0b8h
+            dw callee
+            mov [0603h],ax
+            db 0ffh,95h,03h,05h ; CALL [DI+0503h]
+            mov al,67h
+            out 80h,al
+            hlt
+        callee:
+            mov al,50h
+            out 80h,al
+            ret
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x50, 0x67]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-')).slice(2)
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x603, 1],
+            ['memory-read', 0x604, 1],
+            ['memory-write', 0x703, 1],
+            ['memory-write', 0x704, 1],
+            ['memory-read', 0x703, 1],
+            ['memory-read', 0x704, 1]
+        ]);
+    });
+}
