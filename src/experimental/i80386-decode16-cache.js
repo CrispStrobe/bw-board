@@ -1,23 +1,68 @@
 const CACHE_MASK = 2047;
 
-// A fixed-size direct-mapped cache for prefix-free, register-only 16-bit code.
+// A fixed-size direct-mapped cache with optional short 16-bit decode blocks.
 // The board attests that the signature comes from side-effect-free RAM or ROM.
-export function createI80386Decode16Cache(peek) {
+export function createI80386Decode16Cache(peek, blocks = false) {
     const entries = new Array(CACHE_MASK + 1);
+    let active = null, cursor = 0;
     return address => {
-        const word = peek(address);
-        if (word === undefined) return null;
+        const next = active?.[cursor];
+        const fromBlock = next?.address === address;
+        let word;
+        if (fromBlock) {
+            word = peek(address);
+            if (next.word === word) {
+                cursor++;
+                return next.instruction;
+            }
+        }
+        active = null;
         const slot = (address ^ (address >>> 11)) & CACHE_MASK;
         const old = entries[slot];
-        if (old?.address === address && old.word === word) return old.instruction;
-        const instruction = decode(word);
-        entries[slot] = {address, word, instruction};
+        // An unsupported site can stay on the ordinary decoder until evicted.
+        // If it is rewritten, the ordinary decoder still sees the new bytes.
+        if (blocks && old?.address === address && old.instruction === null) return null;
+        if (!fromBlock) word = peek(address);
+        if (word === undefined) return null;
+        if (old?.address === address && old.word === word) {
+            if (blocks && old.block === undefined)
+                old.block = buildBlock(peek, address, word, old.instruction);
+            active = old.block;
+            cursor = 1;
+            return old.instruction;
+        }
+        const instruction = decode(word, blocks);
+        entries[slot] = {address, word, instruction, block: undefined};
         return instruction;
     };
 }
 
-function decode(word) {
+function buildBlock(peek, address, word, instruction) {
+    if (!instruction || instruction.kind === 'branch') return null;
+    const block = [{address, word, instruction}];
+    let after = address + instruction.length;
+    while (block.length < 4 && (after >>> 12) === (address >>> 12)) {
+        const signature = peek(after);
+        if (signature === undefined) break;
+        const decoded = decode(signature, true);
+        if (!decoded) break;
+        block.push({address: after, word: signature, instruction: decoded});
+        after += decoded.length;
+        if (decoded.kind === 'branch') break;
+    }
+    return block.length > 1 ? block : null;
+}
+
+function decode(word, blocks) {
     const op = word & 255, imm = word >>> 8 & 0xffff;
+    if (blocks) {
+        if (op >= 0xa0 && op <= 0xa3)
+            return {kind: 'memory', length: 3, op, offset: imm, faultable: true};
+        if (isString(op))
+            return {kind: 'string', length: 1, op, repeat: null, faultable: true};
+        if ((op === 0xf2 || op === 0xf3) && isString(imm & 255))
+            return {kind: 'string', length: 2, op: imm & 255, repeat: op, faultable: true};
+    }
     if (op === 0x90) return {kind: 'nop', length: 1};
     if (op >= 0x40 && op <= 0x4f)
         return {kind: 'incdec', length: 1, reg: op & 7, subtract: !!(op & 8)};
@@ -33,4 +78,8 @@ function decode(word) {
             src: op & 2 ? rm : reg, dst: op & 2 ? reg : rm};
     }
     return null;
+}
+
+function isString(op) {
+    return op >= 0xa4 && op <= 0xaf && op !== 0xa8 && op !== 0xa9;
 }

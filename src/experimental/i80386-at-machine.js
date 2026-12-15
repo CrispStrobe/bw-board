@@ -66,7 +66,8 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
     };
     this.cpu = new ExperimentalI80386(bus, {deliverFaults: true,
       rejectUnsupportedX87: hooks.rejectUnsupportedX87,
-      translationCache: true, translationCacheWritesTrackedExternally: true});
+      translationCache: true, translationCacheWritesTrackedExternally: true,
+      decode16Blocks: hooks.cachedDecode16 === 'blocks'});
     this.cpu.onInterrupt = event => { if (this.hooks.onInterrupt) this.hooks.onInterrupt(event); };
     this.ata = null;
     this._xv6Mp = config.experimentalXv6Mp ? xv6MpTable() : null;

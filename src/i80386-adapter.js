@@ -161,7 +161,7 @@ export function createI80386Adapter(opts = {}) {
   let serialListener = null;
   const machine = new ExperimentalI80386ATMachine(config, {
     rejectUnsupportedX87: opts.rejectUnsupportedX87,
-    cachedDecode16: opts.cachedDecode16 === true,
+    cachedDecode16: opts.cachedDecode16 === 'blocks' ? 'blocks' : opts.cachedDecode16 === true,
     ataImage: xv6 ? xv6Drive(bootDisk, 'boot disk') : opts.ataImage,
     ataGeometry: xv6 ? xv6Geometry : opts.ataGeometry,
     ataSlaveImage: xv6 ? xv6Drive(filesystem, 'filesystem disk') : undefined,

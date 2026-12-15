@@ -873,7 +873,7 @@ export class ExperimentalI80386 {
     this.fetch = bus.fetch ?? this.read;
     this.fetchRam32 = bus.fetchRam32 ?? null;
     if (bus.peekCode16) {
-      this.#decode16 = createI80386Decode16Cache(bus.peekCode16);
+      this.#decode16 = createI80386Decode16Cache(bus.peekCode16, options.decode16Blocks === true);
       this.#originalFetch = this.fetch;
     }
     this._rawWrite = bus.write ?? (() => {});
@@ -5031,23 +5031,24 @@ export class ExperimentalI80386 {
     }
   }
 
-  #runDecoded16() {
-    // All admitted operations are non-faulting after a validated code fetch.
+  #decoded16() {
     // The full path handles mode changes, trace traps and custom fetch hooks.
     if ((this.cr0 & 0x80000001) || (this.eflags & TF) || this.fetch !== this.#originalFetch)
-      return false;
+      return null;
     const cs = this.segmentCaches[SEG_CS], ip = this.eip;
     if (!cs?.present || cs.null || cs.default32 || cs.expandDown || ip < 0 || ip > 0xffff)
-      return false;
+      return null;
     const insn = this.#decode16((cs.base + ip) >>> 0);
-    if (!insn) return false;
-    const next = ip + insn.length;
-    if (next - 1 > cs.limit) return false;
+    return insn && ip + insn.length - 1 <= cs.limit ? insn : null;
+  }
+
+  #runDecoded16(insn) {
+    const next = this.eip + insn.length;
     switch (insn.kind) {
       case 'branch': {
         if (insn.condition < 0 || this._condition(insn.condition)) {
           const target = (next + insn.offset) & 0xffff;
-          if (target > cs.limit) return false;
+          if (target > this.segmentCaches[SEG_CS].limit) return false;
           this.eip = target;
         } else this.eip = next;
         break;
@@ -5100,13 +5101,15 @@ export class ExperimentalI80386 {
 
   #stepUnobserved() {
     if (this.halted || this.shutdown) return 0;
-    if (this.#decode16 && this.#runDecoded16()) return 1;
+    const decoded = this.#decode16 ? this.#decoded16() : null;
+    if (decoded && !decoded.faultable && this.#runDecoded16(decoded)) return 1;
     const state = this._snapshotInstruction(), restartEip = this.eip >>> 0;
     const trace = !!(this.eflags & TF), debugInhibited = this._debugShadow > 0;
     this._suppressTrace = false;
     this._preserveRf = false;
     try {
-      const result = this._stepInstruction();
+      const result = decoded?.faultable
+        ? this.#runDecodedMemory16(decoded, restartEip) : this._stepInstruction();
       this.eip >>>= 0;
       const suppressDebug = debugInhibited || this._debugShadow > 0;
       if (this._interruptShadow) this._interruptShadow--;
@@ -5167,6 +5170,26 @@ export class ExperimentalI80386 {
       opcode === 0x0fba ? reg >= 5 : true;
     if (modrm >= 0xc0 || !formLockable)
       throw new I80386Fault(6, null, "LOCK without a lockable memory destination");
+  }
+
+  #moveAccumulator(segment, offset, width, store) {
+    if (store) this._write(segment, offset, width, width === 8 ? this.al : this._reg(0, width));
+    else {
+      const value = this._read(segment, offset, width);
+      if (width === 8) this.al = value;
+      else this._setReg(0, width, value);
+    }
+  }
+
+  #runDecodedMemory16(insn, start) {
+    this._instructionBytes = insn.length;
+    this.eip = start + insn.length;
+    if (insn.kind === 'memory')
+      this.#moveAccumulator(SEG_DS, insn.offset, insn.op & 1 ? 16 : 8, insn.op & 2);
+    else if (insn.repeat === null) this._string(insn.op, 16, false, null);
+    else this._repeatString(insn.op, 16, false, null, insn.repeat, start);
+    this.cycles++;
+    return 1;
   }
 
   _stepInstruction() {
@@ -5248,14 +5271,7 @@ export class ExperimentalI80386 {
       const moveWidth = op & 1 ? width : 8;
       const offset = this._fetchN(address32 ? 4 : 2);
       const segment = override ?? SEG_DS;
-      if (op & 2) {
-        const value = moveWidth === 8 ? this.al : this._reg(0, moveWidth);
-        this._write(segment, offset, moveWidth, value);
-      } else {
-        const value = this._read(segment, offset, moveWidth);
-        if (moveWidth === 8) this.al = value;
-        else this._setReg(0, moveWidth, value);
-      }
+      this.#moveAccumulator(segment, offset, moveWidth, op & 2);
     } else if (op >= 0xb0 && op <= 0xb7)
       this._setReg8(op - 0xb0, this._fetch8());
     else if (op >= 0xb8 && op <= 0xbf)

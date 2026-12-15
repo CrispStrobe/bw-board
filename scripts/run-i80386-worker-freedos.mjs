@@ -7,7 +7,7 @@ import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {createNodeI80386Worker} from './lib/i80386-worker-node.mjs';
 
 const [floppyPath, mode] = process.argv.slice(2);
-if (mode && mode !== '--cached-decode16') throw new Error('unknown execution mode: ' + mode);
+if (mode && !['--cached-decode16', '--decode16-blocks'].includes(mode)) throw new Error('unknown execution mode: ' + mode);
 if (!floppyPath) throw new Error('Pass the FreeDOS 1.4 1440 KiB x86BOOT.img as the sole argument');
 
 function readVerified(path, sha256) {
@@ -31,7 +31,7 @@ function screenText(bytes) {
 const started = performance.now();
 const cpuStart = process.cpuUsage();
 const pc = await createI80386Worker({profile: 'freedos-vga',
-    cachedDecode16: mode === '--cached-decode16', media: {bios, 'vga-rom': vga, floppy}},
+    cachedDecode16: mode === '--decode16-blocks' ? 'blocks' : mode === '--cached-decode16', media: {bios, 'vga-rom': vga, floppy}},
     {worker: createNodeI80386Worker()});
 let frames = 0;
 const session = createI80386WorkerSession(pc, {onUpdate: update => { if (update.frame?.rgba) frames++; }});

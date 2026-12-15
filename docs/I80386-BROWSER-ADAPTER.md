@@ -187,3 +187,44 @@ lookups while keeping the existing stop boundaries.
 - [Tiny386 build options](https://github.com/hchunhui/tiny386#build)
 - [Bochs instruction cache](https://sources.debian.org/src/bochs/3.0%2Bdfsg-1/cpu/icache.cc)
 - [QEMU translator internals](https://www.qemu.org/docs/master/devel/tcg.html)
+
+#### Short decode blocks and lesson fidelity
+
+`cachedDecode16: 'blocks'` extends the experiment to up to four adjacent
+instructions on one code page. It also covers 16-bit accumulator memory
+moves and string instructions, including REP iterations. Each instruction
+still validates its current code bytes. Memory operands use the regular
+segment checks, bus operations and fault rollback. Interrupts, debugger
+stops and device scheduling retain their existing instruction boundaries.
+The normal probe accepts `--decode16-blocks` for this mode, alongside
+`--cached-decode16` for the single-instruction cache.
+
+Use the machine manifest's existing `executionMode` when choosing what
+an example teaches.
+
+| Example | Manifest value | Execution |
+| --- | --- | --- |
+| Boot DOS, run a compiler or play a game on a virtual PC | `functional` | CPU and virtual devices, with optional decoded execution after qualification |
+| Change RAM or address-decoder wiring, inspect READY#, or observe bus ownership | `wired` | The placed circuit resolves the transfers. Clock stepping exposes individual phases. |
+| An existing general-purpose manifest that deliberately derives its route from its content | `auto` | Use the manifest's existing selection rules. |
+
+The reference and compiled wired solvers are implementations of the same
+wired model. Select the compiled solver when it has parity for the
+lesson's observations. A lesson that depends on wiring should explicitly
+require `wired`; a missing wired implementation should surface a refusal.
+Selecting a functional PC requires a separate example or an explicit
+choice. The decoder option only exists on the functional AT adapter
+and is not a switch for the circuit solver.
+
+The block cache admits a sequence after its entry is reused. Code-page
+writes cannot leave stale operations executing because every instruction
+still checks its own bytes. An unsupported instruction can remain on the
+ordinary decoder until its cache slot is replaced. That decoder sees any
+edits to the instruction immediately.
+
+Four alternating runs of the register loop used median process CPU of
+0.247 s for the interpreter, 0.187 s for the single-instruction cache,
+and 0.166 s for blocks. The corresponding FreeDOS A/B run used 15.45 s
+without the cache and 17.84 s with blocks. Both FreeDOS runs reached the
+same DIR listing and 44 video updates over 44.56 s of guest time. The
+block variant stays experimental and opt-in.
