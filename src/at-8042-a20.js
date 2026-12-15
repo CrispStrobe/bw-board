@@ -281,7 +281,8 @@ export class AT8042A20 {
     }
     injectSet1(value) {
         if(!Number.isInteger(value)||value<0||value>255)throw new Error('AT 8042 scancode must be a byte');
-        if((this.commandByte&0x10)||this.pendingKeyboardCommand!==null)return false;
+        if((this.commandByte&0x10)||this.pendingKeyboardCommand!==null||
+            this.outputQueue.length>=this.queueLimit)return false;
         this._queue(value,true);
         return true;
     }

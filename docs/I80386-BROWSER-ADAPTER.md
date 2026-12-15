@@ -90,6 +90,21 @@ at 4 KiB per request. A reply can include up to 4 KiB of new serial
 output plus a count of any bytes dropped. Pass `{video: false}` to
 skip video work for a slice.
 
+Pass an `AbortSignal` as the second argument's `signal` option to tie the
+worker to a project or Controller lifetime. Aborting closes the worker
+and rejects an outstanding command, including initialization.
+
+Read `inputCapabilities` before offering keyboard or PS/2 controls. A
+slice can take up to 64 ordered `{kind: 'key', byte}` or
+`{kind: 'mouse', dx, dy, buttons}` events via `advance(ns, {inputs})`.
+It reports `acceptedInputs` for the prefix delivered to the guest. Keep
+the suffix in order and retry it after the guest drains the controller
+queue. `sendSerial(byte)` remains a separate byte-level UART command.
+
+Snapshots include the guest's `timeNs` and the debugger's last halt
+reason. `captureFloppy()` exports a copy when the FDC is idle. It
+preserves the mounted disk's worker-owned bytes.
+
 This is a forward-execution API. Existing consumers of
 `createDebugTarget` keep their synchronous API until they opt in.
 The worker uses the same interpreter and optional native-block
