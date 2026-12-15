@@ -519,6 +519,79 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.output, [0x50, 0x43, 0x4e]);
     });
 
+    test(`${netBackend}: DEC CL preserves carry and the high byte of CX`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov cx,1200h
+            stc
+            db 0feh,0c9h
+            jnc failed
+            db 81h,0f9h,0ffh,12h
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.equal(f.completed.some(cycle => cycle.kind.startsWith('memory-')), false);
+    });
+
+    test(`${netBackend}: floppy records address ES with signed offsets and leave LEA on the code bus`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov si,0600h
+            db 26h,0c7h,84h,84h,0,34h,12h
+            db 8dh,44h,6
+            mov bx,0703h
+            mov dx,4567h
+            db 26h,89h,9fh,78h,0ffh
+            db 26h,89h,97h,7ah,0ffh
+            db 26h,0c6h,47h,0abh,2
+            db 26h,80h,4fh,0abh,30h
+            db 26h,80h,7ch,5,0
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x606);
+        assert.equal(f.snapshot().eflags & 0x40, 0x40);
+        assert.deepEqual([0x1684, 0x1685, 0x167b, 0x167c, 0x167d, 0x167e, 0x16ae].map(f.readRam),
+            [0x34, 0x12, 3, 7, 0x67, 0x45, 0x32]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x16ae, 0x1605]);
+    });
+
+    test(`${netBackend}: the drive allocator adds an ES word in both directions`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            db 26h,0c7h,06h,3,6,0ffh,0ffh
+            mov cx,0
+            mov bx,1
+            db 26h,03h,0eh,3,6
+            db 26h,01h,1eh,3,6
+            jnc failed
+            db 81h,0f9h,0ffh,0ffh
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x1603, 0x1604].map(f.readRam), [0, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x1603, 0x1604, 0x1603, 0x1604]);
+    });
+
     test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0ffffh

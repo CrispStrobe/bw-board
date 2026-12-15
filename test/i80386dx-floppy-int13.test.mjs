@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {assembleRaw} from '../src/i8086-asm.js';
 import assert from 'node:assert/strict';
 import {
     createI80386DXFloppyBootROM, createI80386DXFloppyStage2Image, createI80386DXMemoryBoard
@@ -22,6 +23,64 @@ function read(board, address, length) {
 }
 
 for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h distinguishes the wired drive from missing drives`, () => {
+        const media = createI80386DXFloppyStage2Image({int13: true});
+        media.floppyImage.set(assembleRaw(`
+            mov dx,0
+            mov ax,15ffh
+            stc
+            int 13h
+            jc failed
+            cmp ah,1
+            jne failed
+            mov dx,1
+            mov ax,1500h
+            int 13h
+            jc failed
+            cmp ah,0
+            jne failed
+            mov dx,0080h
+            mov ax,1500h
+            int 13h
+            jc failed
+            cmp ah,0
+            jne failed
+
+            xor dx,dx
+            mov ax,1600h
+            int 13h
+            jnc failed
+            cmp ah,6
+            jne failed
+            mov ax,0100h
+            int 13h
+            jnc failed
+            cmp ah,6
+            jne failed
+            mov dx,1
+            mov ax,1600h
+            int 13h
+            jnc failed
+            cmp ah,80h
+            jne failed
+            mov al,0e7h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x7c00));
+        const board = boot(backend, media);
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe7);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x8000);
+        assert.equal(result.cpu.softwareInterruptCount, 6);
+        assert.equal(result.cpu.interruptCount, 1);
+        assert.equal(result.isa8237.transferred, 512);
+    });
+
     test(`${backend}: INT 13h uses the wired IVT and saved FLAGS before returning to the loader`, () => {
         const media = createI80386DXFloppyStage2Image({int13: true});
         const board = boot(backend, media);
