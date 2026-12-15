@@ -2083,6 +2083,84 @@ for (const netBackend of ['reference', 'compiled']) {
 }
 
 for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS configuration arithmetic updates split stack and data words`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0505h
+            mov ax,2
+            mov [bp-2],ax
+            neg word ptr [bp-2]
+            jnc failed
+
+            mov si,0503h
+            mov ax,0507h
+            mov [si],ax
+            mov bx,[si]
+            mov ax,0ffffh
+            mov [0507h],ax
+            mov di,2
+            add [si+4],di
+            jnc failed
+            mov ax,1
+            cmp ax,[bx]
+            jne failed
+
+            mov dx,3
+            db 29h,0fah          ; SUB DX,DI
+            cmp dx,1
+            jne failed
+            mov cx,2
+            db 01h,0f9h          ; ADD CX,DI
+            cmp cx,4
+            jne failed
+            mov al,78h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x78]);
+        assert.deepEqual([0x1503, 0x1504, 0x503, 0x504, 0x507, 0x508].map(f.readRam), [0xfe, 0xff, 7, 5, 1, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x1503, 1], [0x1504, 1], [0x503, 1], [0x504, 1],
+            [0x507, 1], [0x508, 1], [0x507, 1], [0x508, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS configuration compares an ES byte without changing AH`, () => {
+        const f = fixture({netBackend, phaseBudget: 620, program: assembleRaw(`
+            mov ax,0200h
+            mov es,ax
+            mov al,1
+            mov es:[0503h],al
+            mov di,0502h
+            mov ax,1241h
+            sub al,40h
+            cmp al,es:[di+1]
+            jne failed
+            cmp ax,1201h
+            jne failed
+            mov al,79h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x79]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x2503, 1]]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
     test(`${netBackend}: DOS loader uses ES overrides and split directory fields`, () => {
         const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
             mov ax,0100h

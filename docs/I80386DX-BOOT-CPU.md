@@ -1281,6 +1281,20 @@ DMA channel had completed a 512-byte transfer. At the 125,000-phase
 limit the guest was still running in the disk BIOS with no circuit
 fault. Booting from reset to the DOS prompt remains unverified.
 
+## FreeDOS post-menu file and configuration processing
+
+The wired phase adapter now executes the indexed byte and word
+comparisons, record loads and stores, and arithmetic used after the
+language selection. Regression programs on both solvers verify the
+split stack negation and data-word add, the carry flag, and the
+ES-relative byte comparison.
+
+A functional trace with the original floppy supplied the earlier BIOS
+reads while locating the post-menu checkpoint at `8F99:979A`. Replaying
+the checkpoint on the compiled wired board exercised the new forms
+for 50,000 phases. The guest was still running at `8F99:9962` when the
+phase budget ended. Booting from reset to a DOS prompt remains unverified.
+
 ## FreeDOS command interpreter loader
 
 The wired CPU admits the real-mode forms used to find the FreeDOS 1.4
@@ -1291,6 +1305,13 @@ read-modify-write cycles across SRAM lanes.
 
 On the reference boot of the original 1.44 MiB floppy, selecting English
 reached DOS INT 21h function 4B00h with the path
-`\FREEDOS\BIN\COMMAND.COM`. The FAT12 directory lists this file at
-sector 382, with the first 13-sector payload read starting at sector 383.
-A cold boot to a DOS prompt on the wired board remains unverified.
+`\FREEDOS\BIN\COMMAND.COM`. A wired replay staged at the DOS entry
+point `00D8:129A` ran for 262,144 phases and was still running at
+`06B3:1B84` without a circuit fault.
+
+A separate replay started at `06B3:A429` just before the 13-sector
+INT 13h read. The floppy controller and DMA transferred sectors 383
+through 395 of the original image. At 114,688 phases all 6,656 bytes
+matched SRAM at physical address `11290h`, where the full block was
+absent from the checkpoint. The next DMA read was in progress.
+Booting from reset to a DOS prompt remains unverified.

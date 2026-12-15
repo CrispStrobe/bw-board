@@ -4,7 +4,17 @@ Owner: Codex. Branch: `feat/wired-386dx-freedos-country-shell`. Base: `21efe99c`
 Adds the instruction forms traced during the original FreeDOS 1.4
 request to launch `COMMAND.COM`. Tests on both solvers cover segment
 overrides, split word transfers, FAT12 offset arithmetic and DOS arena
-updates. This branch also integrates the post-menu BIOS clear fix.
+updates. A staged shell-file read transferred 13 sectors through wired
+DMA and matched all 6,656 bytes in SRAM. This branch also integrates the
+post-menu screen and file-processing updates.
+
+## Wired 386DX FreeDOS post-menu file processing — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `db0d97f7`.
+Both solvers cover post-menu arithmetic, split SRAM records and
+ES-relative byte comparisons. The original FreeDOS checkpoint ran
+50,000 phases on the compiled wired board and ended at `8F99:9962`
+when the phase budget expired.
 
 ## Wired 386DX FreeDOS post-menu clear — CANDIDATE, 2026-12-15
 
