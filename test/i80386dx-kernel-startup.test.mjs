@@ -1,0 +1,228 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
+import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
+
+function readRAM(board, start, length) {
+    const chips = new Map();
+    return Uint8Array.from({length}, (_, index) => {
+        const address = start + index;
+        const chip = (address >>> 17) * 4 + (address & 3);
+        if (!chips.has(chip)) chips.set(chip, board.inspectMemory(`ram${chip}`).bytes);
+        return chips.get(chip)[(address & 0x1ffff) >>> 2];
+    });
+}
+
+function bootFloppy(netBackend, program, {ramKiB = 256, payload} = {}) {
+    const floppyImage = new Uint8Array(512);
+    floppyImage.set(assembleRaw(program, 0x7c00));
+    if (payload) floppyImage.set(payload, 0x100);
+    floppyImage.set([0x55, 0xaa], 0x1fe);
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend, sramBytes: ramKiB * 1024,
+        floppy: true, floppyBIOS: true, atDMA: true, pic: true, interrupts: true, floppyImage,
+        floppyGeometry: {cylinders: 1, heads: 1, sectors: 1, bytesPerSector: 512}
+    });
+    board.stepPhase({reset: true});
+    return board;
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    for (const ramKiB of [256, 640]) {
+        test(`${netBackend}: a floppy guest relocates and runs code near the top of ${ramKiB} KiB`, () => {
+            const payload = new Uint8Array(0x32);
+            payload.set(assembleRaw(`
+                db 2eh,8eh,1eh       ; MOV DS, CS:[002Fh]
+                dw 002fh
+                mov ax,[0013h]
+                cmp ax,${ramKiB}
+                jne failed
+                mov ax,ss
+                cmp ax,${ramKiB * 64 - 0x238}
+                jne failed
+                mov al,0d8h
+                out 80h,al
+                hlt
+            failed:
+                mov al,0ffh
+                out 80h,al
+                hlt
+            `, 0));
+            payload.set([0x40, 0x00], 0x2f); // Deliberately split the selector across bus words.
+            const board = bootFloppy(netBackend, `
+                int 12h
+                mov cl,6
+                shl ax,cl
+                mov dx,61b9h
+                mov cl,4
+                shr dx,cl
+                sub ax,dx
+                mov es,ax
+                mov dx,3e30h
+                shr dx,cl
+                add ax,dx
+                mov ss,ax
+                mov sp,236ah
+
+                mov ax,07d0h
+                mov ds,ax
+                mov si,${payload.length - 2}
+                lea cx,[si+2]
+                mov di,si
+                shr cx,1
+                std
+                rep movsw
+                cld
+                push es
+                xor ax,ax
+                push ax
+                retf
+            `, {ramKiB, payload});
+            const result = board.runPhases(24000);
+            const relocatedSegment = ramKiB * 64 - 0x61b;
+            const stackTop = ramKiB * 1024 - 22;
+            assert.equal(result.cpu.status, 'halted');
+            assert.equal(result.postByte, 0xd8);
+            assert.equal(result.cpu.cs, relocatedSegment);
+            assert.equal(result.cpu.sp, 0x236a);
+            assert.equal(result.cpu.softwareInterruptCount, 1);
+            assert.deepEqual(readRAM(board, relocatedSegment * 16, payload.length), payload);
+            assert.deepEqual([...readRAM(board, stackTop - 4, 4)], [0, 0, relocatedSegment & 255, relocatedSegment >>> 8]);
+        });
+    }
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: startup flags probe detects a 386 and restores its caller's count`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            mov ds,ax
+            mov cx,5
+            call detect
+            cmp ax,3
+            jne failed
+            mov ax,ss
+            cmp ax,0140h
+            jne failed
+            mov ax,cx
+            cmp ax,5
+            jne failed
+            mov al,[006ah]
+            cmp al,3
+            jne failed
+            mov al,0d9h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        detect:
+            push bx
+            push cx
+            pushf
+            xor bx,bx
+            push bx
+            popf
+            pushf
+            pop ax
+            and ax,0f000h
+            cmp ax,0
+            jne wrong
+            mov bx,2
+            mov ax,0f000h
+            push ax
+            popf
+            pushf
+            pop ax
+            test ax,0f000h
+            jz wrong
+            mov bx,3
+            db 88h,1eh,6ah,0       ; MOV [006Ah], BL
+            mov ax,bx
+            popf
+            pop cx
+            pop bx
+            ret
+        wrong:
+            jmp failed
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.postByte, 0xd9);
+        assert.equal(readRAM(board, 0x146a, 1)[0], 3);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: startup loads split far pointers and uses the selected segments`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0200h
+            mov ss,ax
+            mov sp,0705h
+            mov bp,0100h
+            mov ax,003eh
+            mov [bp+3],ax
+            mov ax,0300h
+            mov [bp+5],ax
+
+            mov ds,ax
+            mov ax,053ah
+            mov [003eh],ax
+            mov ax,0040h
+            mov [0083h],ax
+            mov ax,0400h
+            mov [0085h],ax
+            mov ds,ax
+            mov al,79h
+            mov [003eh],al
+
+            db 0c5h,7eh,3          ; LDS DI, [BP+3], through nonzero SS
+            db 8bh,45h,0           ; MOV AX, [DI+0]
+            cmp ax,053ah
+            jne failed
+            mov ax,0400h
+            mov ds,ax
+            db 0c5h,76h,3          ; LDS SI, [BP+3]
+            lodsb
+            cmp al,3ah
+            jne failed
+            db 0c4h,1eh,83h,0      ; LES BX, [0083h], through the newly loaded DS
+            db 26h,8ah,57h,0feh    ; MOV DL, ES:[BX-2]
+            db 0feh,0c2h           ; INC DL
+            mov ax,dx
+            cmp al,7ah
+            jne failed
+            db 26h,88h,57h,4       ; MOV ES:[BX+4], DL
+            db 26h,8ch,47h,2       ; MOV ES:[BX+2], ES
+            mov dl,55h
+            db 88h,0d0h            ; MOV AL, DL
+            db 26h,88h,07h         ; MOV ES:[BX], AL
+            db 26h,8ah,17h         ; MOV DL, ES:[BX]
+            cmp dl,55h
+            jne failed
+            push es
+            pop ds
+            mov ax,[0042h]
+            test ax,ax
+            jz failed
+            cmp ax,0400h
+            jne failed
+            mov al,0dah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0xda);
+        assert.deepEqual([...readRAM(board, 0x4040, 5)], [0x55, 0, 0, 4, 0x7a]);
+        assert.equal(result.cpu.sp, 0x0705);
+    });
+}

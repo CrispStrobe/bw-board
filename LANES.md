@@ -1,3 +1,16 @@
+## Wired 386DX FreeDOS high-memory startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-startup`. Base: `7d52eeab`.
+The phase adapter admits the unpacked kernel's memory-size arithmetic,
+backward relocation, and segment load at its high-memory entry. A
+corrected probe used the original loader's stack and matched the
+unpacked code against a headless QEMU boot from the original floppy.
+The unpacked checkpoint printed all three startup markers through
+wired COM1. The next checkpoint passed split LDS/LES loads and
+drive-table stores. Both solvers exercise the relocation with 256
+and 640 KiB and verify the FLAGS probe and its saved registers. A DOS
+prompt and Brickwright integration remain open.
+
 ## Wired 386DX FreeDOS decompression handoff — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-kernel-relocation`. Base: `07f023b7`.

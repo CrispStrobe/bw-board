@@ -839,3 +839,28 @@ unaltered guest code. On the compiled board the kernel was executing
 inside the decompressor at `12CE:0091` after 1,560,001 phases. This probe
 covers the kernel from its entry and uses an EPROM staging program for
 the initial load. [FreeDOS 1.4 Floppy Edition](https://www.freedos.org/download/).
+
+## Kernel startup in high conventional memory
+
+FreeDOS 1.4 reports progress through BIOS teletype calls as it starts
+the unpacked kernel. It reads the conventional-memory size through
+INT 12h, puts its stack near the resulting memory ceiling, and copies
+the initialization code upward with backward REP MOVSW. The wired
+adapter now handles the shifts and segment arithmetic used by that
+setup and the CS-relative segment load at the relocated entry.
+
+The earlier EPROM probe used `0000:8000` for its temporary stack. That
+address overlaps the compressed kernel, and the relocation stub's
+stack writes corrupted part of the payload. A fresh diagnostic used
+the release boot sector's `1FE0:7BA0` stack. At the unpacked entry, the
+resulting bytes across physical `00600h–126DFh` matched a headless QEMU
+run booting the original release floppy. QEMU served as an independent
+reference for this check.
+
+Starting from that verified unpacked checkpoint on the compiled board,
+the original code printed `123` through the wired COM1 UART. It reached
+`8F99:13B8` after 563,886 phases. A second checkpoint verified the
+subsequent LDS and LES pointer loads and the drive-table writes
+through ES. It reached the kernel's next `CMP BX, imm16` at
+`8F99:A96A`, which is outside the current wired instruction subset.
+Both startup probes stage memory at their stated checkpoints.
