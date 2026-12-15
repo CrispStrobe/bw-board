@@ -1,3 +1,14 @@
+## Wired 386DX FreeDOS FAT12 loader — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-fat`. Base:
+`8b02d804` with the REPNE candidate `110e9840`.
+The phase adapter admits the FAT12 loader's word string transfers,
+BP-relative DS load, cluster arithmetic, and indirect far handoff.
+Both solvers exercise a packed FAT chain, split stack and SRAM operands,
+direction flags, and segment limits. The compact FreeDOS 1.4 probe
+walks the complete 91-sector kernel chain and reaches the first kernel
+INT 13h request before the phase budget ends.
+
 ## Wired 386DX FreeDOS directory scan — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-directory`. Base:

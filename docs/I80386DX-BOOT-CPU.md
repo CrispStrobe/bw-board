@@ -714,11 +714,6 @@ Words and far pointers that cross a data-lane boundary use the same
 physical split as direct operands. The adapter checks segment limits
 before issuing an operand transfer.
 
-CMPSB and CMPSW use two physical reads per iteration, first from DS:SI
-and then from ES:DI. REPE and REPNE leave the repeat count, indexes,
-and flags to the instruction engine. Zero-count compares skip both
-operand cycles, and a word spanning data lanes is split on the bus.
-
 The loader updates its sector and segment counters with word ADD and
 ADC against BP-relative operands. The adapter reads the operand over
 the wired bus, lets the CPU core compute the result and flags, and
@@ -727,12 +722,21 @@ take two read cycles and two write cycles. The updated instruction
 pointer and flags become visible after the final write is acknowledged.
 
 For CMPSB and CMPSW, the adapter reads DS:SI and ES:DI in that order.
-The CPU core advances the pointers and, for REPE, stops when a pair
-differs or CX reaches zero. The initial comparison runs with any
+The CPU core advances the pointers. REPE stops at unequal operands,
+REPNE stops at equal operands, and both stop when CX reaches zero.
+The initial comparison runs with any
 incoming ZF when CX is positive. Each completed comparison is an
 instruction boundary. A zero repeat count issues no data cycle.
 The directory scanner can then use ES-relative reads for the entry
 fields and its end-of-directory marker.
+
+The FAT12 loader reads packed cluster links with LODSW and writes a
+word-sized cluster list with STOSW. LODSW uses DS:SI and STOSW uses
+ES:DI, and both follow the direction flag. The adapter also admits
+the BP-relative load of DS, the word arithmetic that converts
+clusters to sectors, and a far jump through a pointer on the caller's
+stack. These memory operations retain the wired bus's segment-limit
+checks and split-word transfers.
 
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
@@ -746,6 +750,15 @@ the compiled raw CLI shows `.` on COM1 and 1,369 DMA bytes with the
 second directory transfer still in progress. This probe uses an
 unpacked image supplied at runtime.
 [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+
+For a shorter FAT probe, a copy of that image keeps the FreeDOS boot
+sector and the complete 91-sector kernel, with a one-sector root
+directory and a one-sector FAT in each mirror. The rebuilt FAT
+renumbers the kernel's clusters. The wired CPU walks that chain and
+enters INT 13h for the first kernel sector. At the 51,500-phase budget
+the compiled run reports `...` on COM1 and 1,536 DMA bytes for the
+boot, directory, and FAT sectors. The next sector transfer is still
+being set up.
 
 With the earlier page-zero BIOS, FreeDOS printed `.Error!` and waited for
 keyboard input. An Enter byte supplied to COM1 advanced from that wait

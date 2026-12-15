@@ -10,7 +10,10 @@ const ZERO_OPCODE_TAG = 0x10000;
 const FORMS = new Map([
     [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
+    [0x0346, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD AX, [BP+disp8]
+    [0x1356, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADC DX, [BP+disp8]
     [0x01c6, {length: 2}], // ADD SI, AX
+    [0x01f6, {length: 2}], // ADD SI, SI
     [0x0186, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2, writeBack: true}], // ADD [BP+disp16], AX
     [0x8346, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], imm8
     [0x8356, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADC [BP+disp8], imm8
@@ -25,6 +28,7 @@ const FORMS = new Map([
     [0xf676, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // DIV byte [BP+disp8]
     [0xf7f1, {length: 2}], // DIV CX
     [0xf7f3, {length: 2}], // DIV BX
+    [0xf7e7, {length: 2}], // MUL DI
     [0xd3eb, {length: 2}], // SHR BX, CL
     [0xd3e8, {length: 2}], // SHR AX, CL
     [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
@@ -42,12 +46,16 @@ const FORMS = new Map([
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
     [0xd1e8, {length: 2}], // SHR AX, 1
+    [0xd1ee, {length: 2}], // SHR SI, 1
     [0x72, {length: 2}], // JB rel8
     [0x73, {length: 2}], // JAE rel8
     [0x76, {length: 2}], // JBE rel8
     [0x77, {length: 2}], // JA rel8
     [0x0c, {length: 2}], // OR AL, imm8
     [0x24, {length: 2}], // AND AL, imm8
+    [0x80e4, {length: 3}], // AND AH, imm8
+    [0x81e7, {length: 4}], // AND DI, imm16
+    [0x09c0, {length: 2}], // OR AX, AX
     [0xcd, {length: 2, softwareInt: true}],
     [0xe9, {length: 3}], // JMP rel16
     [0x74, {length: 2}], // JZ rel8
@@ -73,6 +81,7 @@ const FORMS = new Map([
     [0x88c4, {length: 2}], // MOV AH, AL
     [0x88f0, {length: 2}], // MOV AL, DH
     [0x88c6, {length: 2}], // MOV DH, AL
+    [0x88d3, {length: 2}], // MOV BL, DL
     [0x89d1, {length: 2}], // MOV CX, DX
     [0x89c1, {length: 2}], // MOV CX, AX
     [0x86e9, {length: 2}], // XCHG CH, CL
@@ -89,6 +98,7 @@ const FORMS = new Map([
     [0x89e5, {length: 2}], // MOV BP, SP
     [0x89ee, {length: 2}], // MOV SI, BP
     [0x89ef, {length: 2}], // MOV DI, BP
+    [0x89c6, {length: 2}], // MOV SI, AX
     [0x8d66, {length: 3}], // LEA SP, [BP+disp8]
     [0x8cc0, {length: 2}], // MOV AX, ES
     [0x8a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // MOV AL, [BP+disp8]
@@ -116,6 +126,8 @@ const FORMS = new Map([
     [0xc4be, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES DI, [BP+disp16]
     [0xc49e, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES BX, [BP+disp16]
     [0xc47e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DI, [BP+disp8]
+    [0x07, {length: 1, stack: 'pop'}], // POP ES
+    [0x0e, {length: 1, stack: 'push'}], // PUSH CS
     [0x1e, {length: 1, stack: 'push'}], // PUSH DS
     [0x1f, {length: 1, stack: 'pop'}], // POP DS
     [0x5d, {length: 1, stack: 'pop'}], // POP BP
@@ -132,7 +144,11 @@ const FORMS = new Map([
     [0xc3, {length: 1, stack: 'pop'}], // RET
     [0xbc, {length: 3}], // MOV SP, imm16
     [0xba, {length: 3}], // MOV DX, imm16
-    [0x8e, {length: 2, movSegment: true}], // MOV DS, ES or SS, AX
+    [0x8ec0, {length: 2}], // MOV ES, AX
+    [0x8ed0, {length: 2}], // MOV SS, AX
+    [0x8ed8, {length: 2}], // MOV DS, AX
+    [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
+    [0xff6e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // JMP FAR [BP+disp8]
     [0x66b8, {length: 6}], // MOV EAX, imm32
     [0xa0, {length: 3, kind: 'memory-read', width: 1}],
     [0xa1, {length: 3, kind: 'memory-read', width: 2}],
@@ -142,7 +158,9 @@ const FORMS = new Map([
     [0xa5, {length: 1, moveString: 2}], // MOVSW
     [0xa6, {length: 1, compareString: 1}], // CMPSB
     [0xa7, {length: 1, compareString: 2}], // CMPSW
-    [0xac, {length: 1, loadString: true}], // LODSB
+    [0xab, {length: 1, storeString: 2}], // STOSW
+    [0xac, {length: 1, loadString: 1}], // LODSB
+    [0xad, {length: 1, loadString: 2}], // LODSW
     [0xf3a4, {length: 2, moveString: 1, repeat: true}], // REP MOVSB
     [0xf3a5, {length: 2, moveString: 2, repeat: true}], // REP MOVSW
     [0xf3a6, {length: 2, compareString: 1, repeat: true}], // REPE CMPSB
@@ -440,10 +458,6 @@ export class I80386DXBootCPU {
         const instructionLength = opcodeIndex + form.length;
         if (this.#bytes.length < instructionLength) return;
 
-        if (form.movSegment && ![0xc0, 0xd0, 0xd8].includes(this.#bytes[1])) {
-            throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE', 'only MOV DS, ES or SS, AX is wired for opcode 0x8e');
-        }
-
         if (form.softwareInt) {
             const vector = this.#bytes[1];
             const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
@@ -483,8 +497,12 @@ export class I80386DXBootCPU {
         }
 
         if (form.loadString) {
-            this.#memory = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, 1);
+            this.#memory = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, form.loadString);
             return;
+        }
+
+        if (form.storeString) {
+            this.#memory = this.#memoryOperand('memory-write', SEG_ES, this.#cpu.di, form.storeString);
         }
 
         if (form.stack) {

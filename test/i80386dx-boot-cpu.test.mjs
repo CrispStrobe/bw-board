@@ -7,7 +7,7 @@ import {
 } from '../src/experimental/i80386dx-memory-board.js';
 
 function fixture({postByte = 0xa5, noAlias = false, disconnect, opcode = 0xfa,
-    program, disconnectRam, netBackend} = {}) {
+    program, disconnectRam, netBackend, phaseBudget = 512} = {}) {
     const rom = createI80386DXBootROM();
     rom.set(program ?? [opcode, 0xb0, postByte, 0xe6, 0x80, 0xf4], 0x100); // CLI / MOV / OUT / HLT
     const board = createI80386DXMemoryBoard({
@@ -30,7 +30,7 @@ function fixture({postByte = 0xa5, noAlias = false, disconnect, opcode = 0xfa,
     }
 
     function runUntil(predicate, options) {
-        for (let i = 0; i < 512; i++) {
+        for (let i = 0; i < phaseBudget; i++) {
             phase(options);
             if (predicate()) return;
         }
@@ -326,6 +326,141 @@ test('a disconnected SRAM write lane cannot commit the store or advance the visi
     assert.equal(f.snapshot().eip, 0x106);
     assert.equal(f.completed.some(cycle => cycle.kind === 'memory-write'), false);
 });
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: the FAT12 loop decodes even and odd links into an unaligned cluster list`, () => {
+        const f = fixture({netBackend, phaseBudget: 1500, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov ds,ax
+            mov bp,0606h
+            mov word ptr [bp-3],0300h
+            mov ax,0200h
+            mov ds,ax
+            push ds
+            pop es
+            mov ax,0300h
+            mov ds,ax
+            mov ax,0f003h
+            mov [0003h],ax
+            mov al,0ffh
+            mov [0005h],al
+            mov ax,0200h
+            mov ds,ax
+            db 8eh,5eh,0fdh
+            mov ax,2
+            mov di,0603h
+            cld
+        link:
+            stosw
+            mov si,ax
+            add si,si
+            add si,ax
+            shr si,1
+            lodsw
+            jnc even
+            mov cl,4
+            shr ax,cl
+        even:
+            and ah,0fh
+            cmp ax,0ff8h
+            jb link
+            xor ax,ax
+            stosw
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x2603, 0x2604, 0x2605, 0x2606, 0x2607, 0x2608].map(f.readRam), [2, 0, 3, 0, 0, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x16ff, 0x1700, 0x1603, 0x1604, 0x3003, 0x3004, 0x3004]);
+    });
+
+    test(`${netBackend}: LODSW and STOSW step backward using distinct data segments`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ds,ax
+            mov ax,1234h
+            mov [0603h],ax
+            mov ax,5678h
+            mov [0605h],ax
+            mov ax,0200h
+            mov es,ax
+            mov si,0605h
+            mov di,0605h
+            std
+            lodsw
+            stosw
+            lodsw
+            stosw
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x2603, 0x2604, 0x2605, 0x2606].map(f.readRam), [0x34, 0x12, 0x78, 0x56]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x1605, 0x1603, 0x1604]);
+    });
+
+    test(`${netBackend}: the kernel sector calculation carries across two guest stack words`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov bp,0601h
+            mov word ptr [bp+0dh],0102h
+            mov word ptr [bp-26h],0ffffh
+            mov word ptr [bp-24h],1234h
+            mov ax,3
+            mov di,[bp+0dh]
+            and di,0ffh
+            mul di
+            add ax,[bp-26h]
+            adc dx,[bp-24h]
+            mov [0703h],ax
+            mov [0705h],dx
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x703, 0x704, 0x705, 0x706].map(f.readRam), [5, 0, 0x35, 0x12]);
+    });
+
+    test(`${netBackend}: a far handoff reads a split pointer on the guest stack`, () => {
+        const program = new Uint8Array(0x49).fill(0xf4);
+        program.set(assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov bp,0607h
+            mov word ptr [bp-4],40h
+            mov word ptr [bp-2],0f010h
+            db 0ffh,6eh,0fch
+            hlt
+        `, 0x100));
+        program.set(assembleRaw(`
+            push cs
+            pop ds
+            mov al,[0048h]
+            out 80h,al
+            hlt
+            db 5ah
+        `, 0x40), 0x40);
+        const f = fixture({netBackend, program});
+        f.run();
+        assert.equal(f.snapshot().cs, 0xf010);
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').slice(0, 2)
+            .map(({address, width}) => [address, width]), [[0x1603, 1], [0x1604, 3]]);
+    });
+
+    for (const [instruction, source] of [
+        ['a word load', 'mov si,0ffffh\nlodsw'],
+        ['a word store', 'mov di,0ffffh\nstosw'],
+        ['a far pointer', 'mov bp,0fffdh\ndb 0ffh,6eh,0']
+    ]) {
+        test(`${netBackend}: ${instruction} crossing the segment limit issues no data cycle`, () => {
+            const f = fixture({netBackend, program: assembleRaw(`${source}\nhlt`, 0x100)});
+            assert.throws(() => f.run(), {code: 'DATA_LIMIT'});
+            assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
+        });
+    }
+}
 
 test('both net solvers produce identical phase receipts, SRAM writes and POST output', () => {
     const execute = netBackend => {
