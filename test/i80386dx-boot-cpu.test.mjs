@@ -1725,3 +1725,89 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1], [0x504, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS compares register values in both ModR/M directions`, () => {
+        const f = fixture({netBackend, phaseBudget: 830, program: assembleRaw(`
+            mov ax,8001h
+            mov cx,0201h
+            db 39h,0c8h          ; CMP AX,CX
+            jbe failed
+            jge failed
+            db 3bh,0c1h          ; CMP AX,CX with the register destination encoding
+            jbe failed
+            jge failed
+            db 38h,0c8h          ; CMP AL,CL
+            jne failed
+            db 3ah,0c1h          ; CMP AL,CL with the register destination encoding
+            jne failed
+            db 38h,0e5h          ; CMP CH,AH
+            jae failed
+            jle failed
+            mov al,73h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x73]);
+        assert.ok(f.completed.every(({kind}) => !kind.startsWith('memory-')));
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS file reads update split counters through DS and SS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,04ffh
+            mov ax,0ffffh
+            mov [0503h],ax
+            mov [bp+4],ax
+            mov [bp+8],ax
+            mov ax,1
+            mov [bp+12],ax
+            mov bx,0503h
+            add [bx],ax
+            jnc failed
+            adc [bp+4],ax
+            jnc failed
+            mov bx,3
+            add [bp+8],bx
+            sub [bp+12],bx
+            jnc failed
+            mov di,0507h
+            db 36h,8bh,15h       ; MOV DX,SS:[DI]
+            cmp dx,2
+            jne failed
+            mov si,0503h
+            mov [si+4],dx
+            lea dx,[di-1]
+            cmp dx,0506h
+            jne failed
+            mov ax,ds
+            cmp ax,0
+            jne failed
+            mov al,74h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x74]);
+        assert.deepEqual([0x503, 0x504, 0x507, 0x508, 0x1503, 0x1504, 0x1507, 0x1508, 0x150b, 0x150c].map(f.readRam),
+            [0, 0, 2, 0, 1, 0, 2, 0, 0xfe, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x503, 1], [0x504, 1], [0x1503, 1], [0x1504, 1],
+            [0x1507, 1], [0x1508, 1], [0x150b, 1], [0x150c, 1],
+            [0x1507, 1], [0x1508, 1]
+        ]);
+    });
+}

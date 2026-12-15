@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS file-read counters — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0d77c6cf`.
+Integrated low-SRAM floppy DMA from `36de9427`. The staged replay
+read the original boot sector through wired DMA and verified its
+bytes in SRAM. Register compares and split file-read counters now
+run on both solvers. The next stop is `8F99:0774` on an indexed MUL.
+
 ## Wired 386DX FreeDOS handle setup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `1023f868`.
