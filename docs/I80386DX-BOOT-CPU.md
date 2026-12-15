@@ -703,7 +703,10 @@ Add `--timing` to report wall time, host CPU time, bus phases per
 second, and retired guest instructions per second for the requested
 run. The measurement starts after board construction and reset.
 Disk and UART waits count toward bus phases and wall time, so report
-the boot stage and phase budget when comparing runs.
+the boot stage and phase budget when comparing runs. The default budget
+is 24,000 phases. Explicit budgets up to 10,000,000 phases allow the
+original floppy loader to finish reading the kernel and transfer
+control to it.
 
 A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
@@ -845,6 +848,12 @@ unaltered guest code. On the compiled board the kernel was executing
 inside the decompressor at `12CE:0091` after 1,560,001 phases. This probe
 covers the kernel from its entry and uses an EPROM staging program for
 the initial load. [FreeDOS 1.4 Floppy Edition](https://www.freedos.org/download/).
+
+The raw-image CLI also reached the decompressor from reset using the
+original 1.44 MB floppy and 640 KiB of SRAM. The compiled PGA board
+transferred 58,880 bytes through DMA and reached `12CE:0064` after
+4,200,000 bus phases. It had retired 306,637 instructions without a
+circuit fault. This run reached the phase limit inside the decompressor.
 
 ## Kernel startup in high conventional memory
 

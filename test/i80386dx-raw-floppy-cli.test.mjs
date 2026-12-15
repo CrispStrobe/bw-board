@@ -50,6 +50,14 @@ test('raw floppy CLI reports the stopped CS:IP and phase budget separately', con
     assert.equal(report.fault, null);
 });
 
+test('raw floppy CLI accepts a long boot budget and stops early at a guest halt', context => {
+    const {status, report} = runImage(context, () => {}, '--phase-budget=10000000', '--timing');
+    assert.equal(status, 0);
+    assert.equal(report.phaseBudget, 10_000_000);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.ok(report.timing.phasesExecuted < 24_000);
+});
+
 test('raw floppy CLI reports an unsupported guest opcode at the boot entry point', context => {
     const {status, report} = runImage(context, raw => { raw[0] = 0xcc; });
     assert.equal(status, 1);
