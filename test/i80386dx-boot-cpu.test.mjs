@@ -3093,3 +3093,39 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x5ff, 1], [0x600, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS COM allocation adjusts and shifts split stack words`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0513h
+            mov ax,0015h
+            mov [bp-10h],ax
+            db 83h,6eh,0f0h,11h ; SUB word [BP-10h], 11h
+            jc failed
+            mov cx,5
+            sub cx,[bp-10h]
+            cmp cx,1
+            jne failed
+            shl word ptr [bp-10h],cl
+            mov ax,[bp-10h]
+            cmp ax,8
+            jne failed
+            mov al,8dh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8d]);
+        assert.deepEqual([0x1503, 0x1504].map(f.readRam), [8, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [
+                [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1]
+            ]);
+    });
+}

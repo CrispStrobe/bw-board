@@ -3,23 +3,140 @@ import {assembleRaw} from '../i8086-asm.js';
 export const WIRED_VIDEO_ENTRY = 0xd00;
 export const TEXT_ROWS = 25;
 export const TEXT_COLUMNS = 80;
+export const WIRED_CURSOR_POSITION = 0x450;
+export const WIRED_CURSOR_SHAPE = 0x460;
+export const TEXT_CURSOR_SHAPE = 0x0607;
 
 export function assembleWiredVideo(com1Base) {
     return assembleRaw(`
+        push ds
+        push ax
+        xor ax,ax
+        mov ds,ax
+        pop ax
         cmp ah,0eh
-        jne control
-        call serial_byte
-        iret
+        je teletype
+        cmp ah,3
+        je read_cursor
+        cmp ah,9
+        je write_cell
 
-    control:
         push ax
         push cx
         push dx
         cmp ah,2
-        jne clear_window
+        je set_cursor
+        jmp clear_window
+    set_cursor:
+        mov [${WIRED_CURSOR_POSITION}],dx
         mov cx,dx
         call cursor
         jmp done
+
+    read_cursor:
+        mov cx,[${WIRED_CURSOR_SHAPE}]
+        mov dx,[${WIRED_CURSOR_POSITION}]
+        jmp return_video
+
+    teletype:
+        call serial_byte
+        push dx
+        mov dx,[${WIRED_CURSOR_POSITION}]
+        cmp al,13
+        je carriage_return
+        cmp al,10
+        je line_feed
+        cmp al,8
+        je backspace
+        cmp al,32
+        jb store_cursor
+        inc dl
+        cmp dl,${TEXT_COLUMNS}
+        jb store_cursor
+        mov dl,0
+    line_feed:
+        cmp dh,${TEXT_ROWS - 1}
+        jae store_cursor
+        inc dh
+        jmp store_cursor
+    carriage_return:
+        mov dl,0
+        jmp store_cursor
+    backspace:
+        cmp dl,0
+        je store_cursor
+        dec dl
+    store_cursor:
+        mov [${WIRED_CURSOR_POSITION}],dx
+        pop dx
+        jmp return_video
+
+    write_cell:
+        push cx
+        push si
+        push ax
+        mov al,27
+        call serial_byte
+        mov al,'7'
+        call serial_byte
+        call csi
+        mov al,'0'
+        call serial_byte
+        mov al,';'
+        call serial_byte
+        mov al,'3'
+        test bl,8
+        jz foreground
+        mov al,'9'
+    foreground:
+        call serial_byte
+        mov al,bl
+        call color_digit
+        mov al,';'
+        call serial_byte
+        mov al,'4'
+        call serial_byte
+        mov al,bl
+        mov cl,4
+        shr al,cl
+        call color_digit
+        test bl,80h
+        jz end_attributes
+        mov al,';'
+        call serial_byte
+        mov al,'5'
+        call serial_byte
+    end_attributes:
+        mov al,'m'
+        call serial_byte
+        pop ax
+        push ax
+        cmp al,0dbh
+        jne print_cell
+        mov al,0e2h
+        call serial_byte
+        mov al,096h
+        call serial_byte
+        mov al,088h
+    print_cell:
+        call serial_byte
+        mov al,27
+        call serial_byte
+        mov al,'8'
+        call serial_byte
+        pop ax
+        pop si
+        pop cx
+        jmp return_video
+
+    color_digit:
+        and ax,7
+        mov si,ax
+        mov al,cs:[si+color_order]
+        jmp serial_byte
+    color_order:
+        ; VGA orders the color bits as blue, green, red.
+        db '0','4','2','6','1','5','3','7'
 
     clear_window:
         cmp dh,${TEXT_ROWS - 1}
@@ -69,6 +186,8 @@ export function assembleWiredVideo(com1Base) {
         pop dx
         pop cx
         pop ax
+    return_video:
+        pop ds
         iret
 
     cursor:

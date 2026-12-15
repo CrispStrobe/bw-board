@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS color banner — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-handoff`. Base: `35c6d2a0`.
+Staged runs read the original `FDBANNER.COM` sector through wired DMA
+and paint the opening cells over COM1. The serial BIOS tracks the
+page-zero cursor and writes individual attributed cells. This branch
+includes the functional 386 worker session update from current master.
+
 ## Wired 386DX FreeCOM startup batch execution — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-batch-execution`. Base: `01698561`.

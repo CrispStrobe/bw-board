@@ -137,3 +137,74 @@ for (const [name, com1, ax] of [
         assert.deepEqual(board.drainSerial(), []);
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: DOS text cells retain the cursor and use their foreground and background colors`, () => {
+        const {board} = boot(backend, `
+            mov ax,0140h
+            mov ds,ax
+            xor bx,bx
+            mov dx,004fh
+            mov ax,0200h
+            int 10h
+            mov ax,0e41h
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp dx,0100h
+            jne failed
+            cmp cx,0607h
+            jne failed
+
+            mov bx,001fh
+            mov cx,1
+            mov ax,09dbh
+            stc
+            int 10h
+            jnc failed
+            cmp ax,09dbh
+            jne failed
+            cmp bx,001fh
+            jne failed
+            cmp cx,1
+            jne failed
+            mov ax,0300h
+            int 10h
+            cmp dx,0100h
+            jne failed
+            mov ax,ds
+            cmp ax,0140h
+            jne failed
+
+            mov ax,0e08h
+            int 10h
+            mov ax,0e42h
+            int 10h
+            mov ax,0e08h
+            int 10h
+            mov ax,0e0dh
+            int 10h
+            mov ax,0e0ah
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp dx,0200h
+            jne failed
+            cli
+            mov al,5bh
+            out 80h,al
+            hlt
+        failed:
+            cli
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5b);
+        assert.deepEqual(read(board, 0x450, 2), [0, 2]);
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'),
+            '\x1b[01;80HA\x1b7\x1b[0;97;44m█\x1b8\bB\b\r\n');
+    });
+}

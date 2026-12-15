@@ -1483,3 +1483,29 @@ A later checkpoint at `1118:5FC5` ran through 196,608 phases without
 a circuit fault, retiring 17,868 instructions and handling 93
 software interrupts. Booting from reset to an interactive prompt
 remains unverified.
+
+## FreeDOS color banner
+
+The single-page serial text BIOS records the cursor in the BIOS data
+area. INT 10h AH=03h returns its position and shape. Teletype output
+updates the position for carriage returns, line feeds, backspaces
+and column wrap. AH=09h accepts a single printable ASCII or CP437
+full-block cell on page zero. The ROM emits ANSI colors for the
+text attribute, writes the cell and restores the terminal cursor.
+The cursor remains at its pre-write position.
+[BIOS cursor query](https://fd.lod.bz/rbil/interrup/video/1003.html).
+[BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
+[Terminal escape sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+Starting at the DOS EXEC request for `A:\FREEDOS\BIN\FDBANNER.COM`,
+a wired replay transferred the original floppy image's sector 191
+to SRAM at `4840h`. At phase 262,144 all 512 bytes matched. The
+sector was absent at that address in the starting checkpoint.
+
+A separate replay started at the banner's first BIOS cell write,
+`22B4:0136`. It emitted ANSI-colored cells and UTF-8 full blocks over
+COM1 and continued painting after 98,304 phases. This checkpoint
+bypasses earlier startup utilities. For example, `VFONT.COM` requests
+the BIOS character-and-attribute read service, outside the wired
+serial ROM's current coverage. A cold boot to an interactive prompt
+remains unverified.

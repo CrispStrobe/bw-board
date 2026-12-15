@@ -911,6 +911,19 @@ const FORMS = new Map([
     [0x8827, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'bx'}], // MOV [BX], AH
     [0x83e2, {length: 3}], // AND DX, imm8
     [0x85c2, {length: 2}], // TEST DX, AX
+    // FreeDOS COM loading and text banner output.
+    [0x3b7f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // CMP DI, [BX+disp8]
+    [0x836e, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SUB word [BP+disp8], imm8
+    [0x2b4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // SUB CX, [BP+disp8]
+    [0xd366, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // SHL word [BP+disp8], CL
+    [0x8a3e, {length: 4, kind: 'memory-read', width: 1}], // MOV BH, [disp16]
+    [0x86c4, {length: 2}], // XCHG AH, AL
+    [0x30e6, {length: 2}], // XOR DH, AH
+    [0x884e, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], CL
+    [0xfecc, {length: 2}], // DEC AH
+    [0x8a9f, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV BL, [BX+disp16]
+    [0xfec6, {length: 2}], // INC DH
+    [0xfeca, {length: 2}], // DEC DL
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1233,7 +1246,11 @@ export class I80386DXBootCPU {
             const top = cx >>> 8;
             const left = cx & 0xff;
             const clear = ax === 0x0600 && top < TEXT_ROWS && left < TEXT_COLUMNS && top <= bottom && left <= right;
-            const video = vector === 0x10 && (functionNumber === 0x0e || cursor || clear);
+            const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
+            const glyph = ax & 0xff;
+            const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0 && cx === 1 &&
+                ((glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xdb);
+            const video = vector === 0x10 && (functionNumber === 0x0e || cursor || readCursor || clear || writeCell);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;
