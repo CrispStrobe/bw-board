@@ -10051,8 +10051,9 @@ export class BoardImpl {
   }
 
   /**
-   * The buzzer an MCU pin is wired to, either way round (VCC→a, MCU→b or
-   * MCU→a, GND→b), or null.
+   * The sounder (buzzer, speaker or earphone) an MCU pin drives, either way
+   * round (VCC→a, MCU→b or MCU→a, GND→b), directly or through series
+   * resistors (see `_findSounderOnPin`), or null.
    *
    * THE PIN NAMESPACE DOES NOT LIVE ONLY ON `kind: 'mcu'`. It lives on the
    * MCU-surface part: the bare body (kind 'mcu') OR any device model that
@@ -10072,23 +10073,106 @@ export class BoardImpl {
    */
   _buzzerOnPin(pin) {
     const wanted = String(pin).toLowerCase();
-    for (const part of this.parts) {
-      if (part.kind !== 'buzzer') continue;
-      for (const term of ['a', 'b']) {
-        const buzzerNet = this._netForTerminal(part.id, term);
-        if (!buzzerNet) continue;
-        const net = this.netMap.get(buzzerNet);
-        if (!net) continue;
-        for (const t of net.terminals) {
-          const p = this.partMap.get(t.part);
-          if (!p || String(t.terminal).toLowerCase() !== wanted) continue;
-          if (p.kind === 'mcu') return part;
-          const model = getDevice(p.kind);
-          if (model && model.gpioFollowsPinStates) return part;
-        }
+    const index = this._sounderIndex();
+    if (!index.has(wanted)) index.set(wanted, this._findSounderOnPin(wanted));
+    return index.get(wanted);
+  }
+
+  /**
+   * Per-netlist memo of `_buzzerOnPin` answers: a pin edge asks on every
+   * toggle, and the walk below is not free. Keyed on the drawn netlist's
+   * identity, which every netlist installation replaces.
+   */
+  _sounderIndex() {
+    if (this._sounderIndexSource !== this.nets || this._sounderIndexParts !== this.parts) {
+      this._sounderByPin = new Map();
+      this._sounderIndexSource = this.nets;
+      this._sounderIndexParts = this.parts;
+    }
+    return this._sounderByPin;
+  }
+
+  /**
+   * THE SOUNDER MAY SIT BEHIND A SERIES RESISTOR. An 8 ohm loudspeaker cannot
+   * hang straight on a GPIO (it would draw 600 mA), so it is drawn the honest
+   * way: pin -> 220 ohm -> speaker -> GND. Matching only a buzzer wired
+   * straight to the pin left that speaker silent: setTone() returned false and
+   * buzzerTone() read {hz: 0} (bw-board#885). So the walk starts at each
+   * sounder (buzzer, speaker, earphone) terminal and follows the DRAWN net
+   * through series resistors until it meets the pin on an MCU surface. Only
+   * resistors are crossed, and only from a node that joins exactly two
+   * terminals: a transistor or a gate is a driver with its own behaviour, not
+   * a wire, and a resistor hanging off a rail or a shared node is a pull-up or
+   * a divider, not the series path. A supply rail is never a tone pin. When
+   * more than one sounder reaches the pin, the one fewest resistors away
+   * wins, so a buzzer wired straight to the pin is still the answer it always
+   * was.
+   *
+   * @param {string} wanted lower-cased pin name
+   * @returns {object|null}
+   */
+  _findSounderOnPin(wanted) {
+    const byTerminal = new Map();
+    for (const net of this.nets) {
+      for (const t of net.terminals) {
+        let m = byTerminal.get(t.part);
+        if (!m) byTerminal.set(t.part, m = new Map());
+        if (!m.has(t.terminal)) m.set(t.terminal, net);
       }
     }
-    return null;
+    const isPinOnSurface = t => {
+      const p = this.partMap.get(t.part);
+      if (!p || String(t.terminal).toLowerCase() !== wanted) return false;
+      if (p.kind === 'mcu') return true;
+      const model = getDevice(p.kind);
+      return Boolean(model && model.gpioFollowsPinStates);
+    };
+    // A supply rail is not a tone pin. A speaker's return lead sits on GND,
+    // and so does the MCU's own `gnd` terminal: without this, setTone('gnd')
+    // would "find" the speaker.
+    const isRail = net => net.terminals.some(t => {
+      const p = this.partMap.get(t.part);
+      return p && (RAIL_KINDS.has(p.kind) || SUPPLY_PIN.test(String(t.terminal)));
+    });
+    const reachesPin = net => !isRail(net) && net.terminals.some(isPinOnSurface);
+    let best = null;
+    let bestHops = Infinity;
+    for (const part of this.parts) {
+      if (!SOUNDER_KINDS.has(part.kind)) continue;
+      const own = byTerminal.get(part.id);
+      if (!own) continue;
+      // Breadth-first over nets, one hop per resistor crossed.
+      const seen = new Set();
+      let frontier = [];
+      for (const term of ['a', 'b']) {
+        const net = own.get(term);
+        if (net && !seen.has(net)) { seen.add(net); frontier.push(net); }
+      }
+      for (let hops = 0; frontier.length && hops < bestHops && hops <= MAX_SERIES_HOPS; hops++) {
+        if (frontier.some(reachesPin)) {
+          best = part;
+          bestHops = hops;
+          break;
+        }
+        const next = [];
+        for (const net of frontier) {
+          // Only a SERIES node is crossed: the sounder (or the previous
+          // resistor) and one resistor, nothing else. A rail or a node with a
+          // pull-down on it is not a series path: crossing the ground net's
+          // pull-downs would hand a speaker to every button pin on the bench.
+          if (net.terminals.length !== 2) continue;
+          for (const t of net.terminals) {
+            const r = this.partMap.get(t.part);
+            if (!r || r.kind !== 'resistor') continue;
+            for (const [, other] of byTerminal.get(r.id) ?? []) {
+              if (!seen.has(other)) { seen.add(other); next.push(other); }
+            }
+          }
+        }
+        frontier = next;
+      }
+    }
+    return best;
   }
 
   /**
@@ -10121,6 +10205,15 @@ export class BoardImpl {
     return true;
   }
 }
+
+/** Parts setTone() can sound: anything that turns a pin's oscillation into sound. */
+const SOUNDER_KINDS = new Set(['buzzer', 'speaker', 'earphone']);
+/** Series resistors followed from a pin to a sounder (pin -> R -> speaker is one). */
+const MAX_SERIES_HOPS = 2;
+/** Parts that make a net a supply rail. */
+const RAIL_KINDS = new Set(['gnd', 'vcc']);
+/** MCU-surface terminal names that are supply pins, never a GPIO (gnd, gnd_1, 5v, 3v3, vdd, ...). */
+const SUPPLY_PIN = /^(gnd|vss|agnd|vcc|vdd|avcc|vin|vbus|vsys|5v|3v3|3\.3v)[_\d]*$/i;
 
 /**
  * The value a 'sample'-capture scope channel records at its sample instant.

@@ -1,7 +1,7 @@
 /** Own a functional 386 PC in a module worker. Await each command before sending the next. */
-export async function createI80386Worker(options = {}, {
-    worker = new Worker(new URL('./i80386-worker-entry.js', import.meta.url), {type: 'module'})
-} = {}) {
+export async function createI80386Worker(options = {}, {worker, signal} = {}) {
+    signal?.throwIfAborted();
+    worker ??= new Worker(new URL('./i80386-worker-entry.js', import.meta.url), {type: 'module'});
     let pending = null, closed = false, id = 0;
 
     function receive({data}) {
@@ -20,8 +20,11 @@ export async function createI80386Worker(options = {}, {
         worker.removeEventListener('message', receive);
         worker.removeEventListener('error', fail);
         worker.removeEventListener('messageerror', fail);
+        signal?.removeEventListener('abort', abort);
         worker.terminate();
     }
+
+    function abort() { close(signal.reason); }
 
     function fail(event) {
         close(event.error ?? new Error(event.message ?? '386 worker failed'));
@@ -44,19 +47,25 @@ export async function createI80386Worker(options = {}, {
     worker.addEventListener('message', receive);
     worker.addEventListener('error', fail);
     worker.addEventListener('messageerror', fail);
+    signal?.addEventListener('abort', abort, {once: true});
+    let inputCapabilities;
     try {
-        await request('init', options);
+        inputCapabilities = await request('init', options);
+        signal?.throwIfAborted();
     } catch (error) {
         close();
         throw error;
     }
     return {
+        inputCapabilities: Object.freeze(inputCapabilities),
         resume: () => request('resume'),
         pause: () => request('pause'),
         reset: () => request('reset'),
-        advance: (budgetNs, {video = true} = {}) => request('advance', {budgetNs, video}),
+        advance: (budgetNs, {video = true, inputs} = {}) => request('advance', {budgetNs, video, inputs}),
         snapshot: ({video = true} = {}) => request('snapshot', {video}),
         keyIn: byte => request('key', {byte}),
+        mouseIn: ({dx, dy, buttons}) => request('mouse', {kind: 'mouse', dx, dy, buttons}),
+        captureFloppy: () => request('captureFloppy'),
         sendSerial: byte => request('serial', {byte}),
         readMemory: (address, length) => request('readMemory', {address, length}),
         setBreakpoint: spec => request('setBreakpoint', spec),
