@@ -1113,3 +1113,16 @@ memory-initialization loop and began populating file-table links,
 then stopped at `8F99:C6D0` on an unsupported `CMP DI, -1`.
 This probe started with the checkpoint in wired SRAM. A boot from
 reset to a DOS prompt remains unverified.
+
+## DOS device records and path lookup
+
+The wired adapter now runs the instruction forms used to build
+DOS device records, update their flags, and load far pointers into
+DS:SI and ES:DI. Both net solvers cover split pointer reads and word
+stores, ES overrides, and read-modify-write byte updates.
+
+A checkpoint from the original FreeDOS 1.4 floppy at `8F59:E0F7`
+continued through drive-table setup, the first DOS device open, and
+its path lookup. The compiled board stopped after 140,994 bus phases
+at `8F59:98C6` on an unsupported `CMP DX, [BP-22]`. The checkpoint
+stages RAM and BIOS vectors before execution.
