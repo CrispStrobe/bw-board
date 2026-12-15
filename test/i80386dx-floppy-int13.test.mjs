@@ -81,6 +81,66 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(result.isa8237.transferred, 512);
     });
 
+    test(`${backend}: INT 13h reads to a low DOS buffer outside the BIOS and stack`, () => {
+        const media = createI80386DXFloppyStage2Image({int13: true});
+        media.floppyImage.set(assembleRaw(`
+            mov ax,0182h
+            mov es,ax
+            mov bx,000ch
+            mov ax,0201h
+            mov cx,2
+            xor dx,dx
+            int 13h
+            jc failed
+            cmp ax,1
+            jne failed
+            mov al,0e9h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x7c00));
+        const board = boot(backend, media);
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe9);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x8000);
+        assert.equal(result.isa8237.transferred, 1024);
+        assert.deepEqual(read(board, 0x182c, 512), media.floppyImage.subarray(512));
+    });
+
+    test(`${backend}: INT 13h rejects a buffer that overlaps a relocated stack`, () => {
+        const media = createI80386DXFloppyStage2Image({int13: true});
+        media.floppyImage.set(assembleRaw(`
+            mov ax,0120h
+            mov ss,ax
+            mov sp,00a0h
+            mov bx,1100h
+            mov ax,0201h
+            mov cx,2
+            xor dx,dx
+            int 13h
+            jnc failed
+            cmp ah,9
+            jne failed
+            mov al,0eah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x7c00));
+        const board = boot(backend, media);
+        const result = board.runPhases(18000);
+        assert.equal(result.postByte, 0xea);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0xa0);
+        assert.equal(result.isa8237.transferred, 512);
+    });
+
     test(`${backend}: INT 13h uses the wired IVT and saved FLAGS before returning to the loader`, () => {
         const media = createI80386DXFloppyStage2Image({int13: true});
         const board = boot(backend, media);
@@ -131,6 +191,7 @@ test('compiled: INT 13h uses the caller sector and destination rather than the d
 
 for (const [label, request, status] of [
     ['unsupported command', [0xb8, 0x01, 0x04, 0xbb, 0x00, 0x80], 1],
+    ['BIOS scratch overlap', [0xb8, 0x01, 0x02, 0xbb, 0x50, 0x05], 9],
     ['DMA page crossing', [0xb8, 0x01, 0x02, 0xbb, 0x01, 0xfe], 9]
 ]) {
     test(`compiled: INT 13h rejects ${label} with carry set and no second transfer`, () => {

@@ -682,6 +682,105 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 3], [0x170a, 1], [0x170a, 1]]);
     });
 
+    test(`${netBackend}: DOS path flags and cursor words use the relocated stack segment`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0607h
+            mov word ptr [bp-4],0ffffh
+            mov word ptr [bp-2],12ffh
+            mov dx,0ffffh
+            db 3bh,56h,0fch
+            jne failed
+            db 80h,66h,0feh,0bfh
+            stc
+            db 0ffh,46h,0fch
+            jnc failed
+            mov ax,12bfh
+            db 3bh,46h,0feh
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x1603, 0x1604, 0x1605, 0x1606].map(f.readRam), [0, 0, 0xbf, 0x12]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read').map(cycle => cycle.address),
+            [0x1603, 0x1604, 0x1605, 0x1603, 0x1604, 0x1605]);
+    });
+
+    test(`${netBackend}: indexed far-pointer loads supply DOS record offsets and segment values`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0701h
+            mov bp,0667h
+            mov ax,0700h
+            mov [0603h],ax
+            mov ax,0200h
+            mov [0605h],ax
+            mov bx,0600h
+            db 0c4h,47h,3
+            cmp ax,0700h
+            jne failed
+            db 8ch,46h,0fch
+            db 0c4h,57h,3
+            db 81h,0fah,0,7
+            jne failed
+            db 26h,0c6h,06h,3,7,5ah
+            mov si,0
+            db 26h,0ffh,0b4h,3,7
+            pop ax
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x1663, 0x1664, 0x16ff, 0x1700].map(f.readRam), [0, 2, 0x5a, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x603, 1], [0x604, 3], [0x603, 1], [0x604, 3],
+            [0x2703, 1], [0x2704, 1], [0x16ff, 1], [0x1700, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS converts sector numbers with wired word operands and calls the selected routine`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov sp,0701h
+            mov si,0600h
+            mov ax,9
+            mov [0603h],ax
+            mov ax,18
+            mov [0605h],ax
+            mov ax,0103h
+            db 0f7h,64h,3
+            db 0f7h,74h,5
+            mov di,0620h
+            db 89h,45h,3
+            db 89h,55h,7
+            db 0b8h
+            dw handler
+            db 0ffh,0d0h
+            hlt
+        handler:
+            mov al,5ah
+            out 80h,al
+            ret
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x623, 0x624, 0x627, 0x628].map(f.readRam), [129, 0, 9, 0]);
+    });
+
     test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0ffffh
