@@ -3491,3 +3491,87 @@ for (const netBackend of ['reference', 'compiled']) {
             [0x503]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: the language menu uses SS locals and an ES-relative key comparison`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov es,ax
+            mov bp,0430h
+            mov al,0ffh
+            mov [141eh],al
+            mov al,2
+            db 00h,46h,0eeh     ; ADD [BP-12h], AL
+            jnc failed
+            mov al,'1'
+            mov [1646h],al
+            mov si,0600h
+            db 26h,3ah,44h,46h ; CMP AL, ES:[SI+46h]
+            jne failed
+            mov si,0200h
+            mov al,0dh
+            mov [16afh],al
+            db 80h,7ah,7fh,0dh ; CMP byte [BP+SI+7Fh], 0Dh
+            jne failed
+            mov al,94h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x94]);
+        assert.equal(f.readRam(0x141e), 1);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').map(({address}) => address),
+            [0x141e, 0x1646, 0x16af]);
+    });
+
+    test(`${netBackend}: FreeCOM startup computes lengths and updates a split counter word`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0ffffh
+            mov [0603h],ax
+            mov si,0603h
+            db 83h,04h,2       ; ADD word [SI], 2
+            jnc failed
+            mov ax,8001h
+            mov [0501h],ax
+            mov ax,3
+            db 0f7h,26h,01h,05h ; MUL word [0501h]
+            cmp ax,8003h
+            jne failed
+            cmp dx,1
+            jne failed
+            mov bp,0300h
+            db 81h,0edh,0feh,00h ; SUB BP, 00FEh
+            db 01h,0eah        ; ADD DX, BP
+            cmp dx,0203h
+            jne failed
+            db 80h,0ceh,4ch    ; OR DH, 4Ch
+            cmp dx,4e03h
+            jne failed
+            mov ax,0603h
+            mov [01fah],ax
+            db 3bh,76h,0f8h    ; CMP SI, [BP-8]
+            jne failed
+            mov di,0100h
+            db 8dh,7bh,0fch    ; LEA DI, [BP+DI-4]
+            cmp di,02feh
+            jne failed
+            mov al,95h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x95]);
+        assert.deepEqual([f.readRam(0x603), f.readRam(0x604)], [1, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 1], [0x501, 2], [0x1fa, 2]]);
+    });
+}

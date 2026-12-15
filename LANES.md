@@ -1,3 +1,10 @@
+## Wired 386DX FreeDOS language menu and video query — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-kernel-services`. Base: `602744cd`.
+The wired CPU handles additional forms from the language menu and
+FreeCOM startup. The serial BIOS reports the current video mode,
+column count, and active page through INT 10h AH=0Fh.
+
 ## Wired 386DX floppy waits through timer interrupts — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-drive-check`. Base: `81dcb682`.

@@ -125,7 +125,7 @@ for (const backend of ['reference', 'compiled']) {
 
 for (const [name, com1, ax] of [
     ['COM1 is absent', false, '0e41h'],
-    ['the guest requests another video function', true, '0f41h']
+    ['the guest requests another video function', true, '0a41h']
 ]) {
     test(`compiled: INT 10h is refused when ${name}`, () => {
         const {board} = boot('compiled', `mov ax,${ax}\nint 10h\nhlt`, {com1});
@@ -139,6 +139,40 @@ for (const [name, com1, ax] of [
 }
 
 for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: the serial BIOS reports the current video mode, columns and active page`, () => {
+        const {board} = boot(backend, `
+            mov ax,0140h
+            mov ds,ax
+            mov bx,0a57ch
+            mov dx,1234h
+            mov ax,0f41h
+            stc
+            int 10h
+            jnc failed
+            cmp ax,5003h
+            jne failed
+            cmp bx,007ch
+            jne failed
+            cmp dx,1234h
+            jne failed
+            mov ax,ds
+            cmp ax,0140h
+            jne failed
+            mov al,5eh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(16000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5e);
+        assert.equal(result.cpu.softwareInterruptCount, 1);
+        assert.deepEqual(board.drainSerial(), []);
+    });
+
     test(`${backend}: DOS text cells retain the cursor and use their foreground and background colors`, () => {
         const {board} = boot(backend, `
             mov ax,0140h

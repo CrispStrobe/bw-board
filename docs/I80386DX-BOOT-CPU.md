@@ -1630,3 +1630,22 @@ The regression programs the PIT to interrupt while DMA is still
 transferring a sector. On both solvers, the BIOS services IRQ0, waits
 for IRQ6, and returns with the correct count. Reads match the original
 sector bytes, and writes reach the disk image through channel 2.
+
+## FreeDOS language menu and video mode query
+
+The wired adapter handles the language menu's byte updates to stack
+locals and its ES-relative key comparison. Added FreeCOM startup
+forms cover length calculations and a split-word counter update.
+
+A staged run of the original FreeDOS kernel began at `8F99:B109`
+and printed the language selector over COM1. With `1` and Enter
+queued on COM1, it printed the singlestepping status and was still
+running without a fault at phase 131,072.
+A separate checkpoint at `8F99:B2F8` exercised the key comparison
+after selection and continued into the kernel's configuration code.
+
+INT 10h AH=0Fh returns the mode and column count from the BIOS data
+area and reports page zero in BH. A staged FreeCOM run at
+`1118:2BCF` returned from this query and continued into the DOS
+kernel. Boot from reset through the language menu remains unverified.
+[BIOS video-mode query](https://fd.lod.bz/rbil/interrup/video/100f.html).

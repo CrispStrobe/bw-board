@@ -6,6 +6,7 @@ export const TEXT_COLUMNS = 80;
 export const WIRED_CURSOR_POSITION = 0x450;
 export const WIRED_CURSOR_SHAPE = 0x460;
 export const WIRED_TEXT_MODE = 0x449;
+export const WIRED_TEXT_COLUMNS = 0x44a;
 export const WIRED_TEXT_FONT_HEIGHT = 0x485;
 export const TEXT_FONT_HEIGHT = 16;
 export const TEXT_CURSOR_SHAPE = 0x0607;
@@ -35,7 +36,13 @@ export function assembleWiredVideo(com1Base) {
         cmp ah,3
         je read_cursor
         cmp ah,8
-        je read_cell
+        jne check_mode_query
+        jmp read_cell
+    check_mode_query:
+        cmp ah,0fh
+        jne check_cell_write
+        jmp read_mode
+    check_cell_write:
         cmp ah,9
         jne window_control
         jmp write_cells
@@ -106,6 +113,12 @@ export function assembleWiredVideo(com1Base) {
         mov ax,es:[di]
         pop di
         pop es
+        jmp return_video
+
+    read_mode:
+        mov ah,[${WIRED_TEXT_COLUMNS}]
+        mov al,[${WIRED_TEXT_MODE}]
+        xor bh,bh
         jmp return_video
 
     teletype:

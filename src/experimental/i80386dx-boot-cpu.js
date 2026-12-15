@@ -982,6 +982,17 @@ const FORMS = new Map([
     [0x28d8, {length: 2}], // SUB AL, BL
     [0x8a15, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV DL, [DI]
     [0xfece, {length: 2}], // DEC DH
+    // FreeDOS language menu, command environment and FreeCOM startup.
+    [ZERO_OPCODE_TAG | 0x0046, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], AL
+    [0x3a44, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 1}], // CMP AL, [SI+disp8]
+    [0xf726, {length: 4, kind: 'memory-read', width: 2}], // MUL word [disp16]
+    [0x01ea, {length: 2}], // ADD DX, BP
+    [0x8d7b, {length: 3}], // LEA DI, [BP+DI+disp8]
+    [0x81ed, {length: 4}], // SUB BP, imm16
+    [0x807a, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1, indexRegister: 'si'}], // CMP byte [BP+SI+disp8], imm8
+    [0x8304, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // ADD word [SI], imm8
+    [0x3b76, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // CMP SI, [BP+disp8]
+    [0x80ce, {length: 3}], // OR DH, imm8
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1318,7 +1329,7 @@ export class I80386DXBootCPU {
             const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0 &&
                 (cx === 0 || (glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xc4 || glyph === 0xdb);
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
-            const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x01 ||
+            const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
                 cursor || readCursor || clear || scrollPage || readCell || writeCell || defaultFont);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
