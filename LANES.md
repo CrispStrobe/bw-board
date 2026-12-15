@@ -7,6 +7,15 @@ on the compiled board before reaching `MOV [BP-2], ES` at
 `8F99:30FA`. Both solvers cover the added forms. A full boot to
 a DOS prompt remains open.
 
+## Wired 386DX FreeDOS path lookup and disk reads — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-path-lookup`.
+This branch integrates the parallel file-table and device-open work.
+The BIOS accepts DOS DMA buffers below `8000h` and checks reserved BIOS
+memory, the active stack, SRAM size and DMA page bounds. A staged
+original FreeDOS request transferred the first floppy sector to
+`182Ch`. All 512 bytes matched the image.
+
 ## Wired 386DX FreeDOS path normalization — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d48f8459`.

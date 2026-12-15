@@ -552,10 +552,11 @@ range must stay within the addressed track.
 The service saves the guest's DS and uses segment zero for its scratch
 area and BIOS status. The interrupt frame stays on the guest's stack,
 including when the boot loader changes SS after relocating.
-The physical range computed from ES:BX must start at or above `8000h`,
-fit in installed SRAM, and stay within one 64 KiB DMA page. The last byte
-may sit at the end of that page. Equivalent segment:offset pairs select
-the same page and offset. On success the service returns the sector
+The physical range computed from ES:BX must start at or above `0552h`,
+fit in installed SRAM, and stay within one 64 KiB DMA page. The BIOS
+also checks the active stack range, including the space used by a nested
+wired timer IRQ. The last byte may sit at the end of the DMA page.
+Equivalent segment:offset pairs select the same page and offset. On success the service returns the sector
 count in AL with AH and carry clear. Errors set carry and leave AL
 zero. AH reports 01h for an invalid function or count, 03h for write
 protection, 04h for a sector error, 09h for an invalid DMA buffer, or
@@ -1156,3 +1157,20 @@ The original FreeDOS 1.4 kernel ran from a staged checkpoint at
 software interrupts. It stopped at `8F99:30FA` on an unsupported
 `MOV [BP-2], ES`. This ran the guest after its registers and RAM had
 been staged. Booting from reset to the DOS prompt remains unverified.
+
+## FreeDOS configuration-disk reads
+
+The wired phase adapter now executes the indexed loads, comparisons,
+record writes and arithmetic used by DOS path lookup and sector
+address calculation.
+
+A checkpoint captured at `8F59:A429` from the original FreeDOS 1.4
+floppy requested one sector from cylinder 0, head 0, sector 1. It used
+`0182:000C`, a DMA destination at physical `182Ch`. With the floppy and
+DMA controller initialized over the wired bus, the BIOS completed one
+512-byte transfer and returned carry clear. The bytes in SRAM matched
+the original floppy image.
+
+The separate run staged at `8F59:98C6` passed path normalization and
+handle setup, then stopped at `8F59:1A11` on `CMP AX, CX` after
+223,738 phases. A cold boot to a DOS prompt remains unverified.
