@@ -728,9 +728,20 @@ command and a phase budget that reaches the menu.
 --serial-after='Select from Menu' --serial-input=2
 ```
 
-The CLI waits for room in the receive buffer before sending each byte.
-The JSON field `serialInputBytes` counts bytes accepted by COM1 during the
-run. Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
+Repeat `--serial-after` and `--serial-input` in matching order to answer
+multiple prompts. Each marker must appear in COM1 output after the
+previous reply has been queued. The CLI waits for room in the receive
+buffer before sending each byte. The JSON field `serialInputBytes`
+counts bytes accepted by COM1 during the run.
+
+Use `--serial-until=marker` to stop successfully when the marker appears
+after all queued replies. The report then contains
+`outcome: "serial-marker"` and `serialMarkerReached: true`. The command
+returns a nonzero exit status if the guest faults, halts, or exhausts
+the phase budget before the marker arrives. Markers match literal UART
+bytes, including any terminal escape sequences.
+
+Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
 

@@ -193,3 +193,88 @@ test('raw floppy CLI reports zero input bytes when the guest halts before the ma
     assert.equal(report.serialInputBytes, 0);
     assert.equal(report.postByte, 0xb7);
 });
+
+test('raw floppy CLI waits for a new occurrence of each prompt before replying', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e21h
+        int 10h
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+
+        mov cx,180
+    delay_prompt:
+        loop delay_prompt
+        mov ax,0100h
+        int 16h
+        jnz failed
+        mov ax,0e3eh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'B'
+        jne failed
+        xor ax,ax
+        int 16h
+        cmp al,13
+        jne failed
+
+        mov ax,0e21h
+        int 10h
+        xor ax,ax
+        int 16h
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `, 0x7c00)), '--serial-after=>', '--serial-input=A', '--serial-after=>', '--serial-input=B\r',
+    '--serial-until=!', '--timing');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serial, '!>>!');
+    assert.equal(report.serialInputBytes, 3);
+    assert.equal(report.serialMarkerReached, true);
+    assert.ok(report.timing.phasesExecuted < report.phaseBudget);
+    assert.notEqual(report.postByte, 0xff);
+});
+
+test('raw floppy CLI matches a serial stop marker across batches without sending input', context => {
+    const {status, report} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e4fh
+        int 10h
+        mov cx,180
+    delay_marker:
+        loop delay_marker
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+    `, 0x7c00)), '--serial-until=OK');
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serial, 'OK');
+    assert.equal(report.serialMarkerReached, true);
+    assert.equal(report.serialInputBytes, undefined);
+});
+
+test('raw floppy CLI fails a serial assertion when the guest halts before the marker', context => {
+    const {status, report} = runImage(context, () => {}, '--serial-until=Ready?');
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.serialMarkerReached, false);
+    assert.equal(report.postByte, 0xb7);
+});
+
+test('raw floppy CLI requires a marker for every reply in a sequence', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img',
+        '--serial-after=First?', '--serial-input=A', '--serial-input=B'
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Pair each input with a --serial-after=marker/);
+    assert.equal(result.stdout, '');
+});
