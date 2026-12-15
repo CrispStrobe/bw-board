@@ -22,15 +22,17 @@ for (const backend of ['reference', 'compiled']) {
         const result = run(backend, `
             mov ax,2211h
             mov [0600h],ax
+            mov bp,0580h
+            mov word ptr [bp+0],0600h
+            mov word ptr [bp+2],0100h
+            les di,[bp+0]
             mov ax,0100h
             mov ds,ax
-            mov es,ax
             mov ax,4411h
             mov [0600h],ax
             mov ax,0
             mov ds,ax
             mov si,0600h
-            mov di,0600h
             mov cx,3
             cld
             repe cmpsb
@@ -44,7 +46,7 @@ for (const backend of ['reference', 'compiled']) {
             hlt
         `, reads);
         assert.equal(result.postByte, 1);
-        assert.deepEqual(reads, [[0x600, 1], [0x1600, 1], [0x601, 1], [0x1601, 1]]);
+        assert.deepEqual(reads, [[0x580, 4], [0x600, 1], [0x1600, 1], [0x601, 1], [0x1601, 1]]);
     });
 }
 

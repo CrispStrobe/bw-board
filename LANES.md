@@ -3,10 +3,9 @@
 Owner: Codex. Branch: `feat/wired-386dx-string-compare`. Base: `a218c51a`.
 CMPSB and CMPSW schedule one physical source read and one destination
 read before executing each iteration. REPE and REPNE share the existing
-386 repeat semantics. Twenty focused tests passed, including repeated
+386 repeat semantics. All 25 focused tests passed, including repeated
 comparisons, aliased operands, split words, and segment limits. The
-FreeDOS directory scan still depends on the earlier read-modify-write
-operations in its disk loader.
+candidate also includes the published FreeDOS read-modify-write forms.
 
 ## Wired 386DX serial BIOS keyboard — DONE CANDIDATE, 2026-12-15
 
@@ -17,6 +16,15 @@ Both solvers exercise a relocated stack, status flags, and registers.
 With the earlier page-zero disk BIOS, FreeDOS 1.4 waits for keyboard input after its disk
 read error. Injecting Enter returns from INT 16h and reaches its unsupported
 INT 19h reboot call at `1FE0:7D5B`. The Brickwright pin is unchanged.
+
+## Wired 386DX boot loader read-modify-write — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-rmw`. Base: wired BIOS
+DMA pages. The loader's BP-relative ADD and ADC forms read and write
+their operands over the wired SRAM bus. Both solvers verify split
+transfers, carry propagation, and retirement after READY#.
+The FreeDOS 1.4 probe has started the second root-directory sector
+with DMA page 2 still selected when the 30,000-phase budget ends.
 
 ## Wired 386DX disk BIOS DMA pages — DONE CANDIDATE, 2026-12-15
 

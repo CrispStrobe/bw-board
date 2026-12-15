@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {assembleRaw} from '../src/i8086-asm.js';
 import {
     createI80386DXBootROM,
     createI80386DXMemoryBoard
@@ -174,6 +175,60 @@ test('a direct memory operand that exceeds the DS limit issues no data cycle', (
     assert.throws(() => f.run(), /DATA_LIMIT/);
     assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
     assert.equal(f.snapshot().retired, 1);
+});
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: a BP-relative ADD retires after both split SRAM writes`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov ds,ax
+            mov ax,0ffffh
+            mov [0603h],ax
+            xor ax,ax
+            mov ds,ax
+            mov ax,1
+            mov bp,0703h
+            db 1,86h,0,0ffh
+            hlt
+        `, 0x100)});
+        f.runUntil(() => f.completed.filter(cycle => cycle.kind === 'memory-write').length === 3);
+        const unretired = f.snapshot();
+        assert.equal(unretired.eflags & 1, 0);
+        assert.deepEqual([0x1603, 0x1604].map(f.readRam), [0, 0xff]);
+        for (let i = 0; i < 12; i++) f.phase({stallRam: true});
+        assert.deepEqual(f.snapshot(), unretired);
+        assert.equal(f.writingRam, true);
+
+        f.run();
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.deepEqual([0x1603, 0x1604].map(f.readRam), [0, 0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-'))
+            .slice(2).map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x1603, 1], ['memory-read', 0x1604, 1],
+            ['memory-write', 0x1603, 1], ['memory-write', 0x1604, 1]
+        ]);
+    });
+
+    test(`${netBackend}: consecutive BP-relative ADD and ADC carry into the next word`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov bp,0606h
+            mov word ptr [bp-3],0ffffh
+            mov word ptr [bp-1],1234h
+            db 83h,46h,0fdh,1
+            db 83h,56h,0ffh,0
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x603, 0x604, 0x605, 0x606].map(f.readRam), [0, 0, 0x35, 0x12]);
+        assert.equal(f.snapshot().eflags & 1, 0);
+    });
+}
+
+test('a BP-relative read-modify-write past the segment limit issues no data cycle', () => {
+    const f = fixture({program: assembleRaw('mov bp,0ffffh\ndb 83h,46h,0,1\nhlt', 0x100)});
+    assert.throws(() => f.run(), /DATA_LIMIT/);
+    assert.ok(f.completed.every(cycle => cycle.kind === 'code-read'));
 });
 
 test('a disconnected SRAM write lane cannot commit the store or advance the visible CPU', () => {

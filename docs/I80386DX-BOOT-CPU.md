@@ -719,17 +719,24 @@ and then from ES:DI. REPE and REPNE leave the repeat count, indexes,
 and flags to the instruction engine. Zero-count compares skip both
 operand cycles, and a word spanning data lanes is split on the bus.
 
+The loader updates its sector and segment counters with word ADD and
+ADC against BP-relative operands. The adapter reads the operand over
+the wired bus, lets the CPU core compute the result and flags, and
+writes the result back to the same address. An unaligned word can
+take two read cycles and two write cycles. The updated instruction
+pointer and flags become visible after the final write is acknowledged.
+
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
 SP to `7BA0`. The loader computes the FAT and root-directory locations
 and sends its progress dot through COM1. Its first directory read
 requests a buffer at `1FE0:63A0` (physical `261A0h`). The BIOS selects
 DMA page 2 and reads the sector into that buffer. The loader copies
-the sector with REP MOVSB and reaches a memory-destination ADD at
-`1FE0:7DD7`. The raw CLI shows `.` on COM1 and 1,024 DMA bytes, which
-include the boot and first directory sectors. The next instruction
-needs a wired read-modify-write operand. This probe uses an unpacked
-image supplied at runtime.
+the sector with REP MOVSB, updates the counters on its relocated
+stack, and starts the next directory-sector read. At 30,000 phases
+the compiled raw CLI shows `.` on COM1 and 1,369 DMA bytes with the
+second directory transfer still in progress. This probe uses an
+unpacked image supplied at runtime.
 [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
 
 With the earlier page-zero BIOS, FreeDOS printed `.Error!` and waited for

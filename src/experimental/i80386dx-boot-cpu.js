@@ -11,6 +11,9 @@ const FORMS = new Map([
     [0x0306, {length: 4, kind: 'memory-read', width: 2}], // ADD AX, [disp16]
     [0x0376, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD SI, [BP+disp8]
     [0x01c6, {length: 2}], // ADD SI, AX
+    [0x0186, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 2, writeBack: true}], // ADD [BP+disp16], AX
+    [0x8346, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], imm8
+    [0x8356, {length: 4, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADC [BP+disp8], imm8
     [0x11d7, {length: 2}], // ADC DI, DX
     [0x14, {length: 2}], // ADC AL, imm8
     [0x83d7, {length: 3}], // ADC DI, imm8
@@ -33,6 +36,7 @@ const FORMS = new Map([
     [0x3c, {length: 2}], // CMP AL, imm8
     [0x80fc, {length: 3}], // CMP AH, imm8
     [0x48, {length: 1}], // DEC AX
+    [0x4f, {length: 1}], // DEC DI
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
     [0xd1e8, {length: 2}], // SHR AX, 1
@@ -106,7 +110,10 @@ const FORMS = new Map([
     [0x8c86, {length: 4, kind: 'memory-write', width: 2, bpDisplacement: 2}], // MOV [BP+disp16], ES
     [0xc746, {length: 5, kind: 'memory-write', width: 2, bpDisplacement: 1}], // MOV word [BP+disp8], imm16
     [0xc45e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES BX, [BP+disp8]
+    [0xc47e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DI, [BP+disp8]
     [0xc4be, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES DI, [BP+disp16]
+    [0xc49e, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES BX, [BP+disp16]
+    [0xc47e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DI, [BP+disp8]
     [0x1e, {length: 1, stack: 'push'}], // PUSH DS
     [0x1f, {length: 1, stack: 'pop'}], // POP DS
     [0x5d, {length: 1, stack: 'pop'}], // POP BP
@@ -174,7 +181,7 @@ export class I80386DXBootCPU {
     #pendingOutput = null;
     #pendingInput = null;
     #memory = null;
-    #moveDestination = null;
+    #writeOperand = null;
     #comparison = null;
     #interrupts;
     #serialTeletype;
@@ -215,7 +222,7 @@ export class I80386DXBootCPU {
                     frame.writes.push(value);
                     return;
                 }
-                const memory = this.#moveDestination ?? this.#memory;
+                const memory = this.#writeOperand ?? this.#memory;
                 const index = this.#operandByte('memory-write', address, memory);
                 memory.bytes[index] = value;
             },
@@ -468,7 +475,7 @@ export class I80386DXBootCPU {
 
         if (form.moveString && (!form.repeat || this.#cpu.cx !== 0)) {
             this.#memory = this.#memoryOperand('memory-read', SEG_DS, this.#cpu.si, form.moveString);
-            this.#moveDestination = this.#memoryOperand('memory-write', SEG_ES, this.#cpu.di, form.moveString);
+            this.#writeOperand = this.#memoryOperand('memory-write', SEG_ES, this.#cpu.di, form.moveString);
             return;
         }
 
@@ -497,6 +504,7 @@ export class I80386DXBootCPU {
             }
             const segment = stackOverride || form.bpDisplacement ? SEG_SS : SEG_DS;
             this.#memory = this.#memoryOperand(form.kind, segment, offset, form.width);
+            if (form.writeBack) this.#writeOperand = this.#memoryOperand('memory-write', segment, offset, form.width);
             if (form.kind === 'memory-read') return;
         }
         this.#execute();
@@ -551,12 +559,12 @@ export class I80386DXBootCPU {
             }
             this.#comparison = null;
         }
-        if (this.#moveDestination) {
-            if (this.#moveDestination.accessed !== this.#moveDestination.width) {
-                throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not produce the wired string destination');
+        if (this.#writeOperand) {
+            if (this.#writeOperand.accessed !== this.#writeOperand.width) {
+                throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not produce the wired write operand');
             }
-            this.#memory = this.#moveDestination;
-            this.#moveDestination = null;
+            this.#memory = this.#writeOperand;
+            this.#writeOperand = null;
         }
         if (this.#pendingInput) {
             throw new CircuitFault('BOOT_OPERAND_MISMATCH', 'core did not consume the wired I/O byte');
@@ -602,7 +610,7 @@ export class I80386DXBootCPU {
         this.#pendingOutput = null;
         this.#pendingInput = null;
         this.#memory = null;
-        this.#moveDestination = null;
+        this.#writeOperand = null;
         this.#comparison = null;
         this.#frame = null;
         this.#interruptCount = 0;
