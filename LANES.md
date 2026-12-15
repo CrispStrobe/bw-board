@@ -1,3 +1,12 @@
+## Wired 386DX boot loader read-modify-write — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-rmw`. Base: wired BIOS
+DMA pages. The loader's BP-relative ADD and ADC forms read and write
+their operands over the wired SRAM bus. Both solvers verify split
+transfers, carry propagation, and retirement after READY#.
+The FreeDOS 1.4 probe has started the second root-directory sector
+with DMA page 2 still selected when the 30,000-phase budget ends.
+
 ## Wired 386DX disk BIOS DMA pages — DONE CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-bios-dma-pages`. Base: `c4a0a28b`.
