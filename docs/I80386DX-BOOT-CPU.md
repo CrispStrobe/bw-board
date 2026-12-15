@@ -1351,8 +1351,14 @@ runner exposes process CPU and elapsed time with `--timing`. Compare
 the same image, 640 KiB, `--compiled`, `--pga`, and
 `--phase-budget=24000` on both revisions.
 
-Pin lookup and drive updates remain a candidate for specialization
-with prebound vectors. Larger batches can run until the next
+The compiled board binds the control, timer and device pins used in
+each phase. It resamples PIC request pins when the solved levels
+change and after reset. Static inputs retain their driven levels
+between resets on both solvers. Three paired runs of 80,000 phases
+from the original floppy matched the board snapshot, conventional
+SRAM bytes and serial output on each pair.
+
+Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The
 functional PC route can retain CPU, RAM, and devices in a single
 native or WASM worker and publish display and debugger snapshots

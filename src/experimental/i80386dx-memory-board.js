@@ -485,8 +485,7 @@ export function createI80386DXTimerInterruptROM() {
     return rom;
 }
 
-function byteIOAccess(circuit, part, base, size) {
-    const read = pin => circuit.read(part, pin);
+function byteIOAccess(read, base, size) {
     if (read('m_io') !== 0) return null;
     const address = readBits(ADDRESS, read);
     if (address === null) return null;
@@ -821,6 +820,10 @@ export function createI80386DXMemoryBoard({
         }
     }
     const circuit = new Circuit({enabled, parts, wires: editedWires});
+    for (const device of byteDevices) {
+        const {id} = device;
+        device.readPin = compiled ? circuit.bind(id).read : pin => circuit.read(id, pin);
+    }
     const chips = [...memories.values()];
     const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
     const settleMemory = () => settleBusMemories(circuit, chips, 8, memoryPins);
@@ -829,13 +832,24 @@ export function createI80386DXMemoryBoard({
     const driveData = cpuPins?.vectorDriver(DATA.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
-    const readControl = pin => circuit.require('control', pin);
-    const readDMA = pin => circuit.require('dma', pin);
+    const readControl = compiled ? circuit.bind('control').require : pin => circuit.require('control', pin);
+    const readDMA = compiled && dma ? circuit.bind('dma').require : pin => circuit.require('dma', pin);
+    const bindOutput = (part, pin) => compiled ? circuit.bind(part).vectorDriver([pin]) :
+        value => circuit.drive(part, {[pin]: value});
+    const driveReady = bindOutput('control', 'ready_n');
+    const driveWriteEnable = bindOutput('control', 'ram_we_n');
+    const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
+    const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
+    const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
+    const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
+    const picInputsChanged = compiled && controller ? circuit.bind('pic').watch(PIC_IRQ) : () => true;
+    let sampleAfterPICReset = true;
     let dmaJob = null, dmaResult = null, busHeld = false, isaBusYield = 0, isaTransferGranted = false;
     let burstChannel = null;
     // Release every device data bus once, then only drivers used in the previous phase.
     const dataDriversToRelease = new Set([...byteDevices.map(({id}) => id), ...[...streams.values()].map(({part}) => part)]);
     let releaseDMAPins = true;
+    let drivenReset = null;
     let busPhase = 0, phases = 0, fault = null;
     let postByte = null, postWrites = 0;
     let intaBeat = null, wiredVector = null, holdAcknowledge = 0;
@@ -854,6 +868,10 @@ export function createI80386DXMemoryBoard({
     }
 
     function samplePIC() {
+        const changed = picInputsChanged();
+        // Reset clears the saved pin levels, even if a physical input stays high.
+        if (!changed && !sampleAfterPICReset) return;
+        sampleAfterPICReset = false;
         const irq = readBits(PIC_IRQ, pin => circuit.require('pic', pin));
         const rising = irq & ~previousIRQ;
         if (picInitialized(controller) && rising) {
@@ -959,8 +977,12 @@ export function createI80386DXMemoryBoard({
         if (nmiLevel && !nmi) throw new RangeError('NMI input requires the wired NMI switch');
         if (holdLevel && !hold) throw new RangeError('HOLD input requires the wired HOLD switch');
         try {
-            circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
-            circuit.drive('control', {ready_n: 1, ram_we_n: 1});
+            if (drivenReset !== reset) {
+                circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
+                drivenReset = reset;
+            }
+            driveReady(1);
+            driveWriteEnable(1);
             if (nmi) circuit.drive('nmi_switch', {out: Number(nmiLevel && !reset)});
             if (dma) {
                 if (reset) {
@@ -984,7 +1006,7 @@ export function createI80386DXMemoryBoard({
             if (floppyIRQ) circuit.drive('fdc', {irq6: Number(diskette.irq)});
             for (const id of dataDriversToRelease) circuit.drive(id, RELEASED_DATA);
             dataDriversToRelease.clear();
-            if (timer) circuit.drive('pit', {out0: pitOutput});
+            if (timer) driveTimerOutput(pitOutput);
             if (uartIRQ) driveUARTInterrupt();
             for (const {model, part} of streams.values()) {
                 circuit.drive(part, {dreq: Number(model.requesting)});
@@ -1026,7 +1048,7 @@ export function createI80386DXMemoryBoard({
                 const timerReset = circuit.require('pit', 'reset');
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
                 const clockLevel = Math.floor(timerPhases / PIT_CLOCK_HALF_PERIOD) % 2;
-                circuit.drive('pit_clock', {clk: clockLevel});
+                driveTimerClock(clockLevel);
                 circuit.settle();
                 const clock = circuit.require('pit', 'clk0');
                 if (timerReset) {
@@ -1044,15 +1066,16 @@ export function createI80386DXMemoryBoard({
             }
             if (controller) {
                 if (timer) {
-                    circuit.drive('pit', {out0: pitOutput});
+                    driveTimerOutput(pitOutput);
                     circuit.settle();
                 }
                 if (circuit.require('pic', 'reset')) {
                     controller.reset();
                     previousIRQ = 0;
+                    sampleAfterPICReset = true;
                 } else samplePIC();
                 if (interrupts) {
-                    circuit.drive('pic', {int: Number(controller.intActive)});
+                    drivePICInterrupt(Number(controller.intActive));
                     circuit.settle();
                 }
             }
@@ -1101,14 +1124,14 @@ export function createI80386DXMemoryBoard({
                 } else if (!dmaActive && busPhase === 1) {
                     intaBeat = decodeI80386DXInterruptAcknowledge(pin => circuit.read('control', pin));
                 }
-                circuit.drive('control', {inta_n: Number(intaBeat === null)});
+                driveINTA(Number(intaBeat === null));
                 circuit.settle();
                 if (intaBeat === 2 && circuit.require('pic', 'inta_n') === 0) {
                     if (wiredVector === null) throw new CircuitFault('INTA_ORDER', 'second INTA requires the first acknowledgement');
                     driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
                 }
             }
-            circuit.drive('control', {ready_n: Number(!acknowledge)});
+            driveReady(Number(!acknowledge));
             settleMemory();
             const readMaster = dmaActive ? readDMA : readCPU;
             if (readMaster('ready_n') !== Number(!acknowledge)) {
@@ -1126,8 +1149,8 @@ export function createI80386DXMemoryBoard({
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
                 for (const device of byteDevices) {
-                    const {id, base, size} = device;
-                    const access = byteIOAccess(circuit, id, base, size);
+                    const {id, base, size, readPin} = device;
+                    const access = byteIOAccess(readPin, base, size);
                     if (!access || (device.matches && !device.matches(access.register))) continue;
                     if (deviceAccess || signals.posting || signals.writingRam) {
                         throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
@@ -1150,9 +1173,9 @@ export function createI80386DXMemoryBoard({
                     }
                 } else if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));
                 else if (signals.writingRam) {
-                    circuit.drive('control', {ram_we_n: 0});
+                    driveWriteEnable(0);
                     settleMemory();
-                    circuit.drive('control', {ram_we_n: 1});
+                    driveWriteEnable(1);
                     settleMemory();
                 } else if (write) throw new CircuitFault('UNMAPPED_CYCLE', 'no wired write target selected');
             }
@@ -1181,7 +1204,7 @@ export function createI80386DXMemoryBoard({
                 else core.setState(preview.getState());
             }
             if (timer) {
-                circuit.drive('pit', {out0: pitOutput});
+                driveTimerOutput(pitOutput);
                 circuit.settle();
                 timerLevel = circuit.read('pit_probe', 'in');
             }
@@ -1192,7 +1215,7 @@ export function createI80386DXMemoryBoard({
                     circuit.settle();
                     samplePIC();
                 } else if (timer && write && accessed === timer) samplePIC();
-                circuit.drive('pic', {int: Number(controller.intActive)});
+                drivePICInterrupt(Number(controller.intActive));
                 circuit.settle();
                 picLevel = circuit.read('pic_probe', 'in');
             }
