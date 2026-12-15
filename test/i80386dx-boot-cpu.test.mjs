@@ -1499,3 +1499,130 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x2503, 1], [0x2504, 1], [0x1500, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS handle setup updates ES records and computes offsets without extra reads`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov ax,0ffffh
+            mov es:[0503h],ax
+            mov si,0503h
+            stc
+            inc word ptr es:[si]
+            jnz failed
+            jnc failed
+
+            mov bx,0507h
+            lea ax,[bx+4]
+            cmp ax,050bh
+            jne failed
+            mov al,20h
+            mov es:[bx+4],al
+            mov di,0504h
+            lea ax,[di-1]
+            db 89h,0f3h     ; MOV BX,SI
+            db 39h,0c3h     ; CMP BX,AX
+            jne failed
+            mov al,70h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x70]);
+        assert.deepEqual([0x1503, 0x1504, 0x150b].map(f.readRam), [0, 0, 0x20]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1]]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [
+            [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1], [0x150b, 1]
+        ]);
+    });
+
+    test(`${netBackend}: DOS handle lookup loads a split ES pointer before writing through its segment`, () => {
+        const f = fixture({netBackend, phaseBudget: 860, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov ax,0567h
+            mov es:[0503h],ax
+            mov ax,0200h
+            mov es:[0505h],ax
+            mov bx,04ffh
+            les ax,es:[bx+4]
+            cmp ax,0567h
+            jne failed
+            mov si,1
+            db 01h,0f3h     ; ADD BX,SI
+            mov cl,9
+            mov es:[bx],cl
+            mov al,72h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x72]);
+        assert.deepEqual([0x1500, 0x2500].map(f.readRam), [0, 9]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 3]]);
+    });
+
+    test(`${netBackend}: DOS handle fields use the correct widths and signed flag results`, () => {
+        const f = fixture({netBackend, phaseBudget: 1150, program: assembleRaw(`
+            mov di,0501h
+            mov si,1
+            shl si,1
+            db 01h,0feh     ; ADD SI,DI
+            mov ax,1234h
+            mov [0503h],ax
+            mov cx,1234h
+            cmp cx,[si]
+            jne failed
+            mov ax,8011h
+            sub al,[si+1]
+            inc al
+            jnz failed
+            jnc failed
+            cmp ax,8000h
+            jne failed
+
+            mov dx,1
+            mov cl,5
+            shl dx,cl
+            mov ax,3
+            db 09h,0c2h     ; OR DX,AX
+            cmp dx,23h
+            jne failed
+            mov ax,8001h
+            sar ax,1
+            jnc failed
+            cmp ax,0c000h
+            jne failed
+            cmp ax,1
+            jg failed
+            mov ax,1
+            cmp ax,8000h
+            jg passed
+            jmp failed
+        passed:
+            mov al,71h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x71]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1], [0x504, 1]]);
+    });
+}

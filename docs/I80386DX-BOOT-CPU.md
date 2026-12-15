@@ -1141,3 +1141,18 @@ The original FreeDOS 1.4 kernel ran from a staged checkpoint at
 normalization and the file-table lookup, then reached an unsupported
 `MOV ES:[BX+4], AL` at `8F99:2ED8`. The stage seeded RAM and
 registers. Booting from reset to the DOS prompt remains unverified.
+
+## DOS handle setup
+
+The wired phase adapter now updates the system file table and handle
+fields through the selected segment. Both solvers cover an ES byte
+store, a word increment across two SRAM lanes, and a far-pointer
+load that reads from the old ES before changing the segment. The
+tests also cover the arithmetic and signed comparisons used to
+compute handle fields and interpret the returned status.
+
+The original FreeDOS 1.4 kernel ran from a staged checkpoint at
+`8F99:2ED8` for 82,137 phases on the compiled board and issued eleven
+software interrupts. It stopped at `8F99:30FA` on an unsupported
+`MOV [BP-2], ES`. This ran the guest after its registers and RAM had
+been staged. Booting from reset to the DOS prompt remains unverified.

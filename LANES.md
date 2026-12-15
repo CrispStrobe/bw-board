@@ -1,3 +1,12 @@
+## Wired 386DX FreeDOS handle setup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `1023f868`.
+The wired adapter now covers additional system file table and handle
+operations. The original FreeDOS checkpoint ran for 82,137 phases
+on the compiled board before reaching `MOV [BP-2], ES` at
+`8F99:30FA`. Both solvers cover the added forms. A full boot to
+a DOS prompt remains open.
+
 ## Wired 386DX FreeDOS path normalization — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `d48f8459`.
