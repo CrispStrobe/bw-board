@@ -58,3 +58,40 @@ guest cycles, registers and requested memory bytes. It stops at HALT,
 STP, WAI, or the instruction budget. Unsupported operations and invalid
 input return a nonzero exit status. The runner provides memory and the
 core's default I/O behavior.
+
+## Use a module Worker
+
+Serve the installed package directory, including `src/`, from the
+application's origin. Use the URL of its `worker.js` entry point:
+
+```js
+const worker = new Worker('/vendor/cpu-cores/worker.js', {type: 'module'});
+worker.onmessage = ({data}) => {
+    if (!data.ok) {
+        console.error(data.error);
+        return;
+    }
+    if (data.id === 1) {
+        worker.postMessage({id: 2, command: 'run', steps: 100, peek: [0x10]});
+    } else {
+        console.log(data.result);
+        worker.terminate();
+    }
+};
+const rom = Uint8Array.of(0xa9, 0x2a, 0x85, 0x10, 0xdb);
+worker.postMessage({id: 1, command: 'load', cpu: 'w65c02', rom}, [rom.buffer]);
+```
+
+Every request gets one response carrying its `id`. Commands are
+`load`, `run`, `snapshot` and `reset`. Load accepts the same CPU,
+load address and entry address as the CLI. A run executes up to 100,000
+instructions per request and returns its executed instruction count
+and the cumulative guest cycles. Snapshot reads state without
+advancing the CPU. Reset reloads the original image, clears other RAM
+and restarts from the configured entry. After an execution fault, inspect
+the state with snapshot and then reset or load a new image. A failed
+load leaves the previous session available. All commands accept `peek`
+addresses for reading RAM.
+
+TypeScript consumers can import `CpuWorkerRequest`, `CpuWorkerResponse`
+and `CpuWorkerResult` from `@crispstrobe/cpu-cores/worker`.

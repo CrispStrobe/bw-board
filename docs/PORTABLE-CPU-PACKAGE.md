@@ -52,6 +52,29 @@ options, image bounds, empty or non-regular input, and unsupported
 NMOS 6502 opcodes. The tested tarball SHA-256 was
 `09f7c56abfb2a030590bb4572ca291eb4c7a24b47ccb64ea780075ed813ef21c`.
 
+## Module Worker from the installed package
+
+Version 0.3.0 adds the Worker entry and shares raw ROM execution between
+the Worker and CLI. The Worker accepts typed load, run, snapshot, and
+reset messages and replies with the matching request ID. The
+[package README](../packages/cpu-cores/README.md#use-a-module-worker)
+shows the URL and message format.
+
+Build and install 0.3.0 in a separate project, then run this check from
+the repository root with the installed Worker path:
+
+```sh
+deno run --no-config --allow-read scripts/probe-portable-cpu-worker.mjs \
+  /path/to/consumer/node_modules/@crispstrobe/cpu-cores/worker.js
+```
+
+Deno 2.7.7 executed the installed module Worker on macOS arm64. The
+probe exercised ROM transfer, the instruction limit, failed request
+isolation, HALT, STP, WAI, reset, and NMOS fault recovery. The installed
+Z80 Worker result and CLI output matched byte for byte. Deno also
+type-checked a consumer using the exported Worker message types.
+Browser execution and a Brickwright consumer remain open.
+
 ## External consumer check for the original API package
 
 Two builds using Node 26.4.0 and npm 11.17.0 on macOS arm64

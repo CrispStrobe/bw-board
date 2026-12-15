@@ -2,15 +2,9 @@
 // SPDX-License-Identifier: MIT
 import {closeSync, constants, fstatSync, openSync, readSync} from 'node:fs';
 import {parseArgs} from 'node:util';
-import {NMOS6502, W65C02, Z80} from './index.js';
+import {createRawCpuSession, rawCpuModels} from './raw-session.js';
 
 const usage = 'Usage: bw-cpu-run --cpu <w65c02|nmos6502|z80> [--load <address>] [--start <address>] [--steps <count>] [--peek <address>]... <rom>';
-const cores = new Map([
-    ['w65c02', W65C02],
-    ['nmos6502', NMOS6502],
-    ['z80', Z80]
-]);
-
 function parseInteger(text, label, min, max) {
     const value = Number(text);
     if (!/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(text) || !Number.isSafeInteger(value) || value < min || value > max) {
@@ -54,37 +48,15 @@ function main() {
         console.log(usage);
         return;
     }
-    const Cpu = cores.get(values.cpu);
-    if (!Cpu || positionals.length !== 1) throw new Error(usage);
+    if (!rawCpuModels.has(values.cpu) || positionals.length !== 1) throw new Error(usage);
 
     const loadAddress = parseInteger(values.load, '--load', 0, 0xffff);
     const startAddress = parseInteger(values.start ?? values.load, '--start', 0, 0xffff);
     const limit = parseInteger(values.steps, '--steps', 1, Number.MAX_SAFE_INTEGER);
     const addresses = values.peek.map(address => parseInteger(address, '--peek', 0, 0xffff));
-    const ram = new Uint8Array(0x10000);
-    const rom = readRom(positionals[0], ram.length - loadAddress);
-    ram.set(rom, loadAddress);
-
-    const cpu = new Cpu({
-        read: address => ram[address],
-        write: (address, value) => { ram[address] = value; }
-    });
-    cpu.pc = startAddress;
-    let steps = 0;
-    while (steps < limit && !cpu.halted && !cpu.stopped && !cpu.waiting) {
-        cpu.step();
-        steps++;
-    }
-    const reason = cpu.waiting ? 'waiting' : cpu.halted || cpu.stopped ? 'halted' : 'step-limit';
-    const registerNames = Cpu === Z80
-        ? ['pc', 'sp', 'af', 'bc', 'de', 'hl', 'ix', 'iy', 'i', 'r', 'iff1', 'iff2', 'im']
-        : ['pc', 'a', 'x', 'y', 's', 'p'];
-    const registers = Object.fromEntries(registerNames.map(name => [name, cpu[name]]));
-    const memory = addresses.map(address => ({address, value: ram[address]}));
-    console.log(JSON.stringify({
-        cpu: values.cpu, reason, steps, cycles: cpu.cycles,
-        loadAddress, startAddress, romBytes: rom.length, registers, memory
-    }));
+    const rom = readRom(positionals[0], 0x10000 - loadAddress);
+    const session = createRawCpuSession({cpu: values.cpu, rom, loadAddress, startAddress});
+    console.log(JSON.stringify(session.run(limit, addresses)));
 }
 
 try {
