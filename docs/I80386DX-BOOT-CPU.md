@@ -1058,3 +1058,24 @@ A staged checkpoint from the original FreeDOS 1.4 floppy at
 initialization for 20,053 phases on the compiled board. The next
 unsupported instruction was `DEC CL` at `8F99:D3F6`. A full floppy
 cold boot to the DOS prompt remains unverified.
+
+## FreeDOS drive tables
+
+The wired adapter now covers the drive-count arithmetic and the memory
+operands used to populate DOS drive tables. The tests on both solvers
+check carry across the two-word addition, ES overrides on data reads
+and writes, unaligned word writes across lane boundaries, and ordered
+read-modify-write cycles for the drive flags and counters.
+
+The original FreeDOS 1.4 kernel checkpoint at `8F99:D3F6` passed the
+drive-count calculation and table writes. The compiled board ran for
+29,605 phases and then stopped at `CMP SI, CX` at `8F99:E0F7`. The
+phase count includes the register and memory staging bootstrap.
+
+A separate reset-to-floppy run with the compiled solver, the PGA pin
+model, and 640 KiB of SRAM completed a 100,000-phase budget without a
+circuit fault. The original boot sector printed `.` on COM1 and was
+still running at `1FE0:7DD0`, with 4,961 retired instructions. This
+run used the 1.44 MB `x86BOOT.img` from the FreeDOS 1.4 Floppy Edition
+(SHA-256 `552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd49edf179333dc`).
+Booting from reset to the DOS prompt remains unverified.

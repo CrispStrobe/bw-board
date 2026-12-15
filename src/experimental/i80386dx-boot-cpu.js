@@ -54,6 +54,7 @@ const FORMS = new Map([
     [0x3a06, {length: 4, kind: 'memory-read', width: 1}], // CMP AL, [disp16]
     [0x88c8, {length: 2}], // MOV AL, CL
     [0xfec2, {length: 2}], // INC DL
+    [0xfec9, {length: 2}], // DEC CL
     [0xfec8, {length: 2}], // DEC AL
     [ZERO_OPCODE_TAG | 0x00c8, {length: 2}], // ADD AL, CL
     [0x01dd, {length: 2}], // ADD BP, BX
@@ -61,8 +62,10 @@ const FORMS = new Map([
     [0x29d0, {length: 2}], // SUB AX, DX
     [0x2d, {length: 3}], // SUB AX, imm16
     [0x01d8, {length: 2}], // ADD AX, BX
+    [0x30c9, {length: 2}], // XOR CL, CL
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31db, {length: 2}], // XOR BX, BX
+    [0x31f6, {length: 2}], // XOR SI, SI
     [0x31c0, {length: 2}], // XOR AX, AX
     [0x31c8, {length: 2}], // XOR AX, CX
     [0x31c9, {length: 2}], // XOR CX, CX
@@ -138,6 +141,7 @@ const FORMS = new Map([
     [0x08e1, {length: 2}], // OR CL, AH
     [0x41, {length: 1}], // INC CX
     [0x84d2, {length: 2}], // TEST DL, DL
+    [0x09c8, {length: 2}], // OR AX, CX
     [0x85c0, {length: 2}], // TEST AX, AX
     [0x89c8, {length: 2}], // MOV AX, CX
     [0x89d0, {length: 2}], // MOV AX, DX
@@ -306,6 +310,7 @@ const FORMS = new Map([
     [0x8d46, {length: 3}], // LEA AX, [BP+disp8]
     [0x8d86, {length: 4}], // LEA AX, [BP+disp16]
     [0x8d57, {length: 3}], // LEA DX, [BX+disp8]
+    [0x8d44, {length: 3}], // LEA AX, [SI+disp8]
     [0x8d54, {length: 3}], // LEA DX, [SI+disp8]
     [0x8d7c, {length: 3}], // LEA DI, [SI+disp8]
     [0x8a07, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'bx'}], // MOV AL, [BX]
@@ -331,6 +336,8 @@ const FORMS = new Map([
     [0x896f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], BP
     [0x8947, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], AX
     [0x8957, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], DX
+    [0x899f, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // MOV [BX+disp16], BX
+    [0x8997, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // MOV [BX+disp16], DX
     [0x895f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], BX
     [0x8917, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV [BX], DX
     [0x894f, {length: 3, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV [BX+disp8], CX
@@ -342,6 +349,7 @@ const FORMS = new Map([
     [0xc707, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'bx'}], // MOV word [BX], imm16
     [0xc706, {length: 6, kind: 'memory-write', width: 2, immediateBytes: 2}], // MOV word [disp16], imm16
     [0xc747, {length: 5, kind: 'memory-write', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV word [BX+disp8], imm16
+    [0x807c, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'si', indexDisplacement: 1}], // CMP byte [SI+disp8], imm8
     [0x803e, {length: 5, kind: 'memory-read', width: 1, immediateBytes: 1}], // CMP byte [disp16], imm8
     [0x833e, {length: 5, kind: 'memory-read', width: 2, immediateBytes: 1}], // CMP word [disp16], imm8
     [0x40, {length: 1}], // INC AX
@@ -360,6 +368,7 @@ const FORMS = new Map([
     [0x883e, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], BH
     [0x803c, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'si'}], // CMP byte [SI], imm8
     [0x80eb, {length: 3}], // SUB BL, imm8
+    [0x804f, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // OR byte [BX+disp8], imm8
     [0x804e, {length: 4, kind: 'memory-read', width: 1, bpDisplacement: 1, writeBack: true}], // OR byte [BP+disp8], imm8
     [0x8b85, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2}], // MOV AX, [DI+disp16]
     [0x8b5f, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // MOV BX, [BX+disp8]
@@ -404,6 +413,7 @@ const FORMS = new Map([
     [0x8a87, {length: 4, kind: 'memory-read', width: 1, indexRegister: 'bx', indexDisplacement: 2}], // MOV AL, [BX+disp16]
     [0x8804, {length: 2, kind: 'memory-write', width: 1, indexRegister: 'si'}], // MOV [SI], AL
     [0xc704, {length: 4, kind: 'memory-write', width: 2, indexRegister: 'si'}], // MOV word [SI], imm16
+    [0xc784, {length: 6, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 2}], // MOV word [SI+disp16], imm16
     [0xc744, {length: 5, kind: 'memory-write', width: 2, indexRegister: 'si', indexDisplacement: 1}], // MOV word [SI+disp8], imm16
     [0xc604, {length: 3, kind: 'memory-write', width: 1, indexRegister: 'si'}], // MOV byte [SI], imm8
     [0x8a05, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV AL, [DI]
@@ -474,6 +484,7 @@ const FORMS = new Map([
     [0xd3f8, {length: 2}], // SAR AX, CL
     [0x893e, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], DI
     [0x837c, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1}], // CMP word [SI+disp8], imm8
+    [0x011e, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // ADD [disp16], BX
     [0x0106, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // ADD [disp16], AX
     [0x8316, {length: 5, kind: 'memory-read', width: 2, immediateBytes: 1, writeBack: true}], // ADC word [disp16], imm8
     [0xf7e2, {length: 2}], // MUL DX
@@ -482,11 +493,14 @@ const FORMS = new Map([
     [0xf7fb, {length: 2}], // IDIV BX
     [0x01c1, {length: 2}], // ADD CX, AX
     [0x01ca, {length: 2}], // ADD DX, CX
+    [0x030e, {length: 4, kind: 'memory-read', width: 2}], // ADD CX, [disp16]
     [0x0356, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // ADD DX, [BP+disp8]
+    [0x11f0, {length: 2}], // ADC AX, SI
     [0x11c7, {length: 2}], // ADC DI, AX
     [0x8856, {length: 3, kind: 'memory-write', width: 1, bpDisplacement: 1}], // MOV [BP+disp8], DL
     [0xff34, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', stack: 'push'}], // PUSH word [SI]
     [0xff74, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, stack: 'push'}], // PUSH word [SI+disp8]
+    [0x01d9, {length: 2}], // ADD CX, BX
     [0x01c3, {length: 2}], // ADD BX, AX
     [0x4a, {length: 1}], // DEC DX
     [0x01d3, {length: 2}], // ADD BX, DX

@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS drive tables — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0e762c11`.
+The original FreeDOS 1.4 checkpoint moved through drive-count arithmetic,
+ES-relative stores and drive-table updates on the compiled board.
+Both solvers cover the added forms. The next unsupported operation
+was `CMP SI, CX` at `8F99:E0F7`.
+
 ## Wired 386DX FreeDOS device configuration — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `3a161a30`.

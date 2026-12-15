@@ -1063,3 +1063,103 @@ for (const netBackend of ['reference', 'compiled']) {
             [0xff, 0xff, 0x23, 0x01, 0x67, 0x45]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: drive-count arithmetic preserves the high byte and propagates carry`, () => {
+        const f = fixture({netBackend, phaseBudget: 880, program: assembleRaw(`
+            mov cx,1201h
+            stc
+            dec cl
+            jnz failed
+            jnc failed
+            mov ax,cx
+            cmp ax,1200h
+            jne failed
+
+            mov cl,9
+            xor cl,cl
+            jnz failed
+            mov ax,cx
+            cmp ax,1200h
+            jne failed
+            mov ax,0234h
+            db 09h,0c8h          ; OR AX,CX
+            cmp ax,1234h
+            jne failed
+
+            mov si,0ffffh
+            xor si,si
+            mov ax,1234h
+            mov bx,1
+            mov cx,0ffffh
+            db 01h,0d9h          ; ADD CX,BX
+            db 11h,0f0h          ; ADC AX,SI
+            cmp ax,1235h
+            jne failed
+            mov ax,cx
+            cmp ax,0
+            jne failed
+            mov al,6ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x6a]);
+        assert.ok(f.completed.every(({kind}) => !kind.startsWith('memory-')));
+    });
+
+    test(`${netBackend}: drive records use the selected segment for reads and writeback`, () => {
+        const f = fixture({netBackend, phaseBudget: 1280, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov si,0400h
+            mov word ptr [si+0103h],1234h
+            mov al,7
+            mov [si+5],al
+            cmp byte ptr [si+5],7
+            jne failed
+            lea ax,[si-1]
+            cmp ax,03ffh
+            jne failed
+
+            mov ax,0002h
+            mov es:[0603h],ax
+            mov bx,0503h
+            mov cx,3
+            db 26h,03h,0eh,03h,06h ; ADD CX,ES:[0603h]
+            cmp cx,5
+            jne failed
+            db 26h,01h,1eh,03h,06h ; ADD ES:[0603h],BX
+            mov dx,4567h
+            mov es:[bx+0200h],bx
+            mov es:[bx+0204h],dx
+            or byte ptr es:[bx+4],30h
+            mov al,6bh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x6b]);
+        assert.deepEqual([0x503, 0x504, 0x405].map(f.readRam), [0x34, 0x12, 7]);
+        assert.deepEqual([0x1603, 0x1604, 0x1703, 0x1704, 0x1707, 0x1708, 0x1507].map(f.readRam),
+            [5, 5, 3, 5, 0x67, 0x45, 0x30]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+            [0x405, 1], [0x1603, 1], [0x1604, 1],
+            [0x1603, 1], [0x1604, 1], [0x1507, 1]
+        ]);
+        assert.deepEqual(f.completed.filter(({kind, address}) => kind === 'memory-write' && address >= 0x1500)
+            .map(({address, width}) => [address, width]), [
+            [0x1603, 1], [0x1604, 1], [0x1603, 1], [0x1604, 1],
+            [0x1703, 1], [0x1704, 1], [0x1707, 1], [0x1708, 1], [0x1507, 1]
+        ]);
+    });
+}
