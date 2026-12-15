@@ -854,6 +854,12 @@ transferred 58,880 bytes through DMA and reached `12CE:0064` after
 4,200,000 bus phases. It had retired 306,637 instructions without a
 circuit fault. This run reached the phase limit inside the decompressor.
 
+A longer reset-to-floppy replay on `b135c26b` ran for 12,500,000 phases.
+The loader had transferred 58,880 bytes through DMA, the kernel
+finished decompression, and the startup code at `0268:A506` had
+printed the progress markers `12` over COM1. The board was still
+running without a circuit fault after retiring 1,245,628 instructions.
+
 ## Kernel startup in high conventional memory
 
 FreeDOS 1.4 reports progress through BIOS teletype calls as it starts
