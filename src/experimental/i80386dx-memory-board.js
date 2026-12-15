@@ -14,6 +14,7 @@ import {
     WIRED_DISKETTE_PARAMETERS, WIRED_INT13_ENTRY
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
+import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
@@ -233,6 +234,9 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         ...(serialTeletype ? [
             0x66, 0xb8, WIRED_TELETYPE_ENTRY & 0xff, WIRED_TELETYPE_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial teletype service
+            0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
+            0xb0, 0x00, 0xa2, WIRED_KEYBOARD_PENDING & 0xff, WIRED_KEYBOARD_PENDING >>> 8,
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [
@@ -257,6 +261,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         0x58, 0xba, 0xf8, 0x03, 0xee, // Restore the character and write THR
         0x5a, 0xcf                    // Restore DX and return with the caller's flags
     ], WIRED_TELETYPE_ENTRY);
+    if (serialTeletype) rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
     return rom;
 }
 

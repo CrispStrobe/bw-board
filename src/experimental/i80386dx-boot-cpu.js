@@ -31,6 +31,7 @@ const FORMS = new Map([
     [0x30e4, {length: 2}], // XOR AH, AH
     [0x31c0, {length: 2}], // XOR AX, AX
     [0x3c, {length: 2}], // CMP AL, imm8
+    [0x80fc, {length: 3}], // CMP AH, imm8
     [0x48, {length: 1}], // DEC AX
     [0xd0e0, {length: 2}], // SHL AL, 1
     [0xd1e0, {length: 2}], // SHL AX, 1
@@ -108,6 +109,7 @@ const FORMS = new Map([
     [0xc4be, {length: 4, kind: 'memory-read', width: 4, bpDisplacement: 2}], // LES DI, [BP+disp16]
     [0x1e, {length: 1, stack: 'push'}], // PUSH DS
     [0x1f, {length: 1, stack: 'pop'}], // POP DS
+    [0x5d, {length: 1, stack: 'pop'}], // POP BP
     [0x50, {length: 1, stack: 'push'}], // PUSH AX
     [0x52, {length: 1, stack: 'push'}], // PUSH DX
     [0x55, {length: 1, stack: 'push'}], // PUSH BP
@@ -425,8 +427,10 @@ export class I80386DXBootCPU {
 
         if (form.softwareInt) {
             const vector = this.#bytes[1];
-            const teletype = this.#serialTeletype && vector === 0x10 && (this.#cpu.eax >>> 8 & 0xff) === 0x0e;
-            if (vector !== 0x13 && !teletype) {
+            const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
+            const teletype = vector === 0x10 && functionNumber === 0x0e;
+            const keyboard = vector === 0x16 && functionNumber <= 0x01;
+            if (vector !== 0x13 && !(this.#serialTeletype && (teletype || keyboard))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }
