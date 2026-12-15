@@ -336,3 +336,55 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b[?25l\x1b[?25h\x1b[25;01H\n\x1b[01;01H');
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: repeated CP437 cells clip at the end of page zero and preserve registers`, () => {
+        const {board} = boot(backend, `
+            xor bx,bx
+            mov dx,184dh
+            mov ax,0200h
+            int 10h
+            mov bx,8
+            mov cx,0ffffh
+            mov ax,09c4h
+            stc
+            int 10h
+            jnc failed
+            cmp ax,09c4h
+            jne failed
+            cmp bx,8
+            jne failed
+            cmp cx,0ffffh
+            jne failed
+            cmp dx,184dh
+            jne failed
+            xor cx,cx
+            mov ax,0900h
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp dx,184dh
+            jne failed
+            cli
+            mov al,5ch
+            out 80h,al
+            hlt
+        failed:
+            cli
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5c);
+        assert.equal(result.cpu.sp, 0x8000);
+        const banks = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+        const lastCells = Array.from({length: 8}, (_, i) => {
+            const offset = (0x8000 + 80 * 25 * 2) - 8 + i;
+            return banks[offset & 3][offset >>> 2];
+        });
+        assert.deepEqual(lastCells, [0x20, 7, 0xc4, 8, 0xc4, 8, 0xc4, 8]);
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b[25;78H\x1b7\x1b[0;90;40m───\x1b8');
+    });
+}

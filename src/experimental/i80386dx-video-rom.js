@@ -39,7 +39,7 @@ export function assembleWiredVideo(com1Base) {
         je read_cell
         cmp ah,9
         jne window_control
-        jmp write_cell
+        jmp write_cells
 
     window_control:
         push ax
@@ -129,19 +129,39 @@ export function assembleWiredVideo(com1Base) {
         pop dx
         jmp return_video
 
-    write_cell:
+    write_cells:
+        or cx,cx
+        jnz prepare_cells
+        jmp return_video
+    prepare_cells:
+        push cx
         push es
         push di
-        push ax
+        push dx
         call text_cursor
+        mov dx,${WIRED_TEXT_BYTES}
+        sub dx,di
+        ja count_remaining_cells
+        jmp end_cells
+    count_remaining_cells:
+        shr dx,1
+        cmp cx,dx
+        jbe cell_count_ready
+        mov cx,dx
+    cell_count_ready:
+        push ax
+        push cx
         mov ah,bl
-        mov es:[di],ax
+        cld
+        rep stosw
+        pop cx
         pop ax
+        pop dx
         pop di
         pop es
-        push cx
         push si
         push ax
+        push cx
         mov al,27
         call serial_byte
         mov al,'7'
@@ -176,17 +196,12 @@ export function assembleWiredVideo(com1Base) {
     end_attributes:
         mov al,'m'
         call serial_byte
+        pop cx
         pop ax
         push ax
-        cmp al,0dbh
-        jne print_cell
-        mov al,0e2h
-        call serial_byte
-        mov al,096h
-        call serial_byte
-        mov al,088h
-    print_cell:
-        call serial_byte
+    print_cells:
+        call write_glyph
+        loop print_cells
         mov al,27
         call serial_byte
         mov al,'8'
@@ -195,6 +210,40 @@ export function assembleWiredVideo(com1Base) {
         pop si
         pop cx
         jmp return_video
+
+    end_cells:
+        pop dx
+        pop di
+        pop es
+        pop cx
+        jmp return_video
+
+    write_glyph:
+        cmp al,0dbh
+        je full_block
+        cmp al,0c4h
+        je horizontal_rule
+        jmp serial_byte
+    full_block:
+        push ax
+        mov al,0e2h
+        call serial_byte
+        mov al,096h
+        call serial_byte
+        mov al,088h
+        call serial_byte
+        pop ax
+        ret
+    horizontal_rule:
+        push ax
+        mov al,0e2h
+        call serial_byte
+        mov al,094h
+        call serial_byte
+        mov al,080h
+        call serial_byte
+        pop ax
+        ret
 
     color_digit:
         and ax,7

@@ -3392,3 +3392,61 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.equal(f.snapshot().eip, 0x103);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: VECHO computes a decorated line's cursor and width`, () => {
+        const f = fixture({netBackend, phaseBudget: 1300, program: assembleRaw(`
+            mov dx,1245h
+            db 88h,36h,03h,05h  ; MOV [0503h], DH
+            mov al,45h
+            mov [0504h],al
+            db 3ah,36h,03h,05h  ; CMP DH, [0503h]
+            jne failed
+            db 3ah,16h,04h,05h  ; CMP DL, [0504h]
+            jne failed
+            mov ax,2f02h
+            db 0feh,0c4h        ; INC AH
+            db 80h,0ech,20h     ; SUB AH, 20h
+            db 08h,0c4h         ; OR AH, AL
+            cmp ax,1202h
+            jne failed
+            mov di,0503h
+            mov bx,5000h
+            db 8ah,1dh          ; MOV BL, [DI]
+            db 28h,0dfh         ; SUB BH, BL
+            db 2ah,1eh,03h,05h  ; SUB BL, [0503h]
+            cmp bx,3e00h
+            jne failed
+            mov cx,50h
+            db 2ah,0eh,03h,05h  ; SUB CL, [0503h]
+            db 0feh,0c1h        ; INC CL
+            mov dx,3d01h
+            db 28h,0d1h         ; SUB CL, DL
+            cmp cx,003eh
+            jne failed
+            db 0f7h,0e1h        ; MUL CX
+            cmp dx,4
+            jne failed
+            cmp ax,5c7ch
+            jne failed
+            mov dx,12ffh
+            mov cx,0201h
+            db 00h,0eeh         ; ADD DH, CH
+            db 00h,0cah         ; ADD DL, CL
+            jnc failed
+            cmp dx,1400h
+            jne failed
+            mov al,92h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x92]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').map(({address}) => address),
+            [0x503, 0x504, 0x503, 0x503, 0x503]);
+    });
+}

@@ -960,6 +960,22 @@ const FORMS = new Map([
     [0x8cc6, {length: 2}], // MOV SI, ES
     [0xff4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // DEC word [BP+disp8]
     [0xc456, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DX, [BP+disp8]
+    // VECHO parses localized SETUP text and computes its screen positions.
+    [0x8836, {length: 4, kind: 'memory-write', width: 1}], // MOV [disp16], DH
+    [0x3a36, {length: 4, kind: 'memory-read', width: 1}], // CMP DH, [disp16]
+    [0x3a16, {length: 4, kind: 'memory-read', width: 1}], // CMP DL, [disp16]
+    [0xfec4, {length: 2}], // INC AH
+    [0x80ec, {length: 3}], // SUB AH, imm8
+    [0x08c4, {length: 2}], // OR AH, AL
+    [0x8a1d, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV BL, [DI]
+    [0xf7e1, {length: 2}], // MUL CX
+    [0x2a0e, {length: 4, kind: 'memory-read', width: 1}], // SUB CL, [disp16]
+    [0x2a1e, {length: 4, kind: 'memory-read', width: 1}], // SUB BL, [disp16]
+    [0xfec1, {length: 2}], // INC CL
+    [0x28d1, {length: 2}], // SUB CL, DL
+    [0x28df, {length: 2}], // SUB BH, BL
+    [ZERO_OPCODE_TAG | 0x00ee, {length: 2}], // ADD DH, CH
+    [ZERO_OPCODE_TAG | 0x00ca, {length: 2}], // ADD DL, CL
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1291,8 +1307,8 @@ export class I80386DXBootCPU {
             const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
             const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
             const glyph = ax & 0xff;
-            const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0 && cx === 1 &&
-                ((glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xdb);
+            const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0 &&
+                (cx === 0 || (glyph >= 0x20 && glyph <= 0x7e) || glyph === 0xc4 || glyph === 0xdb);
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x01 ||
                 cursor || readCursor || clear || readCell || writeCell || defaultFont);

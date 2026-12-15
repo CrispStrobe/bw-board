@@ -1489,10 +1489,10 @@ remains unverified.
 The single-page serial text BIOS records the cursor in the BIOS data
 area. INT 10h AH=03h returns its position and shape. Teletype output
 updates the position for carriage returns, line feeds, backspaces
-and column wrap. AH=09h accepts a single printable ASCII or CP437
-full-block cell on page zero. The ROM emits ANSI colors for the
-text attribute, writes the cell and restores the terminal cursor.
-The cursor remains at its pre-write position.
+and column wrap. AH=09h writes attributed cells on page zero with
+printable ASCII, the CP437 full-block glyph, and the horizontal-rule
+glyph. The ROM emits ANSI colors for the text attribute, writes the
+requested cells and restores the terminal cursor.
 [BIOS cursor query](https://fd.lod.bz/rbil/interrup/video/1003.html).
 [BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
 [Terminal escape sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
@@ -1560,3 +1560,18 @@ executed the probe and reached DOS termination with AX=`4C03h`.
 The replay captured AL at the interrupt handler. In the stock setup
 script, that exit status selects `TCPU=386`. A cold boot through the
 installer remains unverified.
+
+## FreeDOS welcome rule
+
+The serial BIOS uses CX as the repeat count for INT 10h AH=09h
+on page zero. The writes preserve the cursor and clip at the end of
+the wired 80-by-25 page. The ROM keeps the original character byte
+in video memory and renders CP437 C4h as a horizontal line over COM1.
+[BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
+
+The original FreeDOS 1.4 command `VECHO /g /T FREEDOS\NLS\SETUP.EN HRULE`
+requests 80 cells with attribute 08h. A compiled wired replay began
+at offset `05CBh` after the utility read the English translation file.
+At 49,152 phases, video SRAM held all 80 character and attribute pairs,
+COM1 had emitted the line, and the guest had requested DOS termination
+with AX=`4C00h`. The replay captured AL at the interrupt handler.

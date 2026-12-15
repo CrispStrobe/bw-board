@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS welcome screen — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-welcome`. Base: `1dddee9e`.
+The serial BIOS writes repeated attributed cells to the page-zero
+text aperture and renders the CP437 horizontal-rule glyph over COM1.
+A staged replay of the installer’s `VECHO` command draws all 80 cells
+of the English welcome rule and reaches DOS termination with status 0.
+
 ## Wired 386DX FreeDOS installer CPU detection — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-cpu-probe`. Base: `82838ffd`.
