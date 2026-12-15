@@ -827,6 +827,25 @@ const FORMS = new Map([
     [0x0156, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], DX
     [0x0104, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // ADD [SI], AX
     [0xf7c6, {length: 4}], // TEST SI, imm16
+    // FreeCOM resource header, stream offsets and table lookup.
+    [0xf685, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'di', indexDisplacement: 2}], // TEST byte [DI+disp16], imm8
+    [0x8d4f, {length: 3}], // LEA CX, [BX+disp8]
+    [0x800e, {length: 5, kind: 'memory-read', width: 1, immediateBytes: 1, writeBack: true}], // OR byte [disp16], imm8
+    [0x8b34, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // MOV SI, [SI]
+    [0x2947, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, writeBack: true}], // SUB [BX+disp8], AX
+    [0x0357, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1}], // ADD DX, [BX+disp8]
+    [0x0314, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // ADD DX, [SI]
+    [0x8915, {length: 2, kind: 'memory-write', width: 2, indexRegister: 'di'}], // MOV [DI], DX
+    [0xd3e3, {length: 2}], // SHL BX, CL
+    [0xd3e6, {length: 2}], // SHL SI, CL
+    [0x0184, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 2, writeBack: true}], // ADD [SI+disp16], AX
+    [0xd3e7, {length: 2}], // SHL DI, CL
+    [0x3bb5, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2}], // CMP SI, [DI+disp16]
+    [0x3bb7, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 2}], // CMP SI, [BX+disp16]
+    [0x0bc9, {length: 2}], // OR CX, CX
+    [0x19c9, {length: 2}], // SBB CX, CX
+    [0x0946, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // OR [BP+disp8], AX
+    [0xff4c, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // DEC word [SI+disp8]
     [0xf4, {length: 1}]  // HLT
 ]);
 

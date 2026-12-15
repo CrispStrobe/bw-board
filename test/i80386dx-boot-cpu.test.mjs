@@ -2660,3 +2660,130 @@ for (const netBackend of ['reference', 'compiled']) {
             ]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM tests resource flags and touches only the selected byte`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov di,0100h
+            mov ax,5510h
+            mov [0503h],ax
+            test byte ptr [di+0403h],8
+            jnz failed
+            or byte ptr [0503h],8
+            test byte ptr [di+0403h],8
+            jz failed
+            mov ax,[0503h]
+            cmp ax,5518h
+            jne failed
+            mov bx,0500h
+            lea cx,[bx+3]
+            cmp cx,0503h
+            jne failed
+            mov al,83h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x83]);
+        assert.deepEqual([0x503, 0x504].map(f.readRam), [0x18, 0x55]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1], [0x503, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM updates split stream offsets through ES and stores the result through DS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1300, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov bx,0500h
+            mov ax,4
+            mov es:[bx+3],ax
+            mov ax,5
+            sub es:[bx+3],ax
+            jnc failed
+            mov dx,2
+            add dx,es:[bx+3]
+            jnc failed
+            cmp dx,1
+            jne failed
+
+            mov si,0500h
+            mov ax,0533h
+            mov es:[si],ax
+            mov si,es:[si]
+            mov ax,0ffffh
+            mov es:[si],ax
+            add dx,es:[si]
+            jnc failed
+            jnz failed
+            mov dx,1234h
+            mov di,0503h
+            mov [di],dx
+            mov al,84h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x84]);
+        assert.deepEqual([0x503, 0x504, 0x1503, 0x1504].map(f.readRam), [0x34, 0x12, 0xff, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x1503, 1], [0x1504, 1], [0x1503, 1], [0x1504, 1], [0x1500, 2], [0x1533, 1], [0x1534, 1]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM computes resource table offsets and preserves carry during record updates`, () => {
+        const f = fixture({netBackend, phaseBudget: 1500, program: assembleRaw(`
+            mov bx,2
+            mov si,3
+            mov di,4
+            mov cx,1
+            shl bx,cl
+            shl si,cl
+            shl di,cl
+            mov ax,6
+            mov [0503h],ax
+            db 3bh,0b7h,0ffh,04h ; CMP SI, [BX+04FFh]
+            jne failed
+            db 3bh,0b5h,0fbh,04h ; CMP SI, [DI+04FBh]
+            jne failed
+            mov ax,0fffah
+            db 01h,84h,0fdh,04h  ; ADD [SI+04FDh], AX
+            jnc failed
+            jnz failed
+            db 0bh,0c9h          ; OR CX, CX
+            jz failed
+            stc
+            db 19h,0c9h          ; SBB CX, CX
+            mov bp,0505h
+            mov ax,4
+            or [bp-2],ax
+            mov si,0500h
+            stc
+            dec word ptr [si+3]
+            jnc failed
+            mov ax,[0503h]
+            cmp ax,3
+            jne failed
+            cmp cx,0ffffh
+            jne failed
+            mov al,85h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x85]);
+        assert.deepEqual([0x503, 0x504].map(f.readRam), [3, 0]);
+    });
+}
