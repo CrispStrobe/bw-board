@@ -1,3 +1,13 @@
+## Independent functional 386 PC package — CLAIMED, 2026-12-15
+
+Owner: Codex. Base: `76bc444c`. Scope: package the existing functional
+386 CLI and Worker with browser and Node entry points, TypeScript types,
+a reviewed source and WASM allowlist, and clean installation checks.
+Own `packages/pc-emulator/`, `scripts/pack-pc-emulator.mjs`,
+`scripts/lib/i80386-worker-node.mjs`, its installed smoke test, the
+root package command, and the portable PC operator note. The CPU,
+worker protocol, firmware, app pin and publishing stay outside this lane.
+
 ## Standalone functional 386 PC runner — DONE, 2026-12-15
 
 Owner: Codex. Base: `e327fb1c`. Scope: a bounded Node CLI over the
