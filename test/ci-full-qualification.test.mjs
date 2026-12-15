@@ -14,11 +14,14 @@ for (const line of workflow.split('\n')) {
     const job = /^  ([a-z][a-z0-9-]*):\s*$/.exec(line);
     if (job) currentJob = job[1];
     const condition = /^    if:\s*(.+)$/.exec(line);
-    if (condition && jobs.includes(currentJob)) conditions.set(currentJob, condition[1]);
+    // A condition may be YAML-quoted ("${{ ... }}") so that a leading
+    // expression delimiter does not start a flow mapping; unquote it before
+    // stripping the delimiters, or the whole string would read as truthy.
+    if (condition && jobs.includes(currentJob)) conditions.set(currentJob, condition[1].replace(/^"(.*)"$/, '$1'));
 }
 assert.deepEqual([...conditions.keys()], jobs, 'read the actual conditions of all qualification jobs');
 
-function selectedJobs({eventName, ref = 'refs/pull/1/merge', fork = false, action = 'opened', labels = [], addedLabel = ''}) {
+function selectedJobs({eventName, ref = 'refs/pull/1/merge', fork = false, draft = false, action = 'opened', labels = [], addedLabel = ''}) {
     const github = {
         event_name: eventName,
         ref,
@@ -28,6 +31,7 @@ function selectedJobs({eventName, ref = 'refs/pull/1/merge', fork = false, actio
             label: {name: addedLabel},
             pull_request: {
                 head: {repo: {full_name: fork ? 'contributor/bw-board' : 'CrispStrobe/bw-board'}},
+                draft,
                 labels: labels.map(name => ({name}))
             }
         }
@@ -80,7 +84,11 @@ for (const [name, event, expected] of [
     ['adding the full label to a fork PR includes its source tests',
         {eventName: 'pull_request', fork: true, action: 'labeled', labels: ['ci:full'], addedLabel: 'ci:full'}, jobs],
     ['unrelated fork label does not restart complete qualification',
-        {eventName: 'pull_request', fork: true, action: 'labeled', labels: ['ci:full', 'docs'], addedLabel: 'docs'}, []]
+        {eventName: 'pull_request', fork: true, action: 'labeled', labels: ['ci:full', 'docs'], addedLabel: 'docs'}, []],
+    ['a draft full same-repository PR waits for review readiness',
+        {eventName: 'pull_request', draft: true, labels: ['ci:full']}, []],
+    ['a draft fork PR waits for review readiness',
+        {eventName: 'pull_request', fork: true, draft: true}, []]
 ]) {
     test(name, () => assert.deepEqual(selectedJobs(event), expected));
 }
