@@ -228,6 +228,55 @@ for (const netBackend of ['reference', 'compiled']) {
 }
 
 for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: video BIOS emits COM1 cursor positioning and rectangular erase`, () => {
+        const board = bootFloppy(netBackend, `
+            mov ax,0140h
+            mov ss,ax
+            mov sp,0705h
+            mov bx,0700h
+            xor cx,cx
+            mov dx,184fh
+            mov ax,0600h
+            stc
+            int 10h
+            jnc failed
+            cmp ax,0600h
+            jne failed
+
+            xor bx,bx
+            mov dx,0e03h
+            mov ax,0259h
+            int 10h
+            cmp ax,0259h
+            jne failed
+            db 81h,0fah,3,0eh
+            jne failed
+
+            mov cx,0401h
+            mov dx,050bh
+            mov ax,0600h
+            int 10h
+            mov ax,0e58h
+            int 10h
+            mov al,0e3h
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `, {ramKiB: 64, com1: true});
+        const result = board.runPhases(24000);
+        assert.equal(result.postByte, 0xe3);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.sp, 0x0705);
+        assert.equal(result.cpu.softwareInterruptCount, 4);
+        assert.equal(Buffer.from(board.drainSerial()).toString(),
+            '\x1b[2J\x1b[15;04H\x1b7\x1b[05;02H\x1b[11X\x1b[06;02H\x1b[11X\x1b8X');
+    });
+
     test(`${netBackend}: guest INT 29h nests BIOS teletype and guest INT 21h reaches its installed handler`, () => {
         const board = bootFloppy(netBackend, `
             mov ax,0140h

@@ -893,6 +893,39 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 1]]);
     });
 
+    test(`${netBackend}: DOS menu parsing calls a table handler and advances a split counter`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov sp,0701h
+            mov bx,0600h
+            db 0b8h
+            dw handler
+            mov [0603h],ax
+            mov ax,0ffffh
+            mov [0607h],ax
+            mov word ptr [060bh],0
+            stc
+            db 0ffh,57h,3
+            jnc failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        handler:
+            db 0ffh,06h,7,6
+            db 0ffh,0eh,0bh,6
+            ret
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual([0x607, 0x608, 0x60b, 0x60c].map(f.readRam), [0, 0, 0xff, 0xff]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x603, 1], [0x604, 1],
+            [0x607, 1], [0x608, 1], [0x60b, 1], [0x60c, 1], [0x6ff, 1], [0x700, 1]]);
+    });
+
     test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0ffffh

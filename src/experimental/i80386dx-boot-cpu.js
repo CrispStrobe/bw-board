@@ -1,4 +1,5 @@
 import {CircuitFault} from './digital-circuit.js';
+import {TEXT_COLUMNS, TEXT_ROWS} from './i80386dx-video-rom.js';
 import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
 
@@ -694,6 +695,31 @@ const FORMS = new Map([
     [0x0154, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADD [SI+disp8], DX
     [0x1144, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'si', indexDisplacement: 1, writeBack: true}], // ADC [SI+disp8], AX
     [0x0146, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], AX
+    [0x88e8, {length: 2}], // MOV AL, CH
+    [0xd2e0, {length: 2}], // SHL AL, CL
+    [0x0a46, {length: 3, kind: 'memory-read', width: 1, bpDisplacement: 1}], // OR AL, [BP+disp8]
+    [0xff06, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // INC word [disp16]
+    [0xff0e, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // DEC word [disp16]
+    [0x8b37, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'bx'}], // MOV SI, [BX]
+    [0xff57, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, stack: 'push'}], // CALL [BX+disp8]
+    [0x81e9, {length: 4}], // SUB CX, imm16
+    [0xf76e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // IMUL word [BP+disp8]
+    [0xf7ef, {length: 2}], // IMUL DI
+    [0x29d8, {length: 2}], // SUB AX, BX
+    [0x09c7, {length: 2}], // OR DI, AX
+    [0x093e, {length: 4, kind: 'memory-read', width: 2, writeBack: true}], // OR [disp16], DI
+    [0xf607, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'bx'}], // TEST byte [BX], imm8
+    [0x8306, {length: 5, kind: 'memory-read', width: 2, immediateBytes: 1, writeBack: true}], // ADD word [disp16], imm8
+    [0xf7eb, {length: 2}], // IMUL BX
+    [0x851e, {length: 4, kind: 'memory-read', width: 2}], // TEST [disp16], BX
+    [0x83e9, {length: 3}], // SUB CX, imm8
+    [0x8506, {length: 4, kind: 'memory-read', width: 2}], // TEST [disp16], AX
+    [0x80ea, {length: 3}], // SUB DL, imm8
+    [0x8b0c, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si'}], // MOV CX, [SI]
+    [0x29f9, {length: 2}], // SUB CX, DI
+    [0x28c8, {length: 2}], // SUB AL, CL
+    [0xfec5, {length: 2}], // INC CH
+    [0xd4, {length: 2}], // AAM imm8
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -996,14 +1022,20 @@ export class I80386DXBootCPU {
         if (form.softwareInt) {
             const vector = this.#bytes[1];
             const functionNumber = (this.#cpu.eax >>> 8) & 0xff;
-            const teletype = vector === 0x10 && functionNumber === 0x0e;
+            const {ax, bx, cx, dx} = this.#cpu;
+            const bottom = dx >>> 8;
+            const right = dx & 0xff;
+            const withinText = bottom < TEXT_ROWS && right < TEXT_COLUMNS;
+            const cursor = functionNumber === 0x02 && (bx >>> 8) === 0 && withinText;
+            const clear = ax === 0x0600 && withinText && (cx >>> 8) <= bottom && (cx & 0xff) <= right;
+            const video = vector === 0x10 && (functionNumber === 0x0e || cursor || clear);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
             const serialInit = vector === 0x14 && functionNumber === 0;
             const guestInterrupt = isDOSInterrupt(vector);
             const clockService = this.#floppyBIOS && vector === 0x1a && functionNumber <= 0x05;
             if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !clockService &&
-                !(this.#serialTeletype && (teletype || keyboard || serialInit))) {
+                !(this.#serialTeletype && (video || keyboard || serialInit))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }

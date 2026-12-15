@@ -714,8 +714,7 @@ The built-in floppy BIOS installs a serial teletype when the board has
 to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
 and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
-The video subset covers the teletype call. The same COM1 configuration
-provides character input for INT 16h. AH=00h and AH=10h wait for a byte.
+The same COM1 configuration provides character input for INT 16h. AH=00h and AH=10h wait for a byte.
 AH=01h and AH=11h set ZF when no byte is ready and otherwise return the
 pending byte without consuming it. The services return the character
 in AL and zero in AH because COM1 carries characters. Supply bytes through the
@@ -1215,3 +1214,26 @@ bytes at physical address `8F17Ch` matched the image, including all
 392 bytes of `FDCONFIG.SYS`. The bounded probe ended after 64,552
 phases with the guest still running. A cold boot to a DOS prompt
 remains unverified.
+
+## FreeDOS language menu on serial
+
+The floppy BIOS sends text-mode cursor placement and window erasure
+through COM1 for the 80-column, 25-row screen. INT 10h AH=02h positions
+the cursor on page zero. AH=06h with AL=00h erases the requested window.
+The ROM uses ANSI cursor and erase sequences. Rectangular erasure
+saves and restores the terminal cursor. INT 10h AH=0Eh continues to
+send one character per call.
+[BIOS cursor service](https://fd.lod.bz/rbil/interrup/video/1002.html).
+[BIOS window erase service](https://fd.lod.bz/rbil/interrup/video/1006.html).
+[Terminal control sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+
+Two staged FreeDOS 1.4 checkpoints verified the menu path. Starting
+at `8F59:CAB7`, the compiled board emitted the screen erase and
+cursor-home commands through its wired UART within 5,121 bus phases.
+A separate checkpoint just before printing the title at `8F59:D116`
+emitted `FreeDOS 1.4 Floppy Edition:` within 16,385 phases.
+A cold boot to a DOS prompt remains unverified.
+
+A third checkpoint at the menu input loop, `8F59:B744`, accepted
+the `1` key over COM1. FreeDOS left the menu and issued the clear and
+cursor-home commands again after 11,763 bus phases.

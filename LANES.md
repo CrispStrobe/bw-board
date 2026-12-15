@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS language-menu output — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-config-parse`. Base: `d54ee36b`.
+The serial video BIOS translates cursor placement and window erasure
+into terminal commands. Staged original FreeDOS checkpoints verify the
+menu's clear and cursor calls and the title sent over wired COM1. The
+menu input checkpoint also accepts the `1` key over COM1.
+
 ## Wired 386DX FreeDOS configuration-file lookup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-config-file`.

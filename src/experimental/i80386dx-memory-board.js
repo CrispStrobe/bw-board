@@ -19,6 +19,7 @@ import {
 } from './i80386dx-clock-rom.js';
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
+import {assembleWiredVideo, WIRED_VIDEO_ENTRY} from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
@@ -35,7 +36,6 @@ const WIRED_EQUIPMENT_ENTRY = 0x230;
 const BIOS_EQUIPMENT_WORD = 0x410;
 const BIOS_CONVENTIONAL_MEMORY_KIB = 0x413;
 const COM1_BASE = 0x3f8;
-const WIRED_TELETYPE_ENTRY = 0x740;
 const COM1_9600_8N1 = [
     0xba, 0xfb, 0x03, 0xb0, 0x80, 0xee, // LCR: enable divisor latch
     0xba, 0xf8, 0x03, 0xb0, 0x0c, 0xee, // DLL: divisor 12
@@ -251,8 +251,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
     }
     rom.set([
         ...(serialTeletype ? [
-            0x66, 0xb8, WIRED_TELETYPE_ENTRY & 0xff, WIRED_TELETYPE_ENTRY >>> 8, 0x00, 0xf0,
-            0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial teletype service
+            0x66, 0xb8, WIRED_VIDEO_ENTRY & 0xff, WIRED_VIDEO_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x40, 0x00, // Vector 10h points to the serial text service
             0x66, 0xb8, WIRED_SERIAL_INIT_ENTRY & 0xff, WIRED_SERIAL_INIT_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x50, 0x00, // Vector 14h points to the serial initialization service
             0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
@@ -303,14 +303,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     }
     if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
-    if (serialTeletype) rom.set([
-        0x52, 0x50,                   // Preserve DX and AX on the caller's stack
-        0xba, 0xfd, 0x03,             // LSR
-        0xec, 0xa8, 0x20, 0x74, 0xfb, // Wait for THR empty
-        0x58, 0xba, 0xf8, 0x03, 0xee, // Restore the character and write THR
-        0x5a, 0xcf                    // Restore DX and return with the caller's flags
-    ], WIRED_TELETYPE_ENTRY);
     if (serialTeletype) {
+        rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
         rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
         rom.set(assembleWiredSerialInit(COM1_BASE), WIRED_SERIAL_INIT_ENTRY);
     }
