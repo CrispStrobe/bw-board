@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPU ROM runner</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>CPU ROM runner</h1>
+    <div class="workspace">
+      <div class="controls">
+        <section>
+          <h2>Program</h2>
+          <form id="program">
+            <fieldset id="program-controls">
+              <label>CPU
+                <select id="cpu">
+                  <option value="w65c02">W65C02</option>
+                  <option value="nmos6502">NMOS 6502</option>
+                  <option value="z80">Z80</option>
+                </select>
+              </label>
+              <label>ROM file <input id="rom" type="file" required></label>
+              <div class="fields">
+                <label>Load address <input id="load-address" value="0x0200" spellcheck="false"></label>
+                <label>Entry address <input id="start-address" placeholder="Load address" spellcheck="false"></label>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary">Load ROM</button>
+                <button id="demo" type="button">Load demo</button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+
+        <section>
+          <h2>Execution</h2>
+          <form id="execution">
+            <fieldset id="execution-controls" disabled>
+              <label>Instructions per run
+                <input id="steps" type="number" min="1" max="100000" step="1" value="1000" required>
+              </label>
+              <div class="actions">
+                <button id="run" type="submit" class="primary">Run</button>
+                <button id="step" type="button">Step</button>
+                <button id="reset" type="button">Reset</button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+      </div>
+
+      <section class="display" aria-labelledby="state-heading">
+        <header class="display-header">
+          <div>
+            <h2 id="state-heading">CPU state</h2>
+            <p id="loaded-program">No ROM loaded</p>
+          </div>
+          <p id="status" role="status">Loading</p>
+        </header>
+        <dl class="registers" id="registers"></dl>
+        <div class="memory">
+          <form id="inspect">
+            <fieldset id="inspect-controls" disabled>
+              <label>Memory address <input id="peek-address" value="0x0010" spellcheck="false"></label>
+              <button type="submit">Read</button>
+            </fieldset>
+          </form>
+          <output id="memory" for="peek-address" aria-live="polite">—</output>
+        </div>
+      </section>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

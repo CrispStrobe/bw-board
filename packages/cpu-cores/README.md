@@ -95,3 +95,18 @@ addresses for reading RAM.
 
 TypeScript consumers can import `CpuWorkerRequest`, `CpuWorkerResponse`
 and `CpuWorkerResult` from `@crispstrobe/cpu-cores/worker`.
+
+## Open the browser ROM runner
+
+Version 0.4.0 includes a static runner in `demo/`. From the project
+where the tarball is installed, serve the package directory:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory node_modules/@crispstrobe/cpu-cores
+```
+
+Open `http://127.0.0.1:8000/demo/`. Choose a built-in demo or a local ROM,
+then run an instruction batch, step once, or reset. The page shows the
+loaded CPU, registers, cycles and a selectable RAM byte. The ROM stays
+in the browser. To embed the page, serve the whole package directory
+and point an iframe at its `demo/` route.
