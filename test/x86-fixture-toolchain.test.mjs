@@ -66,7 +66,7 @@ test('actual CLI preserves provenance file and nonzero exit for incompatible syn
 test('ordinary job selects compatible runner and checks provenance before original serial tests',()=>{
   const w=readFileSync(new URL('../.github/workflows/ci.yml',import.meta.url),'utf8');
   const job=w.match(/^  test:\n([\s\S]*?)(?=^  [a-z]|$(?![\s\S]))/m)?.[1];assert.ok(job);
-  assert.match(job,/runs-on: ubuntu-24\.04/);assert.match(job,/if: github\.event_name != 'pull_request'/);
+  assert.match(job,/runs-on: ubuntu-24\.04/);assert.match(job,/if: (?:"\$\{\{ \()?github\.event_name != 'pull_request'/);
   const gate=job.indexOf('node scripts/check-x86-fixture-toolchain.mjs --out');
   const originalTest=job.indexOf('node scripts/run-ci-tests-serial.mjs');
   assert.ok(gate>=0&&gate<originalTest);assert.match(job,/\$\{\{ runner\.temp \}\}\/bw-x86-toolchain\.json/);
