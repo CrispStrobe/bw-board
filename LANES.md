@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS device opens — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-geometry`.
+This branch integrates the drive-table and BIOS discovery candidates.
+The wired adapter now executes the device-record forms used during
+DOS device opens. A staged FreeDOS 1.4 run reaches the DOS path lookup
+at `8F59:98C6`. A cold boot to a DOS prompt remains unverified.
+
 ## Wired 386DX FreeDOS drive tables — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-disk-startup`. Base: `0e762c11`.

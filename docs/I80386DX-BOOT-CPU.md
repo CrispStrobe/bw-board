@@ -1097,3 +1097,16 @@ phases at `8F59:E0F7` on an unsupported `CMP SI, CX`.
 The probe staged kernel memory and BIOS vectors before execution.
 The floppy regression tests exercise the normal boot path and verify
 that the queries leave the boot-sector DMA count unchanged.
+
+## DOS device records and path lookup
+
+The wired adapter now runs the instruction forms used to build
+DOS device records, update their flags, and load far pointers into
+DS:SI and ES:DI. Both net solvers cover split pointer reads and word
+stores, ES overrides, and read-modify-write byte updates.
+
+A checkpoint from the original FreeDOS 1.4 floppy at `8F59:E0F7`
+continued through drive-table setup, the first DOS device open, and
+its path lookup. The compiled board stopped after 140,994 bus phases
+at `8F59:98C6` on an unsupported `CMP DX, [BP-22]`. The checkpoint
+stages RAM and BIOS vectors before execution.
