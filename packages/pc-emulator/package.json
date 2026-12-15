@@ -1,0 +1,25 @@
+{
+  "name": "@crispstrobe/pc-emulator",
+  "version": "0.1.0",
+  "description": "Functional 386 PC Worker, Node API and headless CLI",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./src/i80386-worker.js"
+    },
+    "./node": {
+      "types": "./node.d.ts",
+      "node": "./scripts/lib/i80386-worker-node.mjs"
+    }
+  },
+  "bin": {"bw-pc-run": "./scripts/pc-run.mjs"},
+  "files": ["src", "scripts", "wasm", "index.d.ts", "node.d.ts", "NOTICE.md"],
+  "engines": {"node": ">=20"},
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CrispStrobe/bw-board.git",
+    "directory": "packages/pc-emulator"
+  }
+}
