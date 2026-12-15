@@ -27,7 +27,32 @@ The [package README](../packages/cpu-cores/README.md) shows a memory bus
 and a single-instruction example. TypeScript users can import
 `MemoryBus`, `NMOS6502Bus` and `Z80Bus` from the same package name.
 
-## External consumer check
+## Run a ROM with the installed command
+
+Package version 0.2.0 adds `bw-cpu-run`. From a separate project, install
+the 0.2.0 tarball and run:
+
+```sh
+printf '\251\052\205\020\333' > demo.bin
+npm exec --offline -- bw-cpu-run --cpu w65c02 --steps 10 --peek 0x10 demo.bin
+```
+
+This W65C02 program loads 42, stores it at address 16 and executes STP.
+The JSON result reports `halted`, three instructions, eight guest cycles,
+and the value 42 at address 16. The command accepts decimal and
+`0x`-prefixed addresses. It loads a raw image into zero-initialized RAM
+and starts at the selected program counter. For reset-vector and
+machine-level I/O execution, use the CPU API with a machine or bus.
+
+A fresh offline installation of 0.2.0 ran W65C02, NMOS 6502 and Z80
+programs through the npm executable. The checks covered WAI, STP, HALT,
+budget exhaustion, repeated memory inspection, explicit entry, PC wrap
+at 65535, and a full 64 KiB image. Nine rejection cases covered invalid
+options, image bounds, empty or non-regular input, and unsupported
+NMOS 6502 opcodes. The tested tarball SHA-256 was
+`09f7c56abfb2a030590bb4572ca291eb4c7a24b47ccb64ea780075ed813ef21c`.
+
+## External consumer check for the original API package
 
 Two builds using Node 26.4.0 and npm 11.17.0 on macOS arm64
 produced identical tarballs. The package SHA-256 was

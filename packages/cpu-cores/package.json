@@ -1,6 +1,6 @@
 {
   "name": "@crispstrobe/cpu-cores",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Instruction-stepped W65C02, NMOS 6502 and Z80 cores",
   "type": "module",
   "exports": {
@@ -9,7 +9,8 @@
       "default": "./index.js"
     }
   },
-  "files": ["index.js", "index.d.ts", "src"],
+  "bin": {"bw-cpu-run": "./cpu-run.js"},
+  "files": ["index.js", "index.d.ts", "cpu-run.js", "src"],
   "license": "MIT",
   "repository": {
     "type": "git",

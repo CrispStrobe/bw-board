@@ -38,3 +38,23 @@ In a separate project, install the resulting tarball with `npm install`.
 For a browser module, serve the package directory and import `index.js`.
 Memory callbacks, guest programs, and any machine devices are supplied
 by the application. This CPU package carries the bw-board MIT license.
+
+## Run a raw ROM from the command line
+
+After installing the package, run its local npm executable:
+
+```sh
+npm exec --offline -- bw-cpu-run --cpu w65c02 --load 0x0200 --steps 100 --peek 0x10 program.bin
+```
+
+Choose `w65c02`, `nmos6502`, or `z80`. The loader starts at
+`0x0200` by default. The initial program counter defaults to the load
+address, with `--start` available for a different entry point. Execution
+starts directly at that address. The instruction budget defaults to
+1,000. Repeat `--peek` to read additional RAM bytes after execution.
+
+The command emits one JSON result with the stop reason, executed steps,
+guest cycles, registers and requested memory bytes. It stops at HALT,
+STP, WAI, or the instruction budget. Unsupported operations and invalid
+input return a nonzero exit status. The runner provides memory and the
+core's default I/O behavior.
