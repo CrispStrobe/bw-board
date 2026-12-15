@@ -73,7 +73,14 @@ probe exercised ROM transfer, the instruction limit, failed request
 isolation, HALT, STP, WAI, reset, and NMOS fault recovery. The installed
 Z80 Worker result and CLI output matched byte for byte. Deno also
 type-checked a consumer using the exported Worker message types.
-Browser execution and a Brickwright consumer remain open.
+
+A windowless macOS 26.2 arm64 WebKit view loaded the installed Worker
+and its dependencies over loopback HTTP. It loaded a six-byte Z80 ROM,
+advanced three instructions and halted after 24 cycles. The register
+and RAM results matched the installed CLI, including 42 at address
+`0x4010`. The shipped tarball SHA-256 for both checks was
+`2596f5543ae880865462e7d452b2ad317a59177531f61131d7d9f330d41aca30`.
+The other browser engines and a Brickwright consumer remain open.
 
 ## External consumer check for the original API package
 
