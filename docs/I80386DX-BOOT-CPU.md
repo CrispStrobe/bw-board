@@ -1366,3 +1366,24 @@ checkpoint ran for 160,000 phases without a circuit fault, retiring
 16,201 instructions and handling 19 software interrupts. There was
 no serial output by that point. A cold boot to an interactive prompt
 remains unverified.
+
+## FreeCOM console and resource startup
+
+The wired phase adapter now admits the console initialization, heap
+bookkeeping and resource-pointer instruction forms traced from FreeCOM.
+A byte operand at BP+SI+disp8 wraps to a 16-bit offset before the
+adapter applies the segment base. It uses SS by default and honors
+an explicit segment override. Both solvers verify the addresses and
+byte lanes for that operand, the heap updates and split far pointers.
+
+The DOS EXEC checkpoint at `06B3:14C9` reached the previously
+unsupported XOR encoding at `1118:8C86` after 16,491 instructions
+on `46f0ac40`. With the new forms, the same checkpoint ran through
+460,800 phases without a circuit fault, retiring 44,330 instructions
+and handling 28 software interrupts.
+
+A second checkpoint inside FreeCOM at `1118:CB67` ran for 360,448
+phases without a circuit fault, retiring 33,590 instructions and
+handling 115 software interrupts. Both runs ended before the shell
+produced serial output. Booting from reset to an interactive prompt
+remains unverified.

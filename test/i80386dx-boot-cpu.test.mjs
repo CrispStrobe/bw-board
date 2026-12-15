@@ -2472,3 +2472,191 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual([0x501, 0x502, 0x503, 0x504].map(f.readRam), [0, 0xf0, 0, 0xf0]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM reads BP plus SI through SS and honors a segment override`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov ax,0200h
+            mov es,ax
+            mov ax,0511h
+            mov [0511h],al
+            mov byte ptr es:[0511h],33h
+            mov bp,0512h
+            mov byte ptr [bp-1],22h
+            mov bp,0fff0h
+            mov si,0531h
+            db 8ah,52h,0f0h     ; MOV DL, [BP+SI-16]
+            db 80h,0fah,22h      ; CMP DL, 22h
+            jne failed
+            db 26h,8ah,52h,0f0h ; MOV DL, ES:[BP+SI-16]
+            db 80h,0fah,33h      ; CMP DL, 33h
+            jne failed
+            mov al,7eh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7e]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1511, 1], [0x2511, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM updates heap words and preserves adjacent bytes`, () => {
+        const f = fixture({netBackend, phaseBudget: 1400, program: assembleRaw(`
+            mov di,0500h
+            mov bx,0507h
+            mov ax,0ffffh
+            mov [0503h],ax
+            mov [050bh],ax
+            mov ax,0ff00h
+            mov [0500h],ax
+            mov [0507h],ax
+            or byte ptr [di],1
+            cmp byte ptr [di+1],0ffh
+            jne failed
+            stc
+            inc word ptr [di+3]
+            jnz failed
+            jnc failed
+            dec word ptr [bx+4]
+            jnc failed
+            mov si,0703h
+            sub si,2
+            mov [di+5],si
+            cmp si,[0505h]
+            jne failed
+            db 83h,0e7h,0feh     ; AND DI, -2
+            mov [bx],di
+            or byte ptr [bx],1
+            mov al,1
+            cmp al,[bx]
+            jne failed
+            mov al,7fh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x7f]);
+        assert.deepEqual([0x500, 0x501, 0x503, 0x504, 0x505, 0x506, 0x507, 0x508, 0x50b, 0x50c].map(f.readRam),
+            [1, 0xff, 0, 0, 1, 7, 1, 5, 0xfe, 0xff]);
+        assert.deepEqual(f.completed.filter(({kind, address}) => kind === 'memory-read' && address >= 0x500)
+            .map(({address, width}) => [address, width]), [
+                [0x500, 1], [0x501, 1], [0x503, 1], [0x504, 1], [0x50b, 1], [0x50c, 1],
+                [0x505, 2], [0x507, 1], [0x507, 1]
+            ]);
+    });
+
+    test(`${netBackend}: FreeCOM computes signed offsets and console flags`, () => {
+        const f = fixture({netBackend, phaseBudget: 1500, program: assembleRaw(`
+            mov bp,0504h
+            lea di,[bp-4]
+            lea si,[bp-2]
+            mov bx,0500h
+            mov ax,4040h
+            mov [0500h],ax
+            mov [0502h],ax
+            mov al,1
+            db 08h,07h          ; OR [BX], AL
+            xor al,1
+            jnz failed
+            mov dl,[si]
+            test dl,40h
+            jz failed
+            mov dx,1
+            ror dx,1
+            jnc failed
+            adc si,-1
+            cmp si,0502h
+            jne failed
+            mov bx,0fffeh
+            mov si,0fffeh
+            mov cx,1
+            sar bx,cl
+            sar si,cl
+            cmp bx,0ffffh
+            jne failed
+            cmp si,0ffffh
+            jne failed
+            mov al,81h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x81]);
+        assert.deepEqual([0x500, 0x501, 0x502, 0x503].map(f.readRam), [0x41, 0x40, 0x40, 0x40]);
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM follows the split localization pointer and updates resource fields`, () => {
+        const f = fixture({netBackend, phaseBudget: 1400, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov bp,0605h
+            mov ax,0401h
+            mov [0503h],ax
+            mov ax,0200h
+            mov [0505h],ax
+            mov bx,0503h
+            les dx,[bx]
+            sub dx,0080h
+            mov es:[bx],dl
+            cmp dl,es:[bx]
+            jne failed
+            mov ax,0381h
+            mov [0503h],ax
+            lea cx,[bp-4]
+            db 29h,0d1h         ; SUB CX, DX
+            cmp cx,0280h
+            jne failed
+            mov ax,0280h
+            mov [050bh],ax
+            mov bx,050bh
+            cmp cx,[bx]
+            jne failed
+            mov di,bx
+            mov cx,[di]
+            cmp cx,[di]
+            jne failed
+            mov [di],dl
+            mov byte ptr [di],0
+            mov dx,0285h
+            sub dx,[di]
+            add [bp-2],dx
+            mov si,050bh
+            mov ax,5
+            add es:[si],ax
+            test si,1
+            jz failed
+            mov al,82h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x82]);
+        assert.deepEqual([0x50b, 0x50c, 0x1603, 0x1604, 0x2503, 0x250b, 0x250c].map(f.readRam),
+            [0, 2, 0x85, 0, 0x81, 5, 0]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').slice(0, 5)
+            .map(({address, width}) => [address, width]), [
+                [0x503, 1], [0x504, 3], [0x2503, 1], [0x50b, 1], [0x50c, 1]
+            ]);
+    });
+}

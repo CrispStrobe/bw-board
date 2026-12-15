@@ -1,3 +1,10 @@
+## Wired 386DX FreeCOM console and resource startup — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-console-startup`. Base: `46f0ac40`.
+The wired CPU now reaches beyond the first unsupported FreeCOM console
+instruction. Both solvers cover BP+SI addressing, early heap updates,
+and the far pointers used to locate shell resources.
+
 ## Wired 386DX FreeCOM startup — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-freecom`. Base: `3eefebf6`.
