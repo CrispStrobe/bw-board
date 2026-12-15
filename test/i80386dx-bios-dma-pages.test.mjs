@@ -114,10 +114,10 @@ test('compiled: the boot loader copies its DMA sector to a far pointer in the gu
             pop di
             mov cl,9
             shr ax,cl
-            mov bx,ax
+            push ax
             mov ax,0200h
             mov ds,ax
-            mov ax,bx
+            pop ax
         failed:
     `});
     checkReturn(board, result, 1, 0);
