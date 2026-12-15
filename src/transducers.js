@@ -207,7 +207,9 @@ export function trackTone(state, x, ns, minSwing) {
     // high-pass), so a drifting level (a detector settling, an amplifier
     // biasing up at switch-on) is neither counted as the tone nor as sound.
     if (nsPrev === null) {
-        state._mean = x;
+        // The DC operating point when the caller had one (see radio-parts.js),
+        // else the first sample.
+        state._mean = Number.isFinite(state._dcSeed) ? state._dcSeed : x;
     } else if (ns > nsPrev) {
         const dt = (ns - nsPrev) * 1e-9;
         state._mean += (x - state._mean) * (1 - DMath.exp(-dt / HP_TAU_S));

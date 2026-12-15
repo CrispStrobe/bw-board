@@ -1,0 +1,490 @@
+{
+ "note": "sb3-creator examples/lab-npn-horn-follower/circuit.json as bw-circuit-ui e6154446 hands it to the board (Circuit.fromJSON(...).board parts/nets). button_10 is HIGH, speaker_20 the 8 ohm speaker. Fixture for test/transducer-dc-seed.test.mjs.",
+ "parts": [
+  {
+   "id": "vsource_2",
+   "kind": "vsource",
+   "params": {
+    "volts": 9,
+    "variant": "9v"
+   },
+   "terminals": [
+    "pos",
+    "neg"
+   ]
+  },
+  {
+   "id": "npn_3",
+   "kind": "npn",
+   "params": {
+    "beta": 100
+   },
+   "terminals": [
+    "base",
+    "collector",
+    "emitter"
+   ]
+  },
+  {
+   "id": "npn_4",
+   "kind": "npn",
+   "params": {
+    "beta": 100
+   },
+   "terminals": [
+    "base",
+    "collector",
+    "emitter"
+   ]
+  },
+  {
+   "id": "resistor_5",
+   "kind": "resistor",
+   "params": {
+    "ohms": 1000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_6",
+   "kind": "resistor",
+   "params": {
+    "ohms": 1000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "capacitor_7",
+   "kind": "capacitor",
+   "params": {
+    "farads": 2.2e-08
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "capacitor_8",
+   "kind": "capacitor",
+   "params": {
+    "farads": 2.2e-08
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_9",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "button_10",
+   "kind": "button",
+   "params": {},
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_11",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "slide_switch_12",
+   "kind": "slide_switch",
+   "params": {
+    "position": 0
+   },
+   "terminals": [
+    "a",
+    "com",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_13",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_14",
+   "kind": "resistor",
+   "params": {
+    "ohms": 22000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "capacitor_15",
+   "kind": "capacitor",
+   "params": {
+    "farads": 1e-07
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_16",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "resistor_17",
+   "kind": "resistor",
+   "params": {
+    "ohms": 47000
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "lm386_18",
+   "kind": "lm386",
+   "params": {},
+   "terminals": [
+    "gain1",
+    "inn",
+    "inp",
+    "gnd",
+    "vout",
+    "vs",
+    "bypass",
+    "gain8"
+   ]
+  },
+  {
+   "id": "polarized_cap_19",
+   "kind": "polarized_cap",
+   "params": {
+    "farads": 0.00022
+   },
+   "terminals": [
+    "pos",
+    "neg"
+   ]
+  },
+  {
+   "id": "speaker_20",
+   "kind": "speaker",
+   "params": {
+    "ohms": 8
+   },
+   "terminals": [
+    "a",
+    "b"
+   ]
+  }
+ ],
+ "nets": [
+  {
+   "id": "breadboard_1:n-col-b11",
+   "terminals": [
+    {
+     "part": "capacitor_15",
+     "terminal": "a"
+    },
+    {
+     "part": "capacitor_8",
+     "terminal": "a"
+    },
+    {
+     "part": "npn_4",
+     "terminal": "collector"
+    },
+    {
+     "part": "resistor_6",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b14",
+   "terminals": [
+    {
+     "part": "capacitor_8",
+     "terminal": "b"
+    },
+    {
+     "part": "npn_3",
+     "terminal": "base"
+    },
+    {
+     "part": "resistor_11",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_9",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b22",
+   "terminals": [
+    {
+     "part": "button_10",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_11",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b24",
+   "terminals": [
+    {
+     "part": "resistor_13",
+     "terminal": "a"
+    },
+    {
+     "part": "slide_switch_12",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b26",
+   "terminals": [
+    {
+     "part": "resistor_14",
+     "terminal": "a"
+    },
+    {
+     "part": "slide_switch_12",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b32",
+   "terminals": [
+    {
+     "part": "capacitor_7",
+     "terminal": "b"
+    },
+    {
+     "part": "npn_4",
+     "terminal": "base"
+    },
+    {
+     "part": "resistor_13",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_14",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b35",
+   "terminals": [
+    {
+     "part": "capacitor_15",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_16",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b41",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "inp"
+    },
+    {
+     "part": "resistor_16",
+     "terminal": "b"
+    },
+    {
+     "part": "resistor_17",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b43",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "gain1"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b44",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "inn"
+    },
+    {
+     "part": "lm386_18",
+     "terminal": "vout"
+    },
+    {
+     "part": "polarized_cap_19",
+     "terminal": "pos"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-b48",
+   "terminals": [
+    {
+     "part": "polarized_cap_19",
+     "terminal": "neg"
+    },
+    {
+     "part": "speaker_20",
+     "terminal": "a"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-t11",
+   "terminals": [
+    {
+     "part": "capacitor_7",
+     "terminal": "a"
+    },
+    {
+     "part": "npn_3",
+     "terminal": "collector"
+    },
+    {
+     "part": "resistor_5",
+     "terminal": "b"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-t43",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "gain8"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:n-col-t44",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "bypass"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:rail-b-",
+   "terminals": [
+    {
+     "part": "lm386_18",
+     "terminal": "gnd"
+    },
+    {
+     "part": "npn_3",
+     "terminal": "emitter"
+    },
+    {
+     "part": "npn_4",
+     "terminal": "emitter"
+    },
+    {
+     "part": "speaker_20",
+     "terminal": "b"
+    },
+    {
+     "part": "vsource_2",
+     "terminal": "neg"
+    }
+   ]
+  },
+  {
+   "id": "breadboard_1:rail-b+",
+   "terminals": [
+    {
+     "part": "button_10",
+     "terminal": "a"
+    },
+    {
+     "part": "lm386_18",
+     "terminal": "vs"
+    },
+    {
+     "part": "resistor_17",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_5",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_6",
+     "terminal": "a"
+    },
+    {
+     "part": "resistor_9",
+     "terminal": "a"
+    },
+    {
+     "part": "slide_switch_12",
+     "terminal": "com"
+    },
+    {
+     "part": "vsource_2",
+     "terminal": "pos"
+    }
+   ]
+  }
+ ]
+}
