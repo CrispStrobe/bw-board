@@ -987,3 +987,36 @@ A staged checkpoint from the original FreeDOS 1.4 floppy at
 `8F59:1D9C` advanced through the device tests and both clock queries
 over 21,162 compiled board phases. It next reached INT 1Ah AH=00h
 at `8F59:A3C8`, where FreeDOS requests the BIOS time-of-day tick count.
+
+## Device-driver far calls
+
+A real-mode far CALL can take an immediate segment and offset, a
+four-byte pointer at a direct address or at an offset from BP or BX. The adapter checks the pointer and stack limits before data
+cycles, reads any indirect pointer from the selected segment, and
+pushes the return CS and then IP through wired SRAM. The called
+instruction stream becomes visible after both stack words complete.
+A READY# wait keeps the call pending, and a reset preserves only the
+bytes already acknowledged. RETF and RETF with an immediate stack
+adjustment consume their return words from the same wired stack.
+
+The compiled board resumed the original FreeDOS 1.4 kernel at
+`8F99:1498` with its checkpoint staged in SRAM. It entered the first
+driver's strategy routine at `00D8:125E`, returned to `8F99:149B`,
+entered its interrupt routine at `00D8:1263`, and returned to the
+continuation at `8F99:14A6`. Both circuit solvers test the ordered
+transfers, split words, reset recovery, limit faults and caller
+argument cleanup with authored programs.
+
+The console driver also pushes words from its own code segment and
+calls a BX-indexed far pointer. The kernel's DI-indexed near CALL uses
+a separate offset read and pushes only IP.
+
+The serial initialization entry is at `F000:0B00`. The keyboard entry
+stays at `F000:0A00`, which the serial initializer previously overwrote.
+The keyboard regression initializes COM1 through INT 14h, then verifies
+polling, peeking and consuming a received byte through INT 16h during
+the same boot.
+
+With the corrected BIOS vectors, the same checkpoint continued past
+the console driver and keyboard poll. It stopped after 30,322 phases
+at `8F99:1D9C`, a direct-memory byte TEST outside the wired subset.

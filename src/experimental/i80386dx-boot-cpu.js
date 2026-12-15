@@ -227,6 +227,8 @@ const FORMS = new Map([
     [0x8ed8, {length: 2}], // MOV DS, AX
     [0x8e1e, {length: 4, kind: 'memory-read', width: 2}], // MOV DS, [disp16]
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
+    [0x9a, {length: 5, farCall: true}], // CALL FAR ptr16:16
+    [0xff1e, {length: 4, kind: 'memory-read', width: 4, farCall: true}], // CALL FAR [disp16]
     [0xff5e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1, farCall: true}], // CALL FAR [BP+disp8]
     [0xff5f, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1, farCall: true}], // CALL FAR [BX+disp8]
     [0xff95, {length: 4, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 2, stack: 'push'}], // CALL [DI+disp16]
@@ -270,6 +272,7 @@ const FORMS = new Map([
     [0xee, {length: 1}], // OUT DX, AL
     [0x90, {length: 1}], // NOP
     [0xfb, {length: 1}], // STI
+    [0xca, {length: 3, returnWords: 2}], // RETF imm16
     [0xcb, {length: 1, returnWords: 2}], // RETF
     [0xcf, {length: 1, returnWords: 3}], // IRET
 
@@ -827,14 +830,15 @@ export class I80386DXBootCPU {
             }
         }
 
+        if (form.farCall) {
+            this.#realModeStack();
+            const offset = (this.#cpu.sp - 4) & 0xffff;
+            this.#writeOperand = this.#memoryOperand('memory-write', SEG_SS, offset, 4);
+            this.#writeOperand.farCallFrame = true;
+        }
+
         if (form.kind) {
             this.#memory = this.#resolveOperand(form, override, opcodeIndex, instructionLength, form.kind);
-            if (form.farCall) {
-                this.#realModeStack();
-                const offset = (this.#cpu.sp - 4) & 0xffff;
-                this.#writeOperand = this.#memoryOperand('memory-write', SEG_SS, offset, 4);
-                this.#writeOperand.farCallFrame = true;
-            }
             if (form.writeBack) this.#writeOperand = this.#resolveOperand(form, override, opcodeIndex, instructionLength, 'memory-write');
             if (form.kind === 'memory-read') return;
         }
