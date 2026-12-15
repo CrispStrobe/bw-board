@@ -3173,3 +3173,127 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1], [0x703, 1], [0x704, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: VINFO startup checks and aligns SP and carries across the arithmetic pair`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov sp,0707h
+            db 81h,0fch,08h,07h ; CMP SP, 0708h
+            jnc failed
+            db 19h,0edh         ; SBB BP, BP
+            db 95h              ; XCHG AX, BP
+            cmp ax,0ffffh
+            jne failed
+            db 83h,0e4h,0fch    ; AND SP, -4
+            db 54h              ; PUSH SP
+            pop dx
+            cmp dx,0704h
+            jne failed
+            mov ax,0123h
+            mov bx,8001h
+            db 01h,0dbh         ; ADD BX, BX
+            db 11h,0c0h         ; ADC AX, AX
+            cmp ax,0247h
+            jne failed
+            cmp bx,2
+            jne failed
+            mov bp,0fff0h
+            mov di,0310h
+            db 8dh,03h          ; LEA AX, [BP+DI]
+            db 83h,0e8h,40h     ; SUB AX, 40h
+            cmp ax,02c0h
+            jne failed
+            mov al,8fh
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x8f]);
+        assert.deepEqual([f.readRam(0x702), f.readRam(0x703)], [4, 7]);
+    });
+
+    test(`${netBackend}: VINFO reads bytes across BX offset wrap and ES segment override`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0010h
+            mov es,ax
+            mov al,5bh
+            mov [0500h],al
+            mov al,0a6h
+            mov [0601h],al
+            mov bx,0ff00h
+            mov si,0600h
+            mov di,0601h
+            db 8ah,10h          ; MOV DL, [BX+SI]
+            db 26h,8ah,31h      ; MOV DH, ES:[BX+DI]
+            cmp dx,0a65bh
+            jne failed
+            db 8ch,0c6h         ; MOV SI, ES
+            cmp si,0010h
+            jne failed
+            mov al,90h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x90]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read').map(({address}) => address),
+            [0x500, 0x601]);
+    });
+
+    test(`${netBackend}: setup batch loads far pointers and updates an unaligned SS word`, () => {
+        const f = fixture({netBackend, phaseBudget: 1500, program: assembleRaw(`
+            mov ax,0010h
+            mov ss,ax
+            mov bp,0409h
+            mov ax,0555h
+            mov [0503h],ax
+            mov ax,0020h
+            mov [0505h],ax
+            db 0c5h,56h,0fah    ; LDS DX, [BP-6]
+            cmp dx,0555h
+            jne failed
+            db 0c4h,56h,0fah    ; LES DX, [BP-6]
+            db 8ch,0c6h         ; MOV SI, ES
+            cmp si,0020h
+            jne failed
+            mov ax,0002h
+            db 0bh,46h,0fah     ; OR AX, [BP-6]
+            cmp ax,0557h
+            jne failed
+            stc
+            db 0ffh,4eh,0fah    ; DEC word [BP-6]
+            jnc failed
+            mov sp,0703h
+            db 89h,26h,13h,05h  ; MOV [0513h], SP
+            mov di,0513h
+            db 0f6h,05h,01h     ; TEST byte [DI], 1
+            jz failed
+            mov bx,0ff00h
+            db 0feh,0c7h        ; INC BH
+            jnz failed
+            mov al,91h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x91]);
+        assert.deepEqual([0x503, 0x504, 0x713, 0x714].map(f.readRam), [0x54, 5, 3, 7]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [
+                [0x503, 1], [0x504, 3], [0x503, 1], [0x504, 3],
+                [0x503, 1], [0x504, 1], [0x503, 1], [0x504, 1], [0x713, 1]
+            ]);
+    });
+}

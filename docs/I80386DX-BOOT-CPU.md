@@ -1505,10 +1505,8 @@ sector was absent at that address in the starting checkpoint.
 A separate replay started at the banner's first BIOS cell write,
 `22B4:0136`. It emitted ANSI-colored cells and UTF-8 full blocks over
 COM1 and continued painting after 98,304 phases. This checkpoint
-bypasses earlier startup utilities. For example, `VFONT.COM` requests
-the BIOS character-and-attribute read service, outside the wired
-serial ROM's current coverage. A cold boot to an interactive prompt
-remains unverified.
+starts after the earlier startup utilities. The next section covers
+the character-and-attribute service used by `VFONT.COM`.
 
 ## Text memory and the VFONT default-font path
 
@@ -1533,3 +1531,19 @@ hid the cursor, selected the default font, and restored cursor
 visibility before returning to FreeCOM at `1118:BBFF`. At phase
 65,536 FreeCOM was still running after 23 software interrupts.
 A cold boot to an interactive prompt remains unverified.
+
+## FreeDOS installer utilities
+
+The wired boot adapter schedules the 16-bit register and stack
+instructions used to unpack `VINFO.COM`. It also supports the setup
+batch's far-pointer loads from SS, unaligned stack-frame updates and
+byte reads indexed by BX+SI or BX+DI. The byte reads wrap their
+effective offset to 16 bits and honor a segment override.
+
+For the original FreeDOS 1.4 floppy, a headless reference run starting
+in the language selection menu confirmed that FreeCOM opens
+`A:\SETUP.BAT` and requests `A:\FREEDOS\BIN\VINFO.COM`. A separate
+wired replay from the first `VINFO.COM` instruction at `22C7:0100`
+reached the unpacking loop at `22C7:1199` by phase 65,536. Starting
+from the return from `VFONT.COM /D`, the wired board ran 262,144
+phases and delivered 30 software interrupts without a circuit fault.

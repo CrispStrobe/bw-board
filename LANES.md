@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS installer utilities — CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-installer-menu`. Base: `739071e0`.
+The wired CPU handles additional register, stack and memory forms used
+by the stock `VINFO.COM` utility and FreeCOM's setup batch. Tests on both
+solvers cover split far-pointer reads, chained arithmetic, and indexed
+reads with segment overrides.
+
 ## Wired 386DX FreeDOS text memory and VFONT — CANDIDATE, 2026-12-15
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-text-memory`. Base: `612bc281`.

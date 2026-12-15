@@ -936,6 +936,26 @@ const FORMS = new Map([
     [0x80e1, {length: 3}], // AND CL, imm8
     [0x8b75, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'di', indexDisplacement: 1}], // MOV SI, [DI+disp8]
     [0x8b26, {length: 4, kind: 'memory-read', width: 2}], // MOV SP, [disp16]
+    // FreeDOS VINFO.COM startup and setup batch processing.
+    [0x81fc, {length: 4}], // CMP SP, imm16
+    [0x19ed, {length: 2}], // SBB BP, BP
+    [0x01db, {length: 2}], // ADD BX, BX
+    [0x11c0, {length: 2}], // ADC AX, AX
+    [0x8d03, {length: 2}], // LEA AX, [BP+DI]
+    [0x95, {length: 1}], // XCHG AX, BP
+    [0x83e8, {length: 3}], // SUB AX, imm8
+    [0xfec7, {length: 2}], // INC BH
+    [0xf605, {length: 3, kind: 'memory-read', width: 1, indexRegister: 'di'}], // TEST byte [DI], imm8
+    [0x0b46, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // OR AX, [BP+disp8]
+    [0xc556, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LDS DX, [BP+disp8]
+    [0x8926, {length: 4, kind: 'memory-write', width: 2}], // MOV [disp16], SP
+    [0x8a10, {length: 2, kind: 'memory-read', width: 1, baseRegister: 'bx', indexRegister: 'si'}], // MOV DL, [BX+SI]
+    [0x8a31, {length: 2, kind: 'memory-read', width: 1, baseRegister: 'bx', indexRegister: 'di'}], // MOV DH, [BX+DI]
+    [0x54, {length: 1, stack: 'push'}], // PUSH SP
+    [0x83e4, {length: 3}], // AND SP, imm8
+    [0x8cc6, {length: 2}], // MOV SI, ES
+    [0xff4e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // DEC word [BP+disp8]
+    [0xc456, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1}], // LES DX, [BP+disp8]
     [0xf4, {length: 1}]  // HLT
 ]);
 
@@ -1353,18 +1373,18 @@ export class I80386DXBootCPU {
     }
 
     #resolveOperand(form, override, opcodeIndex, instructionLength, kind) {
-        const {bpDisplacement, indexRegister} = form;
+        const {bpDisplacement, baseRegister = bpDisplacement ? 'bp' : null, indexRegister} = form;
         const displacementBytes = bpDisplacement ?? form.indexDisplacement ?? 0;
         const displacementIndex = opcodeIndex + 2;
         const addressEnd = instructionLength - (form.immediateBytes ?? 0);
         let offset = this.#bytes[addressEnd - 2] | (this.#bytes[addressEnd - 1] << 8);
-        if (bpDisplacement || indexRegister) {
+        if (baseRegister || indexRegister) {
             let displacement = 0;
             if (displacementBytes === 1) displacement = this.#bytes[displacementIndex] << 24 >> 24;
             else if (displacementBytes === 2) {
                 displacement = this.#bytes[displacementIndex] | (this.#bytes[displacementIndex + 1] << 8);
             }
-            const base = bpDisplacement ? this.#cpu.bp : 0;
+            const base = baseRegister ? this.#cpu[baseRegister] : 0;
             const index = indexRegister ? this.#cpu[indexRegister] : 0;
             offset = (base + index + displacement) & 0xffff;
         }
