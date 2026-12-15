@@ -1,3 +1,14 @@
+## Wired 386DX FreeDOS boot setup — DONE CANDIDATE, 2026-12-15
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-setup`. Base: `43af73c6`.
+The original FreeDOS 1.4 floppy image now runs through stack-local
+initialization, FAT and root-directory arithmetic, and its first
+nested subroutines. Both circuit solvers stop at the same first INT 10h
+teletype call in the relocated sector at `1FE0:7D41`. The patch admits the
+specific early boot instruction forms and leaves the existing shared
+386 core in charge of execution. Video BIOS and subsequent disk reads
+remain pending.
+
 ## Wired 386DX boot sector relocation — DONE CANDIDATE, 2026-12-14
 
 Owner: Codex. Branch: `feat/wired-386dx-boot-relocation`. Base: `c736d74f`.

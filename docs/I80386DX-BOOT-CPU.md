@@ -690,8 +690,16 @@ A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
 halt instruction in guest code.
 
+After relocation, the wired adapter handles the loader's BP-relative
+stack locals, sector arithmetic, and far pointer loads. It uses the
+wired SRAM bus for near calls, returns, word stack transfers and LODSB.
+Words and far pointers that cross a data-lane boundary use the same
+physical split as direct operands. The adapter checks segment limits
+before issuing an operand transfer.
+
 The official FreeDOS 1.4 Floppy Edition's `144m/x86BOOT.img` transfers
 its first sector through the FDC, relocates it to `1FE0:7C00`, and sets
-SP to `7BA0`. The next instruction at `1FE0:7C69` needs an unsupported
-`C7 /0` memory store. This probe uses an unpacked image supplied at
-runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
+SP to `7BA0`. The loader computes the FAT and root-directory locations
+and reaches its first BIOS teletype call at `1FE0:7D41`. The wired BIOS
+needs INT 10h AH=0Eh support to run past that call. This probe uses an
+unpacked image supplied at runtime. [FreeDOS 1.4 release downloads](https://www.freedos.org/download/).
