@@ -519,6 +519,28 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(f.output, [0x50, 0x43, 0x4e]);
     });
 
+    test(`${netBackend}: DOS tick arithmetic propagates carry across split SRAM words`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0ffffh
+            mov [0603h],ax
+            mov ax,1234h
+            mov [0605h],ax
+            mov ax,1
+            db 01h,06h,3,6
+            db 83h,16h,5,6,0
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([0x603, 0x604, 0x605, 0x606].map(f.readRam), [0, 0, 0x35, 0x12]);
+        assert.equal(f.snapshot().eflags & 1, 0);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind.startsWith('memory-')).slice(3)
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-read', 0x603, 1], ['memory-read', 0x604, 1],
+            ['memory-write', 0x603, 1], ['memory-write', 0x604, 1],
+            ['memory-read', 0x605, 2], ['memory-write', 0x605, 2]
+        ]);
+    });
+
     test(`${netBackend}: DOS device flags are tested and decremented in the selected segment`, () => {
         const f = fixture({netBackend, program: assembleRaw(`
             mov ax,0100h

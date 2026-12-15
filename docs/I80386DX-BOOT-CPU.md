@@ -987,3 +987,25 @@ A staged checkpoint from the original FreeDOS 1.4 floppy at
 `8F59:1D9C` advanced through the device tests and both clock queries
 over 21,162 compiled board phases. It next reached INT 1Ah AH=00h
 at `8F59:A3C8`, where FreeDOS requests the BIOS time-of-day tick count.
+
+## BIOS ticks and midnight rollover
+
+INT 1Ah AH=00h returns the BIOS data area's tick count in CX:DX and
+reads and clears the midnight counter in AL. AH=01h writes the tick
+count and clears the counter. The floppy BIOS initializes both fields
+at boot. With a wired PIT, it programs channel 0 for mode 3 with a
+divisor of 65,536 and unmasks IRQ0 after the floppy transfer. Each IRQ0
+updates the fields through SRAM and acknowledges the PIC. The tick
+count rolls over at `1800B0h`.
+[BIOS read ticks](https://fd.lod.bz/rbil/interrup/bios/1a00.html).
+[BIOS set ticks](https://fd.lod.bz/rbil/interrup/bios/1a01.html).
+
+The raw floppy CLI enables the wired PIT. The simulated PIT advances
+with the board's bus phases. The separate AT date and time services
+return carry on this board because it has no RTC.
+
+A checkpoint from the original FreeDOS 1.4 floppy at `8F59:A3C8`
+completed the BIOS tick read and subsequent clock arithmetic on the
+compiled board. FreeDOS also returned from the unavailable RTC write
+before stopping on `MOV DX, [BX]` at `8F59:A4A8`, after 15,026 bus
+phases.
