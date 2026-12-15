@@ -1175,6 +1175,25 @@ The separate run staged at `8F59:98C6` passed path normalization and
 handle setup, then stopped at `8F59:1A11` on `CMP AX, CX` after
 223,738 phases. A cold boot to a DOS prompt remains unverified.
 
+## DOS file-read counters
+
+The wired adapter now admits both encodings of register-to-register
+CMP for byte and word operands. Memory forms still require an
+operand transfer description. DOS file handling also uses split,
+read-modify-write additions and subtractions in DS and SS and
+indexed loads and stores for the result. Both solvers check the
+carry, the segment selection, and the order of the split reads.
+
+A replay staged at `8F99:30FA` initialized the physical DMA cascade
+and floppy controller through their I/O ports. It reached
+`8F99:10CE` after 122,169 board phases. SRAM at physical address
+`182Ch` then matched all 512 bytes of the original boot sector,
+which were absent there in the starting checkpoint. Continuing
+from the captured RAM and CPU state with the added instruction
+forms reached `MUL word [BX+0Dh]` at `8F99:0774` after a further
+3,685 phases, including the staging bootstrap. A cold boot to a
+DOS prompt remains unverified.
+
 ## FreeDOS configuration file lookup
 
 The wired adapter now runs the stack-local arithmetic and split pointer
