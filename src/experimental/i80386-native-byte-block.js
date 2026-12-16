@@ -9,7 +9,30 @@ import {prevalidateI80386WriteWindow, isI80386WriteWindowValid} from
 
 const REG = ['eax','ecx','edx','ebx','esp','ebp','esi','edi'];
 
-export function decodeI80386NativeByteBlock(machine, maxInstructions = 8) {
+function operandOffset(cpu, {base, index, scale, disp}) {
+  return ((base < 8 ? cpu[REG[base]] : 0) +
+    (index < 8 ? (cpu[REG[index]] << scale) : 0) + disp) >>> 0;
+}
+
+function watchReadAdmission(machine, cpu, ea, segment, offset) {
+  let page = offset >>> 12;
+  let translation = cpu._translations?.[page & 511];
+  let cache = cpu.segmentCaches[segment];
+  return () => {
+    const currentOffset = operandOffset(cpu, ea);
+    const currentPage = currentOffset >>> 12;
+    const currentTranslation = cpu._translations?.[currentPage & 511];
+    const currentCache = cpu.segmentCaches[segment];
+    if (currentPage === page && currentTranslation === translation && currentCache === cache)
+      return false;
+    page = currentPage;
+    translation = currentTranslation;
+    cache = currentCache;
+    return prevalidateI80386ReadWindow(machine, currentOffset, segment) !== null;
+  };
+}
+
+export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) {
   const cpu = machine?.cpu;
   if (machine?.variant !== '80386' || !cpu ||
       !Number.isInteger(maxInstructions) || maxInstructions < 1 || maxInstructions > 64 ||
@@ -123,10 +146,15 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8) {
           if (op === 0x8d) ir={op:9,dst:reg,width:32,...ea};
           else {
             const immediate = op === 0xf6 ? take() : 0;
-            const offset = ((base < 8 ? cpu[REG[base]] : 0) +
-              (index < 8 ? (cpu[REG[index]] << scale) : 0) + disp) >>> 0;
+            const offset = operandOffset(cpu, ea);
             const window=prevalidateI80386ReadWindow(machine,offset,segment);
-            if (!window) break;
+            if (!window) {
+              // Only the first instruction's input registers are known here.
+              // Later instructions can retry at their own dispatch address.
+              if (n === 0 && miss)
+                miss.retryRead = watchReadAdmission(machine, cpu, ea, segment, offset);
+              break;
+            }
             readWindows.push(window);
             ir={op:op === 0xf6 ? 22 : op === 0x0b ? 19 : 8,
               dst:reg,src:immediate,width:op === 0xf6 ? 8 : 32,...ea,
@@ -170,8 +198,8 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
     throw new TypeError('native byte runner needs the AT board attached to shared RAM');
   const native=await createI80386BlockSpike({ramBridge});
   return {
-    decode(maxInstructions=8) {
-      const block=decodeI80386NativeByteBlock(machine,maxInstructions);
+    decode(maxInstructions=8, miss) {
+      const block=decodeI80386NativeByteBlock(machine,maxInstructions,miss);
       if (block) block.packedProgram=native.packProgram(block.instructions);
       return block;
     },

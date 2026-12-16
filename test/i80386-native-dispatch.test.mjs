@@ -558,6 +558,66 @@ test('native REP MOVSD invalidates misses on the destination code page', async (
   assert.deepEqual(state(fast), state(slow));
 });
 
+for (const moveToNativeRam of [false, true]) {
+  const opening = moveToNativeRam ? 'a changed operand page' : 'a data TLB fill';
+  test(opening + ' retries a native miss with a warm code translation', async () => {
+    const fast = fixture(), slow = fixture();
+    const data = CODE + 0x1000;
+    for (const machine of [fast, slow]) {
+      const put = (address, bytes) =>
+        bytes.forEach((byte, i) => machine._write386(address + i, byte));
+      put(PHYSICAL, [0x8b, 0x06, 0x83, 0xf8, 2, 0x75, 0xf9]); // MOV EAX,[ESI]; CMP; JNZ.
+      put(0x4484, [7, 0x10, 0x12, 0]); // Native-capable extended RAM.
+      put(0x4488, [7, 0x20, 0, 0]); // Conventional RAM, never admitted to WASM.
+      put(PHYSICAL + 0x1000, [1, 0, 0, 0]);
+      put(0x2000, [1, 0, 0, 0]);
+      machine.cpu._translate(CODE);
+      machine.cpu.esi = moveToNativeRam ? data + 0x1000 : data;
+      if (moveToNativeRam) {
+        machine.cpu._translate(data);
+        machine.cpu._translate(data + 0x1000);
+      }
+    }
+    const codeTranslation = fast.cpu._translations[(CODE >>> 12) & 511];
+    const generation = fast.cpu._translationGeneration;
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    assert.equal(dispatcher.run(6), 1); // The first load still uses the interpreter.
+    slow.step();
+    assert.equal(fast.cpu.eax, 1);
+    assert.deepEqual(state(fast), state(slow));
+
+    if (moveToNativeRam) fast.cpu.esi = slow.cpu.esi = data;
+    assert.equal(dispatcher.run(2), 2);
+    slow.step();
+    slow.step();
+    assert.equal(fast.cpu.eip, CODE);
+    assert.equal(fast.cpu._translationGeneration, generation);
+    assert.equal(fast.cpu._translations[(CODE >>> 12) & 511], codeTranslation);
+    assert.equal(dispatcher.run(6), 6);
+    for (let i = 0; i < 6; i++) slow.step();
+    assert.equal(dispatcher.stats.instructions, 8);
+    assert.deepEqual(state(fast), state(slow));
+  });
+}
+
+test('a deferred native operand leaves an absent data page to the interpreter', async () => {
+  const fast = fixture(), slow = fixture();
+  for (const machine of [fast, slow]) {
+    machine._write386(PHYSICAL, 0x8b);
+    machine._write386(PHYSICAL + 1, 0x06); // MOV EAX,[ESI].
+    machine.cpu.esi = CODE + 0x1000;
+    machine.cpu.deliverFaults = false;
+  }
+  const dispatcher = await createI80386NativeDispatcher(fast);
+  const missingPage = {vector: 14, errorCode: 0};
+  assert.throws(() => dispatcher.run(6), missingPage);
+  assert.throws(() => slow.step(), missingPage);
+  assert.equal(dispatcher.stats.instructions, 0);
+  assert.equal(fast.cpu.cr2, CODE + 0x1000);
+  assert.equal(fast.cpu.eip, CODE);
+  assert.deepEqual(state(fast), state(slow));
+});
+
 test('cold-negative retry rechecks execute-only CS admission and pending NMI', async () => {
   for (const pendingNmi of [false, true]) {
     const fast = fixture(), slow = fixture();
