@@ -3,6 +3,7 @@
 import {constants} from 'node:fs';
 import {open, writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
+import {createI80386BlankFloppy} from '../src/i80386-blank-floppy.js';
 import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
@@ -16,6 +17,7 @@ Media
   --profile at|freedos-vga    Functional 386 profile (default at)
   --vga-rom FILE             VGA option ROM for freedos-vga
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
+  --blank-floppy KIB         Create and mount a blank FAT12 floppy (360, 1200 or 1440)
   --floppy-read-only         Mount the floppy with guest write protection
   --hdd FILE                 Raw ATA disk (default layout 4x17)
   --ata-layout HEADSxSECTORS  Explicit raw disk layout, such as 16x63
@@ -39,7 +41,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
-    'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
+    'blank-floppy', 'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
     'floppy-read-only': {type: 'boolean'}, key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
@@ -111,8 +113,13 @@ async function run(values) {
     const profile = values.profile ?? 'at';
     if (profile !== 'at' && profile !== 'freedos-vga') throw new Error('--profile must be at or freedos-vga');
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
-    if (values['floppy-read-only'] && !values.floppy) throw new Error('--floppy-read-only requires --floppy');
-    if (values['save-floppy'] && !values.floppy) throw new Error('--save-floppy requires --floppy');
+    const blankFloppy = values['blank-floppy'];
+    if (blankFloppy !== undefined && values.floppy !== undefined) {
+        throw new Error('Choose either --blank-floppy or --floppy');
+    }
+    const hasFloppy = blankFloppy !== undefined || Boolean(values.floppy);
+    if (values['floppy-read-only'] && !hasFloppy) throw new Error('--floppy-read-only requires --floppy or --blank-floppy');
+    if (values['save-floppy'] && !hasFloppy) throw new Error('--save-floppy requires --floppy or --blank-floppy');
     if (values['save-hdd'] && !values.hdd) throw new Error('--save-hdd requires --hdd');
     if (values['ata-layout'] !== undefined && !values.hdd) throw new Error('--ata-layout requires --hdd');
     const guestMs = duration(values['guest-ms'] ?? '1000', 'guest-ms', 60000);
@@ -122,6 +129,10 @@ async function run(values) {
         ...schedule(values['serial-in'] ?? [], 'Serial', guestMs)
     ].sort((a, b) => a.at - b.at);
     const media = values.demo ? {bios: createI80386DemoRom()} : {};
+    if (blankFloppy !== undefined) {
+        if (!/^(360|1200|1440)$/.test(blankFloppy)) throw new RangeError('Blank floppy size must be 360, 1200 or 1440 KiB');
+        media.floppy = createI80386BlankFloppy(Number(blankFloppy));
+    }
     for (const [slot, limit] of Object.entries(mediaLimits)) {
         if (values[slot] !== undefined) media[slot] = await readMedia(values[slot], limit);
     }

@@ -187,6 +187,18 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('eject-floppy').click();
         await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
             !get('run').disabled, 'eject leaves paused guest paused');
+        assert(!get('create-floppy').disabled, 'blank floppy is available with an empty drive');
+        get('blank-floppy-size').value = '360';
+        get('create-floppy').click();
+        await wait(() => get('floppy-status').textContent.includes('blank-360.img') &&
+            !get('run').disabled, 'create and mount a FAT12 floppy into the paused PC');
+        assert(terminated === previousTerminated && serialText() === previousSerial, 'creating a floppy preserves the current guest');
+        download = undefined;
+        get('save').click();
+        await wait(() => download, 'blank FAT12 floppy download');
+        const fresh = new Uint8Array(await captured.arrayBuffer());
+        assert(fresh.length === 368640 && fresh[510] === 0x55 && fresh[511] === 0xaa &&
+            fresh[512] === 0xfd && fresh[513] === 0xff, 'export has the blank FAT12 filesystem');
         assert(!get('swap-floppy-protect').checked, 'next mount defaults to writable');
         get('boot-floppy-protect').checked = false;
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');

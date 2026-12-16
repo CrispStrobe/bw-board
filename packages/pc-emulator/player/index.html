@@ -62,6 +62,12 @@
             <label class="write-protect"><input id="swap-floppy-protect" type="checkbox"> Write-protect floppy</label>
             <button id="mount-floppy" disabled>Mount in A:</button>
             <button id="eject-floppy" disabled>Eject floppy</button>
+            <select id="blank-floppy-size" aria-label="Blank floppy capacity">
+              <option value="360">360 KiB</option>
+              <option value="1200">1200 KiB</option>
+              <option value="1440" selected>1440 KiB</option>
+            </select>
+            <button id="create-floppy" disabled>New FAT12 floppy</button>
             <span id="floppy-status" role="status"></span>
           </div>
           <p id="floppy-hint">Use Save floppy first to keep changes before swapping or ejecting.</p>

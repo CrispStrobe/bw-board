@@ -104,6 +104,42 @@ test('headless floppy write protection reaches the guest and keeps exported byte
     assert.deepEqual(await readFile(path('out.img')), floppy);
 });
 
+test('headless 386 mounts a newly formatted floppy and the guest reads its FAT', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-blank-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const path = name => join(dir, name);
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    const out = byte => [0xb0, byte, 0xee];
+    bios.set([
+        0xfa, 0xba, 0xf2, 0x03, ...out(0x14),
+        0xba, 0xf5, 0x03, ...[0x03, 0xdf, 0x03].flatMap(out), // Non-DMA floppy controller.
+        ...[0x46, 0, 0, 0, 2, 2, 2, 0x1b, 0xff].flatMap(out), // Read sector 2, the first FAT.
+        0xb9, 0x03, 0x00,
+        0xec, 0xba, 0xf8, 0x03, 0xee, 0xba, 0xf5, 0x03, 0xe2, 0xf6, // Echo three FAT bytes.
+        0xb9, 0xfd, 0x01, 0xec, 0xe2, 0xfd, // Drain the remainder of the sector.
+        0xb9, 0x07, 0x00, 0xec, 0xe2, 0xfd, 0xf4
+    ], 0x100);
+    await writeFile(path('bios.bin'), bios);
+    const base = ['--bios', path('bios.bin'), '--guest-ms', '10'];
+    const success = run([...base, '--blank-floppy', '1440', '--save-floppy', path('new.img')]);
+    assert.ifError(success.error);
+    assert.equal(success.status, 0, success.stderr.toString());
+    assert.deepEqual([...success.stdout], [0xf0, 0xff, 0xff]);
+    const exported = await readFile(path('new.img'));
+    assert.equal(exported.length, 1440 * 1024);
+    assert.deepEqual([...exported.subarray(512, 515)], [0xf0, 0xff, 0xff]);
+    for (const [options, error] of [
+        [['--blank-floppy', '720'], /Blank floppy size/],
+        [['--blank-floppy', '1440', '--floppy', path('new.img')], /either --blank-floppy or --floppy/]
+    ]) {
+        const refusal = run([...base, ...options]);
+        assert.ifError(refusal.error);
+        assert.equal(refusal.status, 1);
+        assert.match(refusal.stderr.toString(), error);
+    }
+});
+
 test('headless 386 reopens a raw ATA copy with the same explicit layout', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'bw-pc-layout-'));
     t.after(() => rm(dir, {recursive: true, force: true}));

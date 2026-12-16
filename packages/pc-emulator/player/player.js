@@ -42,6 +42,8 @@ function controls() {
     swapFloppyProtect.disabled = busy;
     element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
     element('eject-floppy').disabled = busy || !owner?.floppy;
+    element('blank-floppy-size').disabled = busy;
+    element('create-floppy').disabled = busy;
     const floppy = owner?.floppy;
     const floppyStatus = floppy
         ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}`
@@ -285,8 +287,7 @@ async function saveDisk(active, capture, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function changeFloppy(active, file, writeProtected = false) {
-    const bytes = file && await readImage(file, mediaLimits.floppy);
+async function changeFloppy(active, bytes, floppy = null) {
     if (owner !== active) return;
     const {session} = active;
     const wasRunning = session.state().intent === 'running';
@@ -295,11 +296,11 @@ async function changeFloppy(active, file, writeProtected = false) {
     await session.pause();
     try {
         if (owner !== active) return;
-        if (bytes) await session.replaceFloppy(bytes, {writeProtected});
+        if (bytes) await session.replaceFloppy(bytes, {writeProtected: floppy.writeProtected});
         else await session.ejectFloppy();
         if (owner !== active) return;
-        active.floppy = file ? {name: file.name, writeProtected} : null;
-        if (file) {
+        active.floppy = floppy;
+        if (floppy) {
             swapFloppyFile.value = '';
             swapFloppyProtect.checked = false;
         }
@@ -309,9 +310,18 @@ async function changeFloppy(active, file, writeProtected = false) {
 }
 
 swapFloppyFile.addEventListener('change', controls);
-action('mount-floppy', active => {
+action('mount-floppy', async active => {
     const file = swapFloppyFile.files[0];
-    if (file) return changeFloppy(active, file, swapFloppyProtect.checked);
+    if (!file) return;
+    const writeProtected = swapFloppyProtect.checked;
+    const bytes = await readImage(file, mediaLimits.floppy);
+    await changeFloppy(active, bytes, {name: file.name, writeProtected});
+});
+action('create-floppy', async active => {
+    const size = Number(element('blank-floppy-size').value);
+    const writeProtected = swapFloppyProtect.checked;
+    const {createI80386BlankFloppy} = await import('../src/i80386-blank-floppy.js');
+    await changeFloppy(active, createI80386BlankFloppy(size), {name: `blank-${size}.img`, writeProtected});
 });
 action('eject-floppy', active => changeFloppy(active));
 
