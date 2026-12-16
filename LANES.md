@@ -1,3 +1,11 @@
+## Wired 386DX BIOS format media selection — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `03239590`. Branch: `fix/wired-386dx-bios-format-media`.
+Scope: INT 13h AH=17h and AH=18h validate the mounted media before a
+format and expose the existing parameter table. Guest tests run media
+selection followed by a track format and check mismatch and empty-drive
+status without issuing DMA.
+
 ## Wired 386DX BIOS sector verification — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `54128b0f`. Branch: `fix/wired-386dx-bios-sector-verify`.

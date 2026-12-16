@@ -128,3 +128,32 @@ test('compiled: a diskette keeps its configured geometry across BIOS reset', () 
     assert.equal(result.postByte, custom.sectors);
     assert.deepEqual(read(board, 0x78, 4), [0, 7, 0, 0xf0]);
 });
+
+test('compiled: format selection reports unavailable without a configured geometry', () => {
+    const board = boot('compiled', custom, undefined, `
+        xor dx,dx
+        mov ax,1701h
+        int 13h
+        jnc failed
+        cmp ax,0100h
+        jne failed
+        mov cx,0ff02h
+        mov ax,1800h
+        int 13h
+        jnc failed
+        cmp ax,0100h
+        jne failed
+        mov al,5ah
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    const result = board.runPhases(12000);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0x5a);
+    assert.equal(result.cpu.interruptCount, 1);
+    assert.equal(result.isa8237.transferred, 512);
+});

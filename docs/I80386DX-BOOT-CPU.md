@@ -674,6 +674,17 @@ and the [8237A transfer modes](https://pdos.csail.mit.edu/6.828/2018/readings/ha
 
 ## BIOS format track
 
+Format utilities can call INT 13h AH=18h with the highest cylinder in CH
+and sectors per track in CL. For the mounted geometry, the service returns
+the diskette parameter table in ES:DI. The caller can install the returned
+pointer in INT 1Eh if needed. Legacy AH=17h accepts type 01h on 320/360 KB
+profiles, 03h on 1.2 MB, and 04h on 720 KB. Use AH=18h for 1.44 MB and
+other configured layouts. Both setup calls validate the request before
+any track writes. A geometry or type mismatch returns AH=0Ch, and valid
+requests on an empty drive return AH=80h. See [BIOS format
+type](https://fd.lod.bz/rbil/interrup/bios/1317.html) and [BIOS media
+type](https://fd.lod.bz/rbil/interrup/bios/1318.html).
+
 For writable drive A media, INT 13h AH=05h formats the sectors listed
 at ES:BX on the cylinder in CH and the head in DH. Set DL to zero and
 AL to the number of four-byte cylinder, head, sector and size records.

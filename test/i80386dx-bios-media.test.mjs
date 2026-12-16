@@ -588,3 +588,175 @@ test('compiled: BIOS verify rejects an out-of-range request before moving the he
     assert.equal(result.isa8237.transferred, 512);
     assert.deepEqual(board.exportFloppyImage(), image);
 });
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: a format utility selects mounted media and formats a track`, () => {
+        const geometry = GEOMETRIES['720k'];
+        const image = imageWithBootSector(geometry, `
+            xor dx,dx
+            mov ax,1704h
+            stc
+            int 13h
+            jc failed
+            cmp ax,0
+            jne failed
+
+            mov word ptr [0078h],1234h
+            mov word ptr [007ah],5678h
+            mov bx,0a5a5h
+            mov dx,0100h
+            mov cx,4f09h
+            mov ax,1800h
+            stc
+            int 13h
+            jc failed
+            cmp ax,0
+            jne failed
+            mov ax,bx
+            cmp ax,0a5a5h
+            jne failed
+            mov ax,cx
+            cmp ax,4f09h
+            jne failed
+            mov ax,dx
+            cmp ax,0100h
+            jne failed
+            mov ax,es:[di+3]
+            cmp ax,0902h
+            jne failed
+            mov ax,[0078h]
+            cmp ax,1234h
+            jne failed
+            mov ax,[007ah]
+            cmp ax,5678h
+            jne failed
+
+            jmp build_ids
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        build_ids:
+            xor ax,ax
+            mov es,ax
+            mov bx,0600h
+            mov ax,0201h
+            mov cx,9
+        next_id:
+            mov word ptr [bx],0101h
+            mov [bx+2],ax
+            add bx,4
+            inc ax
+            loop next_id
+            mov bx,0600h
+            mov cx,0100h
+            mov ax,0509h
+            int 13h
+            jc failed
+            cmp ax,9
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        `);
+        const {board, result} = run(image, {
+            netBackend, floppyGeometry: '720k', floppyWritable: true, atDMA: true
+        });
+        const expected = image.slice();
+        expected.fill(0xf6, 27 * 512, 36 * 512);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        assert.equal(result.cpu.interruptCount, 3);
+        assert.equal(result.isa8237.transferred, 512 + 4 * geometry.sectors);
+        assert.deepEqual(board.exportFloppyImage(), expected);
+    });
+}
+
+for (const [floppyGeometry, type, wrongType] of [['360k', 1, 2], ['1.2m', 3, 1], ['1.44m', 0, 4]]) {
+    test(`compiled: legacy format selection matches the mounted ${floppyGeometry} profile`, () => {
+        const {cylinders, sectors} = GEOMETRIES[floppyGeometry];
+        const image = imageWithBootSector(GEOMETRIES[floppyGeometry], `
+            xor dx,dx
+            ${type ? `
+            mov ax,${0x1700 | type}
+            stc
+            int 13h
+            jc unexpected_status
+            cmp ax,0
+            jne unexpected_status` : ''}
+            mov ax,${0x1700 | wrongType}
+            clc
+            int 13h
+            jnc unexpected_status
+            cmp ax,0c00h
+            jne unexpected_status
+            ${checkDiskBIOS(1, 0x0c, true)}
+            mov cx,${((cylinders - 1) << 8) | sectors}
+            ${checkDiskBIOS(0x18, 0)}
+            mov al,es:[di+4]
+            cmp al,${sectors}
+            jne unexpected_status
+            mov al,5ah
+            out 80h,al
+            hlt
+        unexpected_status:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const {result} = run(image, {netBackend: 'compiled', floppyGeometry, atDMA: true});
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        assert.equal(result.cpu.interruptCount, 1);
+        assert.equal(result.isa8237.transferred, 512);
+    });
+}
+
+test('compiled: media selection rejects incompatible geometry and an empty drive', () => {
+    const geometry = GEOMETRIES['720k'];
+    const image = imageWithBootSector(geometry, `
+        xor dx,dx
+        mov cx,4f12h
+        ${checkDiskBIOS(0x18, 0x0c, true)}
+        mov cx,4f49h
+        ${checkDiskBIOS(0x18, 0x0c, true)}
+        mov dx,1
+        mov cx,4f09h
+        ${checkDiskBIOS(0x18, 0x80, true)}
+        jmp far 0000h:7d00h
+    unexpected_status:
+        mov al,0f1h
+        out 80h,al
+        hlt
+    `);
+    image.set(assembleRaw(`
+        xor dx,dx
+        mov cx,4f09h
+        ${checkDiskBIOS(0x18, 0x80, true)}
+        mov ax,1704h
+        clc
+        int 13h
+        jnc unexpected_status
+        cmp ax,8000h
+        jne unexpected_status
+        ${checkDiskBIOS(1, 0x80, true)}
+        mov al,5ah
+        out 80h,al
+        hlt
+    unexpected_status:
+        mov al,0f2h
+        out 80h,al
+        hlt
+    `, 0x7d00), 0x100);
+    const board = createI80386DXMemoryBoard({
+        ...baseOptions, netBackend: 'compiled', floppyImage: image, floppyGeometry: '720k', atDMA: true
+    });
+    board.stepPhase({reset: true});
+    advanceTo(board, 16000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7d00});
+    assert.equal(board.ejectFloppy(), true);
+    const result = board.runPhases(8000);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0x5a);
+    assert.equal(result.cpu.interruptCount, 1);
+    assert.equal(result.isa8237.transferred, 512);
+});

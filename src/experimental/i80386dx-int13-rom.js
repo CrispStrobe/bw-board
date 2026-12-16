@@ -6,6 +6,7 @@ export const WIRED_DISKETTE_PARAMETERS = 0x700;
 const FLOPPY_IRQ_PENDING = 0x54a;
 const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and reserved space
 
+const LEGACY_FORMAT_TYPES = {'320k': 1, '360k': 1, '1.2m': 3, '720k': 4};
 const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
 
 export function wiredDisketteParameters(spec) {
@@ -21,6 +22,7 @@ export function wiredDisketteParameters(spec) {
     });
     return {
         type: BIOS_DISKETTE_TYPES[format] ?? 0,
+        formatType: LEGACY_FORMAT_TYPES[format] ?? 0,
         cx: ((cylinders - 1) << 8) | sectors,
         dx: ((heads - 1) << 8) | 1,
         table: Uint8Array.of(0xdf, 2, 0x25, 2, sectors, 0x1b, 0xff, 0x6c, 0xf6, 0x0f, 8)
@@ -95,8 +97,17 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp get_disk_type
     check_disk_change:
         cmp ah,16h
-        jne check_transfer
+        jne check_format_setup
         jmp get_disk_change
+    check_format_setup:
+        ${diskette ? `
+        cmp ah,18h
+        jne check_legacy_format
+        jmp get_format_media
+    check_legacy_format:
+        cmp ah,17h
+        jne check_transfer
+        jmp get_format_type` : ''}
     check_transfer:
         mov [0538h],al
         cmp ax,0201h
@@ -365,6 +376,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov cx,${diskette.cx}
         mov ax,${diskette.dx}
         mov [0534h],ax
+    return_diskette_table:
         mov ax,0f000h
         mov es,ax
         mov di,${WIRED_DISKETTE_PARAMETERS}
@@ -548,12 +560,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp success
 
     sense_changed_drive:
-        mov dx,03f5h
-        mov al,4                   ; SENSE DRIVE STATUS
-        out dx,al
-        xor al,al
-        out dx,al
-        in al,dx
+        call sense_drive_a
         test al,20h                ; ST3.RDY
         jz drive_not_ready
         test al,10h                ; ST3.T0
@@ -571,6 +578,48 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     drive_not_ready:
         mov ax,8000h                ; Drive not ready or absent
         jmp fail
+
+        ${diskette ? `
+        ; Preserve the published table offset and use the space before bootstrap.
+        org ${WIRED_DISKETTE_PARAMETERS}
+        db ${[...diskette.table].join(',')}
+
+    get_format_type:
+        cmp dl,0
+        jne format_drive_not_ready
+        ${diskette.formatType ? `
+        cmp al,${diskette.formatType}
+        jne unsupported_format
+        call sense_drive_a
+        test al,20h
+        jz format_drive_not_ready
+        xor ax,ax
+        jmp success` : 'jmp unsupported_format'}
+
+    get_format_media:
+        cmp dl,0
+        jne format_drive_not_ready
+        mov ax,cx
+        cmp ax,${diskette.cx}
+        jne unsupported_format
+        call sense_drive_a
+        test al,20h
+        jz format_drive_not_ready
+        jmp return_diskette_table
+    unsupported_format:
+        mov ax,0c00h
+        jmp fail
+    format_drive_not_ready:
+        jmp drive_not_ready
+
+    sense_drive_a:
+        mov dx,03f5h
+        mov al,4                   ; SENSE DRIVE STATUS
+        out dx,al
+        xor al,al
+        out dx,al
+        in al,dx
+        ret` : ''}
     `, WIRED_INT13_ENTRY);
 }
 

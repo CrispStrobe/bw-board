@@ -314,11 +314,14 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
         rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
-        rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
+        const diskBIOS = assembleWiredInt13(diskette, sramBytes);
+        if (WIRED_INT13_ENTRY + diskBIOS.length > bootstrap) {
+            throw new RangeError('disk BIOS overlaps the floppy bootstrap');
+        }
+        rom.set(diskBIOS, WIRED_INT13_ENTRY);
     } else {
         rom.set([0xb0, 0x20, 0xe6, 0x20, 0xcf], 0x200); // IRQ6 handler: PIC EOI and IRET
     }
-    if (diskette) rom.set(diskette.table, WIRED_DISKETTE_PARAMETERS);
     if (serialTeletype) {
         rom.set(assembleWiredVideo(COM1_BASE), WIRED_VIDEO_ENTRY);
         rom.set(assembleWiredKeyboard(), WIRED_KEYBOARD_ENTRY);
