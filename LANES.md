@@ -83,6 +83,13 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Standalone 386 player pacing and speed — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `6fbc025`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-pacing.r7rD7h/board`.
+Scope: pace the standalone 386 player by elapsed frame time and offer
+bounded speed multipliers. Own the player, Worker session frame budget,
+package metadata, operator notes and tests.
+
 ## Standalone 386 cancel boot — DONE, 2026-12-16
 
 Owner: Codex. Base: `6c7d630`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-cancel-boot.IZTW0i/board`.
