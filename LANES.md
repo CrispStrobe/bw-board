@@ -1,3 +1,10 @@
+## Wired 386DX BIOS multitrack floppy I/O — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `c2802f6a`. Branch: `fix/wired-386dx-bios-multitrack`.
+Scope: BIOS reads and writes across both heads of a double-sided cylinder
+using a single FDC command and DMA transfer. Guest tests cover the head
+transition, terminal count, cylinder and DMA limits, and write protection.
+
 ## Wired 386DX BIOS format track — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `42de3bbf`. Branch: `fix/wired-386dx-bios-format-track`.

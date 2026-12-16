@@ -47,6 +47,7 @@ export function assembleWiredFloppyIRQ(entry) {
 export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
+    const lastHead = diskette ? diskette.dx >>> 8 : 0;
     const formatGap = diskette?.table[7] ?? 0x6c;
     const formatFill = diskette?.table[8] ?? 0xf6;
     const clearFloppyIRQ = `mov byte ptr [${FLOPPY_IRQ_PENDING}],0`;
@@ -129,7 +130,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     check_sector:
         mov al,ah
         ${diskette ? `
-        cmp al,${diskette.dx >>> 8}
+        cmp al,${lastHead}
         jbe valid_head
         jmp bad_sector
     valid_head:` : ''}
@@ -159,6 +160,18 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         dec al
         cmp al,${lastSector}
         jbe check_buffer
+        ${lastHead === 1 ? `
+        ; MT advances from head 0 to head 1 at EOT. DMA TC stops at the requested count.
+        cmp byte ptr [0539h],0
+        jne invalid_track
+        cmp al,${lastSector * 2}
+        ja invalid_track
+        mov al,[0547h]
+        or al,80h
+        mov [0547h],al
+        mov al,${lastSector}
+        jmp check_buffer
+    invalid_track:` : ''}
         jmp bad_sector
     check_buffer:
         mov [053ah],al

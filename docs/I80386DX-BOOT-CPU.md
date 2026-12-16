@@ -545,8 +545,12 @@ Both operations accept 1–63 contiguous 512-byte sectors from either
 head of drive A. The service takes the cylinder from CH and explicitly
 issues SEEK.
 The ROM waits for IRQ6, issues SENSE INTERRUPT STATUS, and verifies both
-ST0 and the reported cylinder before programming DMA. The requested
-range must stay within the addressed track.
+ST0 and the reported cylinder before programming DMA. With known
+double-sided geometry, transfers can continue from head zero to head
+one on the same cylinder. The controller switches heads at the last
+sector of the first track, and the DMA terminal count stops at the
+requested sector. See [Ralf Brown's multitrack read notes](https://fd.lod.bz/rbil/interrup/bios/1302.html)
+and [multitrack write notes](https://fd.lod.bz/rbil/interrup/bios/1303.html).
 [Floppy controller SEEK and SENSE commands](https://mirror.math.princeton.edu/pub/oldlinux/Linux.old/study/hardware/Floppy/floppy.htm).
 
 The service saves the guest's DS and uses segment zero for its scratch
@@ -563,9 +567,11 @@ protection, 04h for a sector error, 09h for an invalid DMA buffer, or
 40h for a failed seek.
 
 Writes require a virtual diskette mounted with `floppyWritable: true`.
-When a transfer reaches the physical end of the track, the controller
-reports an error and preserves the sectors already transferred. The
-next head is unaffected.
+With known geometry, the BIOS rejects a transfer that would run past
+the cylinder before touching the controller. With a custom ROM built
+without geometry, transfers use one head and the controller reports an
+error at the physical end of the track. Sectors already transferred
+retain their data.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled --floppy-int13-track

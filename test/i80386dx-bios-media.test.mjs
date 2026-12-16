@@ -183,3 +183,103 @@ for (const [name, options, error] of [
         assert.throws(() => createI80386DXMemoryBoard({...mounted, ...options}), error);
     });
 }
+
+const doubleSided = {...custom, heads: 2, sectors: 3};
+const multitrackOptions = {floppyGeometry: doubleSided, atDMA: true};
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: a BIOS read continues onto the second head in one DMA transfer`, () => {
+        const image = imageWithBootSector(doubleSided, `
+            mov ax,0203h
+            mov bx,8000h
+            mov cx,3
+            xor dx,dx
+            stc
+            int 13h
+            mov [0860h],ax
+            mov al,ah
+            out 80h,al
+            hlt
+        `);
+        for (let lba = 2; lba < 6; lba++) {
+            image.fill(0x20 + lba, lba * 512, (lba + 1) * 512);
+        }
+        const {board, result} = run(image, {...multitrackOptions, netBackend});
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0);
+        assert.equal(result.cpu.eflags & 1, 0);
+        assert.equal(result.cpu.interruptCount, 3);
+        assert.equal(result.isa8237.transferred, 4 * 512);
+        assert.equal(result.isa8237.terminalCounts, 2);
+        const banks = [0, 1, 2, 3].map(lane => board.inspectMemory(`ram${lane}`).bytes);
+        const received = Uint8Array.from({length: 1536}, (_, i) => banks[i & 3][(0x8000 + i) >>> 2]);
+        assert.deepEqual(received, image.subarray(2 * 512, 5 * 512));
+        assert.equal(banks[0][0x0860 >>> 2], 3);
+        assert.equal(banks[0][0x8600 >>> 2], 0);
+        assert.deepEqual(board.exportFloppyImage(), image);
+    });
+
+    test(`${netBackend}: a BIOS write crosses heads and stops at terminal count mid-track`, () => {
+        const image = imageWithBootSector(doubleSided, `
+            mov word ptr [8000h],1122h
+            mov word ptr [8200h],3344h
+            mov word ptr [8400h],5566h
+            mov ax,0303h
+            mov bx,8000h
+            mov cx,0103h
+            xor dx,dx
+            stc
+            int 13h
+            jc failed
+            cmp ax,3
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const {board, result} = run(image, {...multitrackOptions, netBackend, floppyWritable: true});
+        const expected = image.slice();
+        expected.fill(0, 8 * 512, 11 * 512);
+        expected.set([0x22, 0x11], 8 * 512);
+        expected.set([0x44, 0x33], 9 * 512);
+        expected.set([0x66, 0x55], 10 * 512);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        assert.equal(result.cpu.interruptCount, 3);
+        assert.equal(result.isa8237.transferred, 4 * 512);
+        assert.equal(result.isa8237.terminalCounts, 2);
+        assert.deepEqual(board.exportFloppyImage(), expected);
+    });
+}
+
+for (const {name, count, head, offset, writable, status, interrupts} of [
+    {name: 'past both heads', count: 5, head: 0, offset: 0x8000, writable: true, status: 4, interrupts: 1},
+    {name: 'past the second head', count: 2, head: 1, offset: 0x8000, writable: true, status: 4, interrupts: 1},
+    {name: 'across a DMA page', count: 2, head: 0, offset: 0xfc01, writable: true, status: 9, interrupts: 1},
+    {name: 'onto protected media', count: 2, head: 0, offset: 0x8000, writable: false, status: 3, interrupts: 3}
+]) {
+    test(`compiled: a BIOS write ${name} leaves the image unchanged`, () => {
+        const image = imageWithBootSector(doubleSided, `
+            mov ax,${0x300 | count}
+            mov bx,${offset}
+            mov cx,3
+            mov dx,${head << 8}
+            clc
+            int 13h
+            mov al,ah
+            out 80h,al
+            hlt
+        `);
+        const {board, result} = run(image, {...multitrackOptions, netBackend: 'compiled', floppyWritable: writable});
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, status);
+        assert.equal(result.cpu.eflags & 1, 1);
+        assert.equal(result.cpu.interruptCount, interrupts);
+        assert.equal(result.isa8237.transferred, 512);
+        assert.deepEqual(board.exportFloppyImage(), image);
+    });
+}
