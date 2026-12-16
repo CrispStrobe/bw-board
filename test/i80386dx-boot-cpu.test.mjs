@@ -3894,3 +3894,87 @@ for (const netBackend of ['reference', 'compiled']) {
             [[0x2563, 1], [0x2564, 1], [0x2563, 1], [0x2564, 1], [0x25f6, 1], [0x25fd, 2]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: formatted DIR checks directory flags in the correct segment and byte lanes`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov es,ax
+            mov di,04ffh
+            mov si,0600h
+            mov word ptr [1503h],8000h
+            mov byte ptr [060fh],01h
+            mov word ptr [150eh],0ffffh
+            mov ax,8001h
+            db 26h,85h,45h,04h ; TEST ES:[DI+4], AX
+            jz failed
+            db 84h,44h,0fh     ; TEST [SI+15], AL
+            jz failed
+            db 26h,83h,7dh,0fh,0ffh ; CMP word ES:[DI+15], -1
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x5a]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x1503, 1], [0x1504, 1], [0x60f, 1], [0x150e, 2]]);
+        assert.deepEqual([0x1503, 0x1504, 0x60f, 0x150e, 0x150f].map(f.readRam), [0, 0x80, 1, 0xff, 0xff]);
+    });
+
+    test(`${netBackend}: formatted DIR writes a digit to an indexed stack buffer`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,0026h
+            mov di,04ffh
+            mov al,'7'
+            db 88h,43h,0dah ; MOV [BP+DI-38], AL
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.readRam(0x24ff), 0x37);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write')
+            .map(({address, width}) => [address, width]), [[0x24ff, 1]]);
+    });
+
+    test(`${netBackend}: formatted DIR processes size and free-space registers with the original encodings`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov si,1
+            mov bx,0e200h
+            mov cx,0f010h
+            mov dx,1000h
+            db 09h,0f0h ; OR AX, SI
+            cmp ax,0101h
+            jne failed
+            db 31h,0c3h ; XOR BX, AX
+            cmp bx,0e301h
+            jne failed
+            db 30h,0fdh ; XOR CH, BH
+            db 03h,0d1h ; ADD DX, CX
+            cmp dx,2310h
+            jne failed
+            db 2bh,0d2h ; SUB DX, DX
+            jne failed
+            xor ax,ax
+            stc
+            db 0bh,0c0h ; OR AX, AX
+            jnz failed
+            jc failed
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0);
+        assert.equal(f.snapshot().edx & 0xffff, 0);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+}

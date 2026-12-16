@@ -1690,6 +1690,20 @@ without a fault at phase 5,616,129. The mounted image's SHA-256
 matched the original release after the run. The replay starts from
 a command-prompt checkpoint.
 
+The formatted `DIR` path also checks directory flags through ES,
+writes converted decimal digits to a BP+DI stack buffer, and uses
+separate arithmetic encodings for the file-size and free-space
+totals. Both solvers exercise the operand addresses and encodings
+with register and bus-level tests.
+
+A separate replay sent `DIR` through COM1 from the captured FreeDOS
+1.4 command prompt. The five visible directory entries, sizes, and
+timestamps matched the floppy's FAT12 root directory. The listing
+reported four files totaling 87,913 bytes and 807,936 bytes free,
+which matched the directory entries and allocation table. The wired
+board returned to `A:\>` at phase 15,963,137 without a fault and
+transferred 34,816 bytes through the floppy DMA channel.
+
 ## Wired floppy completion while the timer is running
 
 The INT 13h ROM clears an IRQ6 flag before each floppy command that
