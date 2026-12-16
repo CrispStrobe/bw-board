@@ -1,9 +1,14 @@
-## Standalone 386 floppy eject and reset — ACTIVE, 2026-12-16
+## Standalone 386 floppy eject and reset — DONE, 2026-12-16
 
 Owner: Codex. Base: `49ccead`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-eject.Za6o5P/board`.
 Scope: eject media from drive A: in the standalone 386 Worker and player,
 and reset unfinished floppy controller I/O when resetting the 386 AT.
 Own the related runtime, package metadata, operator notes and tests.
+Verification: 97 focused Node checks and eight offline installed-package
+checks passed. The guest detected the empty drive and recovered from an
+interrupted read after reset. Removing the reset fix reproduced the busy
+controller. The windowless WebKit probe passed the running and paused
+eject flows. Hosted CI was skipped.
 
 ## Standalone 386 live floppy swap — DONE, 2026-12-16
 

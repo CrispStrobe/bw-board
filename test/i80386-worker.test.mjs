@@ -127,10 +127,7 @@ test('worker replaces only idle floppy media and signals the live guest', async 
         0xec, 0xa2, 0x01, 0x05, // Store DIR after change.
         0xba, 0xf5, 0x03,
         ...[0x46, 0, 1, 0, 1, 2, 1, 0x1b, 0xff].flatMap(sendFdc), // Read track 1, sector 1 using PIO.
-        0xec, 0xa2, 0x02, 0x05, // Store the first byte and leave the transfer active.
-        ...waitForKey(0x12),
-        0xb9, 0xff, 0x01, 0xec, 0xe2, 0xfd, // Drain the rest of the sector.
-        0xb9, 0x07, 0x00, 0xec, 0xe2, 0xfd, 0xf4 // Drain the result FIFO.
+        0xec, 0xa2, 0x02, 0x05, 0xf4 // Store the first byte and leave the transfer active.
     ], 0x100);
     const floppy = new Uint8Array(368640).fill(0x55);
     const next = new Uint8Array(1474560).fill(0x42);
@@ -166,13 +163,46 @@ test('worker replaces only idle floppy media and signals the live guest', async 
     assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x7f, 0xff, 0x42]);
     await pc.pause();
     await assert.rejects(pc.replaceFloppy(floppy), /drive is busy/, 'await the outstanding sector read');
-    await pc.resume();
-    assert.equal(await pc.keyIn(0x12), true);
-    const drained = await pc.advance(10000000, {video: false});
-    assert.equal(drained.registers.halted, true, 'guest finished draining the sector and result');
-    await pc.pause();
+    await assert.rejects(pc.ejectFloppy(), /drive is busy/, 'keep the disk during the outstanding read');
     await pc.reset();
-    assert.deepEqual(await pc.captureFloppy(), next);
+    assert.deepEqual(await pc.captureFloppy(), next, 'reset cancels the active transfer and keeps the disk');
+});
+
+test('worker ejects an idle disk and the running guest sees an empty drive', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    const waitForKey = code => [0xe4, 0x60, 0x3c, code, 0x75, 0xfa];
+    const readId = [0xb0, 0x0a, 0xee, 0x30, 0xc0, 0xee];
+    bios.set([
+        0xfa, 0xba, 0xf2, 0x03, 0xb0, 0x1c, 0xee, // Release reset and power the drive motor.
+        0xba, 0xf5, 0x03, ...readId, 0xec, 0xa2, 0x00, 0x05, // Store ST0 with media present.
+        0xb9, 0x06, 0x00, 0xec, 0xe2, 0xfd, // Drain the result FIFO.
+        ...waitForKey(0x30),
+        ...readId, 0xec, 0xa2, 0x01, 0x05, 0xec, 0xa2, 0x02, 0x05, 0xf4 // ST0 and ST1 after ejection.
+    ], 0x100);
+    const floppy = new Uint8Array(368640).fill(0x55);
+    const pc = await createI80386Worker({media: {bios, floppy}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+
+    await pc.resume();
+    await assert.rejects(pc.ejectFloppy(), /Pause the guest/);
+    await pc.advance(1000000, {video: false});
+    const before = await pc.pause();
+    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0, 0, 0]);
+    assert.deepEqual(await pc.captureFloppy(), floppy);
+    await pc.ejectFloppy();
+    await pc.ejectFloppy();
+    assert.deepEqual((await pc.snapshot()).registers, before.registers);
+    await assert.rejects(pc.captureFloppy(), /No floppy is mounted/);
+
+    await pc.resume();
+    assert.equal(await pc.keyIn(0x30), true);
+    await pc.advance(1000000, {video: false});
+    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0, 0x48, 0x01], 'drive reports not ready and missing address mark');
+    await pc.reset();
+    await assert.rejects(pc.captureFloppy(), /No floppy is mounted/);
+    await pc.replaceFloppy(floppy);
+    assert.deepEqual(await pc.captureFloppy(), floppy);
 });
 
 test('worker validates a batch before injecting and returns the accepted keyboard prefix', async t => {

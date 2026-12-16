@@ -392,6 +392,7 @@ export class UPD765 {
         // asserted dropped the line internally and told the 8259 nothing --
         // leaving a phantom interrupt latched in the PIC for ever.
         const wasAsserted = this.irq === true;
+        const previousDor = this.dor;
         this.dor = 0;
         this.ccr = 0;
         this.phase = 'command';
@@ -423,6 +424,7 @@ export class UPD765 {
         };
         if (hard) for (const d of this.drives) { d.pcn = 0; d.track = 0; }
         if (wasAsserted) this._driveIrq(false);
+        this._publishMotorChanges(previousDor);
     }
 
     // ---- media ----------------------------------------------------------
@@ -536,15 +538,19 @@ export class UPD765 {
         return d.changed ? 0xff : 0x7f;   // bit 7 = changed, bits 6..0 float high
     }
 
+    _publishMotorChanges(previousDor) {
+        if (!this.hooks.onMotorChange) return;
+        const changed = previousDor ^ this.dor;
+        for (let drive = 0; drive < 4; drive++) {
+            const bit = 0x10 << drive;
+            if (changed & bit) this.hooks.onMotorChange(drive, !!(this.dor & bit));
+        }
+    }
+
     _writeDor(val) {
         const prev = this.dor;
         this.dor = val;
-        if (this.hooks.onMotorChange) {
-            for (let i = 0; i < 4; i++) {
-                const bit = 0x10 << i;
-                if ((prev & bit) !== (val & bit)) this.hooks.onMotorChange(i, !!(val & bit));
-            }
-        }
+        this._publishMotorChanges(prev);
         if (!(val & DOR.NRESET)) {
             // Held in reset: the FIFO, the phase machine and every queued
             // interrupt go away. Media and head positions do not.

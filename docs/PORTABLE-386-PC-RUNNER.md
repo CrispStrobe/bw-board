@@ -72,7 +72,9 @@ local port. Version 0.10 adds optional ASCII text entry and navigation buttons
 through the guest's keyboard controller. Version 0.11 adds live floppy
 replacement in drive A: through the browser player and Worker API. The
 Worker requires a paused target and refuses to replace media during
-floppy I/O.
+floppy I/O. Version 0.12 adds ejection through the player and Worker
+API. Reset clears unfinished floppy controller commands and transfers
+while retaining the drive's current media.
 
 ### BIOS layout check
 

@@ -127,6 +127,7 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
     this._apicIrq?.fill(0);
     this._apicIrqMask = 0;
     this.ata?.reset();
+    this.chips.fdc1?.reset();
     this.vgaMemory?.reset();
   }
 
