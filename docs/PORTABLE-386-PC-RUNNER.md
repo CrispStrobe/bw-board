@@ -116,7 +116,9 @@ fills its data translation or an operand moves to an eligible page. The
 decoder still leaves page walks and faults to the interpreter. Version
 0.29 also extends a cached block when a later read becomes eligible and
 the preceding instructions preserve its address registers. Refreshing a
-cached block reuses its slot at cache capacity.
+cached block reuses its slot at cache capacity. Version 0.30 uses
+immediate and register MOV instructions to select the RAM page for a later
+load in the same block. WASM checks the actual address at execution time.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -166,6 +168,13 @@ samples went from 91.7 ms to 44.7 ms. Final registers and cycle counts
 matched. WASM executed about 399,488 steps before and 393,516 after the
 change, with the remaining steps using the interpreter at slice and
 device deadlines. Timings varied on the busy host.
+
+A 400,000-step loop alternating loads from two RAM pages after MOVs to
+ESI kept 399,547 steps in WASM in both builds. Selecting the load window
+from each preceding MOV reduced WASM calls from 199,981 to 12,628.
+Median wall time over seven alternating samples fell from 183.3 ms to
+29.5 ms, with identical final registers and cycle counts. The measurement
+covers this synthetic loop through the in-process functional target.
 
 ### Interpreter ROM and RAM read throughput
 
