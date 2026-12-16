@@ -1,3 +1,10 @@
+## Wired 386DX CP437 console — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `eb06c7b9`. Branch: `fix/wired-386dx-cp437-console`.
+Scope: BIOS text cells and teletype glyphs rendered as UTF-8 over COM1.
+Guest tests verify raw CP437 bytes in video SRAM, UTF-8 glyphs and ANSI
+formatting on COM1, and Unicode prompt matching in the floppy CLI.
+
 ## Wired 386DX BIOS keyboard buffer — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `622f82f6`. Branch: `fix/wired-386dx-bios-key-buffer`.

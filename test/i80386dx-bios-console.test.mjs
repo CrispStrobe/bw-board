@@ -491,3 +491,50 @@ for (const backend of ['reference', 'compiled']) {
             '\x1b[25;06H\x1b7\x1b[0;93;44m\x1b[02S\x1b8');
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: BIOS console renders CP437 glyphs as UTF-8 while retaining text-memory bytes`, () => {
+        const {board} = boot(backend, `
+            mov bx,0007h
+            mov cx,1
+            mov ax,091bh
+            int 10h
+            mov ax,0800h
+            int 10h
+            cmp ax,071bh
+            jne failed
+
+            mov dx,1
+            mov ax,0200h
+            int 10h
+            mov ax,0e82h
+            int 10h
+            mov ax,0e7fh
+            int 10h
+            mov ax,0e0dh
+            int 10h
+            mov ax,0e0ah
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp dx,0100h
+            jne failed
+
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        const lanes = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+        const firstCells = Array.from({length: 6}, (_, i) => lanes[i & 3][(0x8000 + i) >>> 2]);
+        assert.deepEqual(firstCells, [0x1b, 7, 0x82, 7, 0x7f, 7]);
+        assert.deepEqual(Buffer.from(board.drainSerial()),
+            Buffer.from('\x1b7\x1b[0;37;40m←\x1b8\x1b[01;02Hé⌂\r\n'));
+    });
+}

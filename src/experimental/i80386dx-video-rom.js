@@ -14,8 +14,31 @@ export const WIRED_TEXT_BASE = 0xb8000;
 export const WIRED_TEXT_BYTES = TEXT_COLUMNS * TEXT_ROWS * 2;
 const TEXT_SEGMENT = WIRED_TEXT_BASE >>> 4;
 
+// Each ROM entry holds the UTF-8 bytes for one CP437 display cell.
+// The first two rows use the PC text-mode glyphs for C0 positions.
+const CP437_GLYPHS = [
+    ...' ☺☻♥♦♣♠•◘○◙♂♀♪♫☼',
+    ...'►◄↕‼¶§▬↨↑↓→←∟↔▲▼',
+    ...Array.from({length: 95}, (_, index) => String.fromCharCode(0x20 + index)),
+    '⌂',
+    ...'ÇüéâäàåçêëèïîìÄÅ',
+    ...'ÉæÆôöòûùÿÖÜ¢£¥₧ƒ',
+    ...'áíóúñÑªº¿⌐¬½¼¡«»',
+    ...'░▒▓│┤╡╢╖╕╣║╗╝╜╛┐',
+    ...'└┴┬├─┼╞╟╚╔╩╦╠═╬╧',
+    ...'╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀',
+    ...'αßΓπΣσµτΦΘΩδ∞φε∩',
+    ...'≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ',
+];
+const GLYPH_ENTRY_BYTES = 4;
+const CP437_UTF8 = new Uint8Array(CP437_GLYPHS.length * GLYPH_ENTRY_BYTES);
+const encoder = new TextEncoder();
+for (const [index, glyph] of CP437_GLYPHS.entries()) {
+    CP437_UTF8.set(encoder.encode(glyph), index * GLYPH_ENTRY_BYTES);
+}
+
 export function assembleWiredVideo(com1Base) {
-    return assembleRaw(`
+    const code = assembleRaw(`
         push ds
         push ax
         xor ax,ax
@@ -122,7 +145,13 @@ export function assembleWiredVideo(com1Base) {
         jmp return_video
 
     teletype:
+        cmp al,7fh
+        jb teletype_byte
+        call encoded_glyph
+        jmp teletype_cursor
+    teletype_byte:
         call serial_byte
+    teletype_cursor:
         push dx
         mov dx,[${WIRED_CURSOR_POSITION}]
         cmp al,13
@@ -257,31 +286,33 @@ export function assembleWiredVideo(com1Base) {
         jmp return_video
 
     write_glyph:
-        cmp al,0dbh
-        je full_block
-        cmp al,0c4h
-        je horizontal_rule
+        cmp al,20h
+        jb encoded_glyph
+        cmp al,7fh
+        jb direct_glyph
+    encoded_glyph:
+        push ax
+        push si
+        xor ah,ah
+        mov si,ax
+        shl si,1
+        shl si,1
+        mov al,cs:[si+glyph_bytes]
+        call serial_byte
+        mov al,cs:[si+glyph_bytes+1]
+        test al,al
+        jz glyph_done
+        call serial_byte
+        mov al,cs:[si+glyph_bytes+2]
+        test al,al
+        jz glyph_done
+        call serial_byte
+    glyph_done:
+        pop si
+        pop ax
+        ret
+    direct_glyph:
         jmp serial_byte
-    full_block:
-        push ax
-        mov al,0e2h
-        call serial_byte
-        mov al,096h
-        call serial_byte
-        mov al,088h
-        call serial_byte
-        pop ax
-        ret
-    horizontal_rule:
-        push ax
-        mov al,0e2h
-        call serial_byte
-        mov al,094h
-        call serial_byte
-        mov al,080h
-        call serial_byte
-        pop ax
-        ret
 
     color_digit:
         and ax,7
@@ -488,5 +519,7 @@ export function assembleWiredVideo(com1Base) {
         out dx,al
         pop dx
         ret
+    glyph_bytes:
     `, WIRED_VIDEO_ENTRY);
+    return Uint8Array.of(...code, ...CP437_UTF8);
 }

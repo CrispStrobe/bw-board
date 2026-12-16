@@ -451,3 +451,30 @@ test('raw floppy CLI preserves literal marker matching by default for a painted 
     assert.equal(report.serialMarkerReached, false);
     assert.match(report.serial, /\x1b\[0;37;40m\?/);
 });
+
+test('raw floppy CLI matches UTF-8 markers from styled CP437 cells', context => {
+    const boot = assembleRaw(`
+        mov bx,7
+        mov cx,1
+        mov ax,0982h
+        int 10h
+        mov ax,091bh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'N'
+        jne done
+        mov ax,0e7fh
+        int 10h
+    done:
+        hlt
+    `, 0x7c00);
+    const {status, report} = runImage(context, raw => raw.set(boot),
+        '--serial-after=é←', '--serial-input=N', '--serial-until=⌂', '--serial-match=plain');
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    const output = Buffer.from(report.serial, 'latin1').toString('utf8');
+    assert.match(output, /é\x1b8\x1b7\x1b\[0;37;40m←\x1b8⌂/);
+});

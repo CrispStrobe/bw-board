@@ -1617,13 +1617,16 @@ remains unverified.
 The single-page serial text BIOS records the cursor in the BIOS data
 area. INT 10h AH=03h returns its position and shape. Teletype output
 updates the position for carriage returns, line feeds, backspaces
-and column wrap. AH=09h writes attributed cells on page zero with
-printable ASCII, the CP437 full-block glyph, and the horizontal-rule
-glyph. The ROM emits ANSI colors for the text attribute, writes the
-requested cells and restores the terminal cursor.
+and column wrap. AH=09h writes attributed cells on page zero and
+renders the CP437 display character set in UTF-8 over COM1. Character
+bytes in video memory remain CP437. The ROM emits ANSI colors for the
+text attribute and restores the terminal cursor after painting. The
+teletype also renders CP437 glyph bytes from 7Fh through FFh and
+passes through its terminal control bytes.
 [BIOS cursor query](https://fd.lod.bz/rbil/interrup/video/1003.html).
 [BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
-[Terminal escape sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+[CP437 character mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT).
+[CP437 display symbols](https://www.unicode.org/mail-arch/unicode-ml/Archives-Old/UML013/0254.html).
 
 Starting at the DOS EXEC request for `A:\FREEDOS\BIN\FDBANNER.COM`,
 a wired replay transferred the original floppy image's sector 191
@@ -1701,7 +1704,9 @@ used functional floppy reads to locate the instructions.
 The serial BIOS uses CX as the repeat count for INT 10h AH=09h
 on page zero. The writes preserve the cursor and clip at the end of
 the wired 80-by-25 page. The ROM keeps the original character byte
-in video memory and renders CP437 C4h as a horizontal line over COM1.
+in video memory and renders CP437 C4h as a UTF-8 horizontal line over
+COM1. Plain serial matching can use the rendered Unicode glyphs in a
+prompt, including when ANSI formatting separates the cells.
 [BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
 
 The original FreeDOS 1.4 command `VECHO /g /T FREEDOS\NLS\SETUP.EN HRULE`
