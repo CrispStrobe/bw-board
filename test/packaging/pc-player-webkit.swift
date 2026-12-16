@@ -90,6 +90,9 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let heldInit = false;
         let holdNextResume = false;
         let heldResume = false;
+        let holdNextMouse = false;
+        let sendHeldMouse;
+        let heldMouseResult;
         let pacingFrames;
         let pacingSlices = [];
         Worker.prototype.postMessage = function (message, ...rest) {
@@ -116,6 +119,19 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if (holdNextResume && message.command === 'resume') {
                 holdNextResume = false;
                 heldResume = true;
+                return;
+            }
+            if (holdNextMouse && message.command === 'mouse') {
+                holdNextMouse = false;
+                sendHeldMouse = () => {
+                    const receive = ({data}) => {
+                        if (data.id !== message.id) return;
+                        this.removeEventListener('message', receive);
+                        heldMouseResult = data.result;
+                    };
+                    this.addEventListener('message', receive);
+                    post.call(this, message, ...rest);
+                };
                 return;
             }
             return post.call(this, message, ...rest);
@@ -394,14 +410,19 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const pointer = (type, x, y, buttons) => screen.dispatchEvent(new PointerEvent(type, {
             pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, buttons, bubbles: true
         }));
+        // Hold one sample until the UI has queued newer motion and the
+        // key that will enable reporting. The guest refuses the older sample.
+        holdNextMouse = true;
         pointer('pointermove', 10, 10, 0);
-        pointer('pointermove', 12, 13, 0);
-        await new Promise(resolve => setTimeout(resolve, 120));
-        key('keydown', 'KeyB');
-        await wait(() => serialText().includes('ú'), 'keyboard reached the guest while mouse reporting was disabled');
+        pointer('pointermove', 11, 10, 0);
+        await wait(() => sendHeldMouse, 'disabled guest mouse request is in flight');
         pointer('pointerleave', 0, 0, 0);
         pointer('pointermove', 10, 10, 0);
         pointer('pointermove', 12, 13, 0);
+        key('keydown', 'KeyB');
+        sendHeldMouse();
+        await wait(() => serialText().includes('ú'), 'keyboard enables mouse reporting after a refused sample');
+        assert(heldMouseResult === false, 'the disabled device refused the older mouse sample');
         const packet = (...bytes) => String.fromCharCode(...bytes);
         await wait(() => serialText().includes(packet(0x28, 2, 0xfd)), 'relative mouse packet');
         pointer('pointerdown', 12, 13, 1);

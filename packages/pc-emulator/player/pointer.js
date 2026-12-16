@@ -38,8 +38,9 @@ export function createPcPointer() {
         async flush(send) {
             const packet = queue.shift() ?? (buttons !== sentButtons ? {dx: 0, dy: 0, buttons} : null);
             if (!packet) return;
+            // A refusal applies only to the sample submitted to the guest.
+            // New motion and button edges can arrive while awaiting the reply.
             if (await send(packet)) sentButtons = packet.buttons;
-            else queue.length = 0;
         }
     };
 }
