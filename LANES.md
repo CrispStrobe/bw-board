@@ -1,3 +1,12 @@
+## Standalone 386 raw ATA geometry — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `7ef13da`. Scope: admit explicit heads and sectors
+when opening a raw image through the standalone player and CLI, infer
+cylinders from the image, and keep the chosen geometry across export
+and reopen. Own the geometry parser, explicit adapter path, package
+UI/CLI/types and focused tests. Default geometry, managed workflows,
+and the ATA device implementation stay in their existing lanes.
+
 ## Standalone 386 ATA disk export — DONE, 2026-12-16
 
 Owner: Codex. Base: `d49ad60`. Scope: expose the existing stopped,
