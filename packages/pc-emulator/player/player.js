@@ -24,6 +24,7 @@ const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024,
 
 let floppyFiles = null;
 let owner;
+let pendingBoot;
 let startedOnce = false;
 
 function error(message = '') {
@@ -54,8 +55,8 @@ function requireAtaDiscardAllowed(active) {
 }
 
 function controls() {
-    const booting = owner && !owner.session;
-    const busy = !owner?.session || owner.busy;
+    const booting = Boolean(pendingBoot);
+    const busy = booting || !owner?.session || owner.busy;
     const running = owner?.session?.state().intent === 'running';
     element('boot').disabled = Boolean(booting || owner?.busy);
     element('media-fields').disabled = element('boot').disabled;
@@ -92,7 +93,7 @@ function controls() {
     element('typing-controls').disabled = !typing || !running || busy;
     const queued = Boolean(owner?.serialInput);
     element('serial-send').disabled = busy || queued;
-    element('serial-discard').disabled = !queued;
+    element('serial-discard').disabled = busy || !queued;
     const serialStatus = queued ? (running ? 'Sending…' : 'Queued while paused') : '';
     if (element('serial-status').textContent !== serialStatus) element('serial-status').textContent = serialStatus;
     const state = booting ? 'Starting…' : running ? (owner.demo ? 'Demo running' : 'Running') : owner ? 'Paused' :
@@ -174,9 +175,14 @@ function schedule(active) {
     });
 }
 
-function close() {
-    const previous = owner;
-    owner = undefined;
+function disposeGuest(active) {
+    if (!active) return;
+    if (active.raf !== null) cancelAnimationFrame(active.raf);
+    active.controller.abort();
+    active.session?.close();
+}
+
+function clearGuestDisplay() {
     discardFloppyWrites.checked = false;
     discardAtaWrites.checked = false;
     showFloppyFiles(null);
@@ -184,10 +190,21 @@ function close() {
     swapFloppyFile.value = '';
     swapFloppyProtect.checked = false;
     element('floppy-panel').open = false;
-    if (!previous) return;
-    if (previous.raf !== null) cancelAnimationFrame(previous.raf);
-    previous.controller.abort();
-    previous.session?.close();
+    serialPanel.open = false;
+    element('serial-input').value = '';
+    typingInput.value = '';
+    element('serial').textContent = '';
+    applyFrame(null);
+}
+
+function close() {
+    const previous = owner;
+    const candidate = pendingBoot;
+    owner = undefined;
+    pendingBoot = undefined;
+    disposeGuest(candidate);
+    disposeGuest(previous);
+    clearGuestDisplay();
 }
 
 async function readLocalFile(file, maximum, allowEmpty = false) {
@@ -198,13 +215,10 @@ async function readLocalFile(file, maximum, allowEmpty = false) {
     return new Uint8Array(await file.arrayBuffer());
 }
 
-async function readMedia() {
+async function readMedia(files) {
     const media = {};
-    for (const [slot, maximum] of Object.entries(mediaLimits)) {
-        const input = form.elements.namedItem(slot);
-        const file = input.disabled ? undefined : input.files[0];
-        if (!file) continue;
-        media[slot] = await readLocalFile(file, maximum);
+    for (const [slot, file] of Object.entries(files)) {
+        media[slot] = await readLocalFile(file, mediaLimits[slot]);
     }
     if (!media.bios) throw new Error('Choose a BIOS ROM to boot');
     return media;
@@ -213,61 +227,84 @@ async function readMedia() {
 async function boot(demo = false) {
     if (element('boot').disabled) return;
     const previous = owner;
-    if (previous?.session && (previous.floppy || previous.hdd)) {
-        const allowed = await performAction(active => withPausedGuest(active, () => {
-            requireFloppyDiscardAllowed(active);
-            requireAtaDiscardAllowed(active);
-            return true;
-        }));
-        if (!allowed || owner !== previous) return;
+    const wasRunning = previous?.session.state().intent === 'running';
+    const files = {};
+    if (!demo) {
+        for (const slot of Object.keys(mediaLimits)) {
+            const input = form.elements.namedItem(slot);
+            if (!input.disabled && input.files[0]) files[slot] = input.files[0];
+        }
     }
-    close();
+    const layout = element('ata-layout').value.trim();
+    const writeProtected = Boolean(files.floppy && element('boot-floppy-protect').checked);
+    const vgaProfile = !demo && profile.value === 'freedos-vga';
+    const bootOrder = vgaProfile ? element('boot-order').value : undefined;
     const active = {
         controller: new AbortController(), demo, busy: false, held: new Set(), releases: [],
         pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0,
         ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
     };
-    owner = active;
+    pendingBoot = active;
     startedOnce = true;
-    serialPanel.open = false;
-    element('serial-input').value = '';
-    typingInput.value = '';
-    element('serial').textContent = '';
-    applyFrame(null);
+    if (previous) previous.busy = true;
     error();
     controls();
+
+    let initial;
     try {
-        const media = demo ? {bios: createI80386DemoRom()} : await readMedia();
-        if (owner !== active) return;
-        const layout = element('ata-layout').value.trim();
+        if (previous) {
+            releaseAll(previous);
+            previous.pointer.release(true);
+            await previous.session.pause();
+            if (pendingBoot !== active) return;
+            requireFloppyDiscardAllowed(previous);
+            requireAtaDiscardAllowed(previous);
+        }
+        const media = demo ? {bios: createI80386DemoRom()} : await readMedia(files);
+        if (pendingBoot !== active) return;
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
-        const writeProtected = Boolean(media.floppy && element('boot-floppy-protect').checked);
-        const vgaProfile = !demo && profile.value === 'freedos-vga';
         const pc = await createI80386Worker({
             profile: vgaProfile ? 'freedos-vga' : undefined,
-            bootOrder: vgaProfile ? element('boot-order').value : undefined,
+            bootOrder,
             media, ataGeometry, floppyWriteProtected: writeProtected
         }, {signal: active.controller.signal});
-        if (owner !== active) {
+        if (pendingBoot !== active) {
             pc.close();
             return;
         }
-        active.floppy = media.floppy
-            ? {name: form.elements.namedItem('floppy').files[0]?.name ?? 'floppy image', writeProtected}
-            : null;
+        active.floppy = files.floppy ? {name: files.floppy.name, writeProtected} : null;
         active.hdd = Boolean(media.hdd);
         active.ataGeometry = ataGeometry;
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
-        await active.session.resume();
-        if (owner === active) schedule(active);
+        initial = await active.session.resume();
+        if (pendingBoot !== active) return;
+        if (!initial) throw new Error('The new PC closed while starting.');
     } catch (failure) {
-        if (owner === active) {
-            close();
-            error(failure.message);
+        if (pendingBoot !== active) return;
+        disposeGuest(active);
+        let message = failure.message;
+        if (wasRunning) {
+            try {
+                await previous.session.resume();
+            } catch (resumeFailure) {
+                message += ` The previous PC could not resume: ${resumeFailure.message}`;
+            }
         }
-    } finally {
+        if (pendingBoot !== active) return;
+        error(message);
+    }
+
+    pendingBoot = undefined;
+    if (initial) {
+        owner = active;
+        disposeGuest(previous);
+        clearGuestDisplay();
+        update(active, initial);
+    } else {
+        if (previous) previous.busy = false;
         controls();
     }
+    if (owner?.session) schedule(owner);
 }
 
 form.addEventListener('submit', event => {

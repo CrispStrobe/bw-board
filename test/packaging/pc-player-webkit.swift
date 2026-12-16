@@ -46,6 +46,25 @@ final class Probe: NSObject, WKNavigationDelegate {
         let terminated = 0;
         const terminate = Worker.prototype.terminate;
         Worker.prototype.terminate = function () { terminated++; return terminate.call(this); };
+        const post = Worker.prototype.postMessage;
+        let refuseNextResume = false;
+        let holdNextInit = false;
+        let heldInit = false;
+        Worker.prototype.postMessage = function (message, ...rest) {
+            if (refuseNextResume && message.command === 'resume') {
+                refuseNextResume = false;
+                this.dispatchEvent(new MessageEvent('message', {
+                    data: {id: message.id, error: 'Test failure while starting the new PC'}
+                }));
+                return;
+            }
+            if (holdNextInit && message.command === 'init') {
+                holdNextInit = false;
+                heldInit = true;
+                return;
+            }
+            return post.call(this, message, ...rest);
+        };
         await wait(() => !get('boot').disabled, 'player scripts ready');
         assert(!get('media').elements.namedItem('bios').files.length, 'demo starts without selected media');
         get('demo').click();
@@ -62,12 +81,27 @@ final class Probe: NSObject, WKNavigationDelegate {
         setFile('bios', bios);
         setFile('floppy', Uint8Array.of(0));
         get('boot').click();
-        await wait(() => get('error').textContent.includes('floppy image must be'), 'invalid media error');
-        assert(terminated === 2, 'demo replacement and failed boot retire their Workers');
+        await wait(() => get('error').textContent.includes('floppy image must be') &&
+            get('status').textContent === 'Demo running', 'invalid media leaves the demo running');
+        assert(terminated === 1 && serialText() === '386 demo ready\n', 'only the failed candidate Worker was retired');
+        get('serial-input').value = 'After';
+        get('serial-send').click();
+        await wait(() => serialText() === '386 demo ready\nAfter\n', 'preserved guest still answers COM1');
+
+        get('pause').click();
+        await wait(() => get('status').textContent === 'Paused', 'pause the demo before a second failed replacement');
         setFile('floppy', floppy);
         get('boot-floppy-protect').checked = true;
+        refuseNextResume = true;
+        get('boot').click();
+        await wait(() => get('error').textContent.includes('Test failure while starting the new PC') &&
+            !get('run').disabled, 'replacement resume failure preserves the paused guest');
+        assert(terminated === 2 && serialText() === '386 demo ready\nAfter\n' &&
+            get('status').textContent === 'Paused', 'paused guest and console survived replacement failure');
+
         get('boot').click();
         await wait(() => serialText() === '>', 'guest sensed the boot floppy is write-protected');
+        assert(terminated === 3, 'successful replacement retires the previous Worker once');
         assert(get('floppy-status').textContent.includes('(write-protected)'), 'initial protected mount status');
         const screen = get('screen');
         const pixels = screen.getContext('2d').getImageData(0, 0, 8, 16).data;
@@ -390,6 +424,15 @@ final class Probe: NSObject, WKNavigationDelegate {
             !get('pause').disabled, 'dirty boot is refused and guest stays running');
         assert(terminated === beforeGuard && serialText() === 'W' &&
             get('floppy-status').textContent.includes('unsaved writes'), 'refusal keeps the current guest and floppy');
+
+        get('discard-floppy-writes').checked = true;
+        setFile('floppy', Uint8Array.of(0));
+        get('boot').click();
+        await wait(() => get('error').textContent.includes('floppy image must be') &&
+            !get('pause').disabled, 'invalid replacement keeps the current dirty disk even with discard permission');
+        assert(terminated === beforeGuard + 1 && serialText() === 'W' &&
+            get('floppy-status').textContent.includes('unsaved writes'), 'only the invalid candidate was retired');
+
         get('reset').click();
         await wait(() => serialText() === '' && !get('pause').disabled &&
             !get('floppy-write-guard').hidden, 'guest reset keeps unsaved writes');
@@ -412,10 +455,17 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('eject-floppy').click();
         await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
             !get('pause').disabled && get('floppy-write-guard').hidden, 'explicit discard ejects the dirty floppy');
-        assert(terminated === beforeGuard, 'eject does not restart the guest');
+        assert(terminated === beforeGuard + 1, 'eject does not restart the guest');
+        const beforeCancel = terminated;
+        holdNextInit = true;
+        get('demo').click();
+        await wait(() => heldInit && get('boot').disabled, 'candidate Worker waits for boot');
+        assert(terminated === beforeCancel, 'old guest stays owned while the candidate starts');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 9, 'page leaves no live Worker');
-        return 'Passed: demo, console, physical and text keyboard, PS/2, disk export/reopen, boot orders and Worker cleanup';
+        await wait(() => !get('boot').disabled && terminated === beforeCancel + 2,
+            'closing the page retires both the existing and the starting Worker');
+        assert(terminated === 12 && get('serial').textContent === '', 'page leaves no live Worker or late console update');
+        return 'Passed: demo, console, input, disk export, guarded media, replacement rollback and Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

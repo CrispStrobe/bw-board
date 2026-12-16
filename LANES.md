@@ -68,12 +68,16 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 replacement boot rollback — ACTIVE, 2026-12-16
+## Standalone 386 replacement boot rollback — DONE, 2026-12-16
 
 Owner: Codex. Base: `7534ad0`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-boot-rollback.8dMMnA/board`.
 Scope: keep the current standalone player session until its replacement
 initializes and resumes, with safe rollback and Worker cleanup. Own the
 player, operator notes, package metadata and WebKit verification.
+Verification: 123 focused Node checks and eight offline installed-package
+checks passed. Windowless WebKit checked invalid media, failed Worker
+resume, mounted dirty disk preservation and cancellation while the new
+Worker initializes. Hosted CI was skipped.
 
 ## Standalone 386 unsaved ATA writes — DONE, 2026-12-16
 
