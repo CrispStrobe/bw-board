@@ -1,8 +1,14 @@
-## Standalone 386 retries mouse packets when the 8042 queue is full — ACTIVE, 2026-12-16
+## Standalone 386 retries mouse packets when the 8042 queue is full — DONE, 2026-12-16
 
 Owner: Codex. Base: `00ca6c7`.
 Scope: distinguish temporary PS/2 queue pressure from disabled reporting
 and retry pointer packets through the installed PC player.
+Verification: 118 focused PS/2, device, Worker, session and 386 checks
+plus 11 offline installed-package checks passed. The controller and
+Worker cases filled the actual 8042 queue, checked the legacy boolean
+response and delivered a retried packet after the guest emptied it.
+Pointer tests check ordered retry and cancellation after input discard.
+Hosted CI was skipped.
 
 ## Standalone 386 pointer input queued during refusal — DONE, 2026-12-16
 

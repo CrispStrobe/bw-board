@@ -65,7 +65,8 @@ export async function createI80386Worker(options = {}, {worker, signal} = {}) {
             request('advance', {budgetNs, video, registers, inputs}),
         snapshot: ({video = true} = {}) => request('snapshot', {video}),
         keyIn: byte => request('key', {byte}),
-        mouseIn: ({dx, dy, buttons}) => request('mouse', {kind: 'mouse', dx, dy, buttons}),
+        mouseIn: ({dx, dy, buttons}, {reportBusy = false} = {}) =>
+            request('mouse', {kind: 'mouse', dx, dy, buttons, reportBusy}),
         snapshotAtaMaster: () => request('snapshotAtaMaster'),
         ejectFloppy: () => request('ejectFloppy'),
         replaceFloppy: (bytes, {writeProtected = false} = {}) => request('replaceFloppy', {bytes, writeProtected}),

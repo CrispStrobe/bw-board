@@ -2052,8 +2052,8 @@ export class I8086Machine {
     /** Optional PS/2 aux port; positive dy means screen down. */
     canTakeMouse() { return !!(this._a20Controller?.mouse && this.chips.pic2); }
 
-    mouseIn({dx=0,dy=0,buttons=0}={}) {
-        return this.canTakeMouse() ? this._a20Controller.injectMouse({dx,dy,buttons}) : false;
+    mouseIn({dx=0,dy=0,buttons=0}={}, options) {
+        return this.canTakeMouse() ? this._a20Controller.injectMouse({dx,dy,buttons}, options) : false;
     }
 
     /** CPU state keys to snapshot (same pattern as M6502Machine.CPU_STATE). */

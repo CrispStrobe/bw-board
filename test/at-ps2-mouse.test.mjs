@@ -28,6 +28,27 @@ test('mouse is absent by default and opt-in aux bytes carry status bit 5 and IRQ
   assert.deepEqual(drain(controller),[0x29,5,0xfd]);
 });
 
+test('mouse queue pressure is distinct from disabled reporting when requested', () => {
+  const controller = new AT8042A20({mouse: true, queueLimit: 3});
+  const event = {dx: 2, dy: 3, buttons: 1};
+  const options = {reportBusy: true};
+  assert.equal(controller.injectMouse(event, options), false);
+  send(controller, 0xf4);
+  assert.equal(controller.injectMouse(event), false);
+  assert.equal(controller.injectMouse(event, options), 'busy');
+  assert.equal(controller.mouse.buttons, 0);
+  assert.deepEqual(drain(controller), [0xfa]);
+  assert.equal(controller.injectMouse(event, options), true);
+  assert.deepEqual(drain(controller), [0x29, 2, 0xfd]);
+  controller.writeCommand(0xa7);
+  assert.equal(controller.injectMouse(event, options), false);
+
+  const tiny = new AT8042A20({mouse: true, queueLimit: 2});
+  send(tiny, 0xf4);
+  drain(tiny);
+  assert.equal(tiny.injectMouse(event, options), false);
+});
+
 test('mouse commands and checkpoint preserve reporting, parameters and pending aux data',()=>{
   const controller=new AT8042A20({mouse:true});
   controller.writeCommand(0x60);controller.writeData(3);
