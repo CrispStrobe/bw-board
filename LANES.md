@@ -23,6 +23,12 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Standalone 386 floppy write protection — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `b40a384`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-protect.105vbD/board`.
+Scope: per-mount guest floppy write protection in the standalone 386
+Worker, browser player and CLI, with operator notes and tests.
+
 ## Standalone 386 floppy eject and reset — DONE, 2026-12-16
 
 Owner: Codex. Base: `49ccead`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-eject.Za6o5P/board`.
