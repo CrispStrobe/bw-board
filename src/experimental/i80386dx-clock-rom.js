@@ -2,6 +2,7 @@ import {assembleRaw} from '../i8086-asm.js';
 
 export const WIRED_CLOCK_ENTRY = 0xc00;
 export const WIRED_TIMER_IRQ_ENTRY = 0xc80;
+export const WIRED_TIMER_HOOK_ENTRY = 0xcf0;
 export const BIOS_TICKS = 0x46c;
 export const BIOS_MIDNIGHT = 0x470;
 
@@ -79,6 +80,7 @@ export function assembleWiredTimerIRQ() {
     store_ticks:
         mov [${BIOS_TICKS}],dx
         mov [${BIOS_TICKS + 2}],cx
+        int 1ch
         mov al,20h
         out 20h,al
         pop ds

@@ -15,7 +15,7 @@ import {
 } from './i80386dx-int13-rom.js';
 import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {
-    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_IRQ_ENTRY
+    assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
 import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
@@ -285,6 +285,8 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0x66, 0xa3, 0x4c, 0x00,                          // Vector 13h points to the disk service
             0x66, 0xb8, WIRED_CLOCK_ENTRY & 0xff, WIRED_CLOCK_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x68, 0x00,                          // INT 1Ah BIOS clock services
+            0x66, 0xb8, WIRED_TIMER_HOOK_ENTRY & 0xff, WIRED_TIMER_HOOK_ENTRY >>> 8, 0x00, 0xf0,
+            0x66, 0xa3, 0x70, 0x00,                          // INT 1Ch guest clock hook
             0x66, 0xb8, 0x00, 0x00, 0x00, 0x00,
             0x66, 0xa3, BIOS_TICKS & 0xff, BIOS_TICKS >>> 8,
             0xa2, BIOS_MIDNIGHT & 0xff, BIOS_MIDNIGHT >>> 8,
@@ -310,6 +312,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
         rom.set(biosDataWordInterrupt(BIOS_CONVENTIONAL_MEMORY_KIB), WIRED_MEMORY_SIZE_ENTRY);
         rom.set(biosDataWordInterrupt(BIOS_EQUIPMENT_WORD), WIRED_EQUIPMENT_ENTRY);
         rom.set(assembleWiredClock(), WIRED_CLOCK_ENTRY);
+        rom[WIRED_TIMER_HOOK_ENTRY] = 0xcf; // Default INT 1Ch handler returns immediately.
         if (pit) rom.set(assembleWiredTimerIRQ(), WIRED_TIMER_IRQ_ENTRY);
         rom.set(assembleWiredInt13(diskette, sramBytes), WIRED_INT13_ENTRY);
     } else {

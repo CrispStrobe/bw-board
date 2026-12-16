@@ -723,8 +723,10 @@ to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
 and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
 The same COM1 configuration provides character input for INT 16h.
-AH=00h and AH=10h wait for a byte. AH=01h and AH=11h set ZF when no byte
-is ready and otherwise return the pending byte without consuming it.
+AH=00h and AH=10h wait for a byte. A blocking read keeps hardware
+interrupts enabled if the caller entered with IF set. AH=01h and AH=11h
+set ZF when no byte is ready and otherwise return the pending byte
+without consuming it.
 These services return the character in AL and zero in AH. The AH=02h
 and AH=12h queries return zero shift flags and preserve queued input.
 COM1 carries character bytes, so it has no modifier-key state.
@@ -1110,8 +1112,11 @@ reads and clears the midnight counter in AL. AH=01h writes the tick
 count and clears the counter. The floppy BIOS initializes both fields
 at boot. With a wired PIT, it programs channel 0 for mode 3 with a
 divisor of 65,536 and unmasks IRQ0 after the floppy transfer. Each IRQ0
-updates the fields through SRAM and acknowledges the PIC. The tick
-count rolls over at `1800B0h`.
+updates the fields through SRAM, invokes the guest's INT 1Ch hook,
+and acknowledges the PIC. The BIOS installs an IRET handler for INT 1Ch
+at boot. A guest can replace the vector to receive callbacks after the
+tick fields have been updated. The tick count rolls over at `1800B0h`.
+[System timer tick callback](https://fd.lod.bz/rbil/interrup/bios/1c.html).
 [BIOS read ticks](https://fd.lod.bz/rbil/interrup/bios/1a00.html).
 [BIOS set ticks](https://fd.lod.bz/rbil/interrup/bios/1a01.html).
 

@@ -1408,7 +1408,8 @@ export class I80386DXBootCPU {
                 (functionNumber <= 0x02 || (functionNumber >= 0x10 && functionNumber <= 0x12));
             const serial = vector === 0x14 && functionNumber <= 0x03;
             const guestInterrupt = isDOSInterrupt(vector);
-            const clockService = this.#floppyBIOS && vector === 0x1a && functionNumber <= 0x05;
+            const clockService = this.#floppyBIOS &&
+                (vector === 0x1c || (vector === 0x1a && functionNumber <= 0x05));
             if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !clockService &&
                 !(this.#serialTeletype && (video || keyboard || serial))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',

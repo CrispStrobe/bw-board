@@ -25,6 +25,12 @@ export function assembleWiredKeyboard() {
         cmp al,0
         jne buffered
         mov dx,03fdh
+        cmp ah,0
+        jne wait_rx
+        ; Keep servicing hardware IRQs while a caller with IF set waits.
+        test byte ptr [bp+7],2
+        jz wait_rx
+        sti
     wait_rx:
         in al,dx
         test al,1

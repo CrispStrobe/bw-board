@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {createI80386DXFloppyBootImage, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
-function boot(netBackend, source, com1 = true) {
+function boot(netBackend, source, {com1 = true, pit = false} = {}) {
     const media = createI80386DXFloppyBootImage();
     media.floppyImage.set(assembleRaw(source, 0x7c00));
     const board = createI80386DXMemoryBoard({
         enabled: true, cpuPackage: 'pga132', netBackend, floppy: true, floppyBIOS: true, com1,
-        atDMA: true, interrupts: true, pic: true, ...media
+        atDMA: true, interrupts: true, pic: true, pit, ...media
     });
     board.stepPhase({reset: true});
     return board;
@@ -120,7 +120,7 @@ test('compiled: a blocking read waits for a new byte and accepts NUL', () => {
 });
 
 test('compiled: without COM1 the machine refuses the serial keyboard interrupt', () => {
-    const board = boot('compiled', 'mov ax,0\nint 16h', false);
+    const board = boot('compiled', 'mov ax,0\nint 16h', {com1: false});
     assert.throws(() => board.runPhases(12000), /UNSUPPORTED_BOOT_OPCODE: INT 16h/);
     assert.equal(board.serialIn(0x41), false);
 });
@@ -258,3 +258,85 @@ test('compiled: a polled BIOS serial read accepts a byte after it starts waiting
     assert.equal(board.serialIn(0xa5), true);
     assert.equal(runToPost(board, 0xd6), 1);
 });
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: a guest timer hook runs after the BIOS tick during a blocking keyboard read`, () => {
+        const board = boot(backend, `
+            cli
+            xor ax,ax
+            mov ds,ax
+            int 1ch
+            mov ax,offset tick_hook
+            mov [0070h],ax
+            xor ax,ax
+            mov [0072h],ax
+            mov cx,0
+            mov dx,0
+            mov ax,0100h
+            int 1ah
+            call arm_timer
+            sti
+            mov al,1
+            out 80h,al
+            mov ax,0
+            stc
+            int 16h
+            jnc failed
+            cmp ax,41h
+            jne failed
+            cli
+            call arm_timer
+            mov al,2
+            out 80h,al
+            mov ax,0
+            int 16h
+            cmp ax,42h
+            jne failed
+            pushf
+            pop ax
+            test ax,0200h
+            jne failed
+            mov al,0d6h
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        arm_timer:
+            mov al,30h
+            out 43h,al
+            mov al,0
+            out 40h,al
+            mov al,1
+            out 40h,al
+            ret
+        tick_hook:
+            push ax
+            mov ax,[046ch]
+            mov [0600h],al
+            pop ax
+            iret
+        `, {pit: true});
+        assert.equal(runToPost(board, 1), 0);
+        const waiting = board.runPhases(3200);
+        assert.equal(waiting.postByte, 1);
+        assert.equal(waiting.cpu.cs, 0xf000);
+        assert.equal(waiting.cpu.lastVector, 8);
+        assert.equal(waiting.cpu.interruptCount, 2);
+        assert.equal(waiting.pic.isr, 0);
+        const ram = board.inspectMemory('ram0').bytes;
+        assert.equal(ram[0x46c >>> 2], 1);
+        assert.equal(ram[0x600 >>> 2], 1);
+        assert.equal(board.serialIn(0x41), true);
+        assert.equal(runToPost(board, 2), 1);
+        const masked = board.runPhases(3200);
+        assert.equal(masked.postByte, 2);
+        assert.equal(masked.cpu.interruptCount, waiting.cpu.interruptCount);
+        assert.equal(masked.pic.irr & 1, 1);
+        assert.equal(board.serialIn(0x42), true);
+        assert.equal(runToPost(board, 0xd6), 1);
+    });
+}

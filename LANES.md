@@ -1,3 +1,11 @@
+## Wired 386DX BIOS timer callback and keyboard wait — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `94cf79de`. Branch: `fix/wired-386dx-bios-timer-hook`.
+Scope: dispatch IRQ0 callbacks through INT 1Ch and preserve the caller's
+interrupt state during blocking BIOS keyboard input. The regression boots
+a guest from a floppy, installs its own hook, and checks tick order and
+interrupt masking on both wired solvers.
+
 ## Wired 386DX BIOS serial and keyboard services — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `f78d5413`. Branch: `fix/wired-386dx-bios-console`.
