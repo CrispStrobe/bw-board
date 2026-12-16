@@ -90,6 +90,17 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Portable 386 WASM boot and ATA export — DONE, 2026-12-16
+
+Owner: Codex. Base: `61dc7fd`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-ata-native.Yevuuv/board`.
+Scope: synchronous native dispatcher ATA snapshot qualification, portable
+browser and CLI opt-in, package version, operator notes and tests.
+Verification: 148 focused Node checks and eight offline installed-package
+checks passed. The native regression exported a detached sector between
+verified WASM batches. Windowless WebKit checked the WASM selection,
+pending ATA refusal, completed sector download and reboot protection.
+Hosted CI was skipped.
+
 ## Portable 386 native execution and debugger — DONE, 2026-12-16
 
 Owner: Codex. Base: `e971230`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-native.JnLuKo/board`.

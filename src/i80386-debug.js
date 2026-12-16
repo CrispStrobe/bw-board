@@ -120,7 +120,7 @@ export function createI80386DebugTarget(adapter) {
     target.replayInputRefusal = () => ({code: 'replay-unsupported', reason: '386 replay is unsupported'});
     target.applyReplayInput = () => ({accepted: false, ...target.replayInputRefusal()});
     target.replayRefusalReasons = () => ['386 architectural checkpoint/replay is unsupported'];
-    // A deferred ordinary-JS stopped boundary, not a continuous live-disk lease.
+    // Capture after the current execution stack unwinds and while stopped.
     let snapshotBusy = false;
     target.snapshotAtaMaster = async () => {
         const refuse = (code, reason) => ({refused: {code, reason}});
@@ -130,7 +130,9 @@ export function createI80386DebugTarget(adapter) {
             // A halt/event listener may still be inside machine.step/runFor.
             await Promise.resolve();
             if (target.state() !== 'halted') return refuse('snapshot-running', 'Pause the target before copying its master disk');
-            if (adapter.nativeDispatcher) return refuse('snapshot-backend-unsupported', 'Native/background execution is not qualified for this boundary');
+            const dispatcher = adapter.nativeDispatcher;
+            if (dispatcher && dispatcher.synchronous !== true)
+                return refuse('snapshot-backend-unsupported', 'The execution backend cannot guarantee a stopped copy boundary');
             if (typeof adapter.captureAtaMaster !== 'function') return refuse('snapshot-backend-unsupported', 'The adapter has no qualified master-copy operation');
             const subtle = globalThis.crypto?.subtle;
             if (globalThis.isSecureContext === false || typeof subtle?.digest !== 'function')

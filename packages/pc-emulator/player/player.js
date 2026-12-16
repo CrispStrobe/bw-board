@@ -289,6 +289,7 @@ async function boot(demo = false) {
             if (!input.disabled && input.files[0]) files[slot] = input.files[0];
         }
     }
+    const nativeBlocks = element('execution').value === 'wasm';
     const layout = element('ata-layout').value.trim();
     const writeProtected = Boolean(files.floppy && element('boot-floppy-protect').checked);
     const vgaProfile = !demo && profile.value === 'freedos-vga';
@@ -321,7 +322,7 @@ async function boot(demo = false) {
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
         const pc = await createI80386Worker({
             profile: vgaProfile ? 'freedos-vga' : undefined,
-            bootOrder,
+            bootOrder, nativeBlocks,
             media, ataGeometry, floppyWriteProtected: writeProtected
         }, {signal: active.controller.signal});
         if (!isCurrentBoot()) {

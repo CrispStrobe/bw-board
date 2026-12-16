@@ -326,7 +326,7 @@ test('aborting worker ownership cancels initialization and an in-flight slice', 
 });
 
 
-test('ATA Worker export refuses an active transfer and copies the completed guest write', async t => {
+test('WASM-enabled Worker refuses an active ATA transfer and exports the completed guest write', async t => {
     const bios = new Uint8Array(0x10000);
     bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
     const program = [
@@ -337,7 +337,7 @@ test('ATA Worker export refuses an active transfer and copies the completed gues
     ];
     bios.set(program, 0x100);
     const hdd = new Uint8Array(4 * 17 * 512).fill(0xcc);
-    const pc = await createI80386Worker({media: {bios, hdd}}, {worker: createNodeI80386Worker()});
+    const pc = await createI80386Worker({media: {bios, hdd}, nativeBlocks: true}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + program.indexOf(0xef)});
     await pc.resume();

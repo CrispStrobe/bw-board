@@ -6,11 +6,11 @@ import {createI80386NativeDispatcher} from
   '../src/experimental/i80386-native-dispatch.js';
 
 import {createI80386DebugTarget} from '../src/i80386-debug.js';
+import {createI80386Adapter} from '../src/i80386-adapter.js';
 
 const CODE = 0x80120000, PHYSICAL = 0x120000;
 
-function fixture() {
-  const machine = new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP);
+function fixture(machine = new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP)) {
   const put32 = (address, value) => {
     for (let i = 0; i < 4; i++) machine._write386(address + i, value >>> (8 * i) & 255);
   };
@@ -152,6 +152,49 @@ test('native debug slices spend the resume exemption before a breakpoint is inst
   assert.deepEqual(haltReasons.at(-1), {cause: 'step'});
   assert.equal(nativeDispatcher.stats.instructions, 3);
   assert.deepEqual(state(fast), state(slow));
+});
+
+test('an idle ATA export between native 386 batches owns its bytes and boundary', async () => {
+  const geometry = {cylinders: 1, heads: 1, sectors: 2};
+  const source = new Uint8Array(1024).fill(0xcc);
+  const adapter = createI80386Adapter({
+    config: PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP,
+    ataImage: source, ataGeometry: geometry
+  });
+  const machine = fixture(adapter.machine);
+  const dispatcher = await adapter.enableNativeBlocks();
+  const target = createI80386DebugTarget(adapter);
+  const loopNs = 3 * machine.functionalInstructionCycles * 1e9 / machine.clockHz;
+
+  target.run();
+  assert.equal(target.runFor(loopNs), 'budget');
+  assert.equal(dispatcher.stats.instructions, 3);
+  assert.equal((await target.snapshotAtaMaster()).refused.code, 'snapshot-running');
+  target.halt();
+
+  const ata = machine.ata;
+  ata.writeRegister(6, 0xa0);
+  ata.writeRegister(2, 1);
+  ata.writeRegister(3, 1);
+  ata.writeRegister(4, 0);
+  ata.writeRegister(5, 0);
+  ata.writeRegister(7, 0x30);
+  assert.equal((await target.snapshotAtaMaster()).refused.code, 'snapshot-ata-busy');
+  for (let word = 0; word < 256; word++) ata.writeData16(0x5742);
+
+  const snapshot = await target.snapshotAtaMaster();
+  assert.equal(snapshot.refused, undefined);
+  assert.deepEqual(snapshot.geometry, geometry);
+  assert.deepEqual(snapshot.boundary, {cpuCycles: 3, machineCycles: machine.cycles});
+  assert.equal(snapshot.bytes[0], 0x42);
+  assert.equal(snapshot.bytes[511], 0x57);
+  assert.equal(snapshot.bytes[512], 0xcc);
+  assert.ok(source.every(byte => byte === 0xcc));
+  snapshot.bytes[0] = 0;
+  assert.equal((await target.snapshotAtaMaster()).bytes[0], 0x42);
+  target.run();
+  assert.equal(target.runFor(loopNs), 'budget');
+  assert.equal(dispatcher.stats.instructions, 6);
 });
 
 test('dispatcher amortizes a full batch without crossing caller or device budgets', async () => {

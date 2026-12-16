@@ -95,15 +95,18 @@ adds elapsed-time pacing and a 0.5×–4× speed selector to the browser
 player. Version 0.22 fixes breakpoint delivery after an opt-in native
 block returns to the address where execution resumed. In the debugger's
 execution loop, 16-bit guest code goes directly to the interpreter.
+Version 0.23 adds browser and CLI opt-ins for WASM blocks and supports
+idle ATA master exports during a paused WASM session.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
 
-Pass `nativeBlocks: true` when creating a functional 386 Worker through
-the package API. The dispatcher can batch eligible 32-bit code and
-falls back to the interpreter at debugger, interrupt and device boundaries.
-The CLI and browser player default to the interpreter. ATA master export
-currently requires the interpreter.
+Choose **Execution → WASM blocks (experimental)** before booting a guest,
+pass `--native-blocks` to the CLI, or pass `nativeBlocks: true` to the
+Worker API. The dispatcher can batch eligible 32-bit code and falls back
+to the interpreter at debugger, interrupt and device boundaries. The CLI
+and browser player default to the interpreter. Both backends copy the ATA
+master only while the guest is paused and the disk is idle.
 
 On an Apple Silicon Mac with Node 26.4.0, the paged MOV/CMP/JNZ loop in
 `test/i80386-native-dispatch.test.mjs` measured a median of 0.63 million

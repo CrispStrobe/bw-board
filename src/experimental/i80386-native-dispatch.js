@@ -194,5 +194,7 @@ export async function createI80386NativeDispatcher(machine, {
     return steps;
   }
 
-  return {run, advanceToMs, stats, ramBridge};
+  // Every block and device fallback completes on the caller's stack. No
+  // execution can keep mutating devices after the debugger pauses.
+  return {synchronous: true, run, advanceToMs, stats, ramBridge};
 }
