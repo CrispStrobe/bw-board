@@ -244,6 +244,10 @@ export class CompiledDigitalCircuit {
         };
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
+            pinReader:pin=>{
+                const info=lookup(pin);
+                return ()=>this.#require(info);
+            },
             vectorDriver:pins=>{
                 if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
                 const drivers=Uint32Array.from(pins,pin=>{

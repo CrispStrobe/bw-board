@@ -163,28 +163,37 @@ test('compiled settlement publishes driver changes without rescheduling unrelate
     assert.ok(calls > initialCalls);
 });
 
-test('compiled vector reads preserve bit order and reject unresolved physical pins', () => {
+test('compiled scalar and vector readers use published levels and preserve pin faults', () => {
     const net = new CompiledDigitalCircuit({
         enabled: true,
         parts: [{id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']},
             {id: 'peer', pins: ['p'], outputs: ['p']}],
         wires: [wire('source', 'peer')]
     });
-    const read = net.bind('source').vectorReader(['q', 'p']);
-    assert.throws(() => net.bind('source').vectorReader(['absent']), /unknown terminal/);
+    const source = net.bind('source');
+    const read = source.vectorReader(['q', 'p']);
+    const readP = source.pinReader('P');
+    const readQ = source.pinReader('q');
+    assert.throws(() => source.vectorReader(['absent']), /unknown terminal/);
+    assert.throws(() => source.pinReader('absent'), /unknown terminal/);
     net.drive('source', {p: 1, q: 0});
     net.settle();
     assert.equal(read(), 2);
+    assert.equal(readP(), 1);
     net.drive('source', {q: 1});
     assert.equal(read(), 2, 'the reader uses published levels');
+    assert.equal(readQ(), 0);
     net.settle();
     assert.equal(read(), 3);
+    assert.equal(readQ(), 1);
     net.drive('peer', {p: 0});
     net.settle();
     assert.throws(read, {code: 'CONTENTION'});
+    assert.throws(readP, {code: 'CONTENTION', message: /source.p/});
     net.drive('source', {p: 'Z', q: 'Z'});
     net.settle();
     assert.throws(read, {code: 'FLOATING'});
+    assert.throws(readQ, {code: 'FLOATING', message: /source.q/});
 });
 
 for (const writeJournal of [false, true]) test(`scheduled memory preserves write edges and update overrides (journal=${writeJournal})`, () => {
