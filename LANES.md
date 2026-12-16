@@ -1,3 +1,9 @@
+## Portable 386 interpreter transaction storage — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `726187f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-interpreter.DvnP7B/board`.
+Scope: storage for ordinary 386 instruction rollback, fault and reentry
+qualification, portable package version and measured operator notes.
+
 ## Portable 386 execution counters — DONE, 2026-12-16
 
 Owner: Codex. Base: `da4e005`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-execution.xenlWi/board`.
