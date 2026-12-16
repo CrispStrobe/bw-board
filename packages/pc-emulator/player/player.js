@@ -171,23 +171,26 @@ function releaseAll(active) {
     flushReleases(active);
 }
 
+function canDriveGuest(active) {
+    return owner === active && !active.busy && active.session.state().intent === 'running';
+}
+
 function schedule(active) {
-    if (owner !== active || active.raf !== null || active.busy ||
-        active.session.state().intent !== 'running') return;
+    if (active.raf !== null || !canDriveGuest(active)) return;
     active.lastFrameAt ??= performance.now();
     active.raf = requestAnimationFrame(async time => {
         try {
-            if (owner !== active || active.busy) return;
+            if (!canDriveGuest(active)) return;
             flushReleases(active);
             const pending = active.serialInput;
             if (pending && await active.session.sendSerial(pending.bytes[pending.offset])) {
                 pending.offset++;
                 if (active.serialInput === pending && pending.offset === pending.bytes.length) active.serialInput = null;
             }
-            if (owner === active && !active.busy && active.session.inputCapabilities.mouse) {
+            if (canDriveGuest(active) && active.session.inputCapabilities.mouse) {
                 await active.pointer.flush(active.session.sendMouse);
             }
-            if (owner === active && !active.busy) {
+            if (canDriveGuest(active)) {
                 const elapsedMs = time - (active.lastFrameAt ?? time);
                 active.lastFrameAt = time;
                 const budget = i80386PacedFrameBudget(elapsedMs, Number(speed.value));
@@ -618,7 +621,7 @@ element('serial-discard').addEventListener('click', () => {
 });
 
 function pointerIsActive() {
-    return owner?.session?.inputCapabilities.mouse && owner.session.state().intent === 'running' && !owner.busy;
+    return owner?.session?.inputCapabilities.mouse && canDriveGuest(owner);
 }
 
 function trackPointer(event) {

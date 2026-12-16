@@ -39,9 +39,19 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         // A windowless WKWebView has no display refresh. Supply its frame clock.
         let fixedFrameStep = 0;
         let fixedFrameTime = 0;
+        let holdNextFrame = false;
+        let heldFrame;
         window.requestAnimationFrame = callback => setTimeout(() => {
-            if (fixedFrameStep) fixedFrameTime += fixedFrameStep;
-            callback(fixedFrameStep ? fixedFrameTime : performance.now());
+            const deliver = () => {
+                if (fixedFrameStep) fixedFrameTime += fixedFrameStep;
+                return callback(fixedFrameStep ? fixedFrameTime : performance.now());
+            };
+            if (holdNextFrame) {
+                holdNextFrame = false;
+                heldFrame = deliver;
+            } else {
+                void deliver();
+            }
         }, 17);
         window.cancelAnimationFrame = id => clearTimeout(id);
         const get = id => document.getElementById(id);
@@ -97,7 +107,11 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let askedToReportBusy = false;
         let pacingFrames;
         let pacingSlices = [];
+        let inputTraffic;
         Worker.prototype.postMessage = function (message, ...rest) {
+            if (inputTraffic && ['mouse', 'serial', 'advance'].includes(message.command)) {
+                inputTraffic.push(message.command);
+            }
             if (pacingFrames && message.command === 'advance') {
                 pacingSlices.push(message.args.budgetNs);
                 if (message.args.video) {
@@ -446,6 +460,27 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const releaseStart = serialText().length;
         window.dispatchEvent(new Event('blur'));
         await wait(() => serialText().slice(releaseStart).includes(packet(8, 0, 0)), 'blur releases guest mouse');
+        pointer('pointerdown', 12, 13, 1);
+        await wait(() => serialText().endsWith(packet(9, 0, 0)), 'button down before pause');
+        holdNextFrame = true;
+        await wait(() => heldFrame, 'a running display frame is pending at pause');
+        get('pause').click();
+        await wait(() => get('status').textContent === 'Paused' && !get('run').disabled, 'pause with an older frame pending');
+        get('serial-input').value = 'X';
+        get('serial-send').click();
+        inputTraffic = [];
+        const deliverPausedFrame = heldFrame;
+        heldFrame = undefined;
+        await deliverPausedFrame();
+        assert(inputTraffic.length === 0, 'a stale frame cannot send mouse or serial input while paused');
+        assert(get('serial-status').textContent === 'Queued while paused', 'queued serial stays visible while paused');
+        const pausedReleaseStart = serialText().length;
+        get('run').click();
+        await wait(() => serialText().slice(pausedReleaseStart).includes(packet(8, 0, 0)),
+            'resume delivers the held mouse release');
+        assert(inputTraffic.slice(0, 3).join(',') === 'serial,mouse,advance',
+            'resume sends the saved input before the first guest slice');
+        inputTraffic = undefined;
         assert(get('save-hdd').disabled, 'no save button without an ATA disk');
         bios.set([
             0xfa, 0xba, 0xf6, 1, 0xb0, 0xa0, 0xee, 0x4a, 0x30, 0xc0, 0xee, 0x4a, 0xee,
