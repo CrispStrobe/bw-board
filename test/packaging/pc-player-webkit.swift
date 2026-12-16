@@ -6,7 +6,12 @@ final class Probe: NSObject, WKNavigationDelegate {
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         view.callAsyncJavaScript(#"""
         // A windowless WKWebView has no display refresh. Supply its frame clock.
-        window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 17);
+        let fixedFrameStep = 0;
+        let fixedFrameTime = 0;
+        window.requestAnimationFrame = callback => setTimeout(() => {
+            if (fixedFrameStep) fixedFrameTime += fixedFrameStep;
+            callback(fixedFrameStep ? fixedFrameTime : performance.now());
+        }, 17);
         window.cancelAnimationFrame = id => clearTimeout(id);
         const get = id => document.getElementById(id);
         const assert = (expected, message) => { if (!expected) throw new Error(message); };
@@ -52,7 +57,16 @@ final class Probe: NSObject, WKNavigationDelegate {
         let heldInit = false;
         let holdNextResume = false;
         let heldResume = false;
+        let pacingFrames;
+        let pacingSlices = [];
         Worker.prototype.postMessage = function (message, ...rest) {
+            if (pacingFrames && message.command === 'advance') {
+                pacingSlices.push(message.args.budgetNs);
+                if (message.args.video) {
+                    pacingFrames.push(pacingSlices);
+                    pacingSlices = [];
+                }
+            }
             if (refuseNextResume && message.command === 'resume') {
                 refuseNextResume = false;
                 this.dispatchEvent(new MessageEvent('message', {
@@ -88,6 +102,24 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('demo').click();
         await wait(() => serialText() === '386 demo ready\n' && get('status').textContent === 'Demo running',
             'built-in demo boot');
+        fixedFrameTime = performance.now();
+        fixedFrameStep = 10;
+        for (const [rate, count, slice] of [['0.5', 1, 5000000], ['1', 1, 10000000],
+            ['2', 2, 10000000], ['4', 4, 10000000]]) {
+            get('speed').value = rate;
+            pacingFrames = [];
+            pacingSlices = [];
+            await wait(() => pacingFrames.some(frame => frame.length === count && frame.every(ns => ns === slice)),
+                `speed ${rate}× delivers the expected worker frame budget`);
+        }
+        fixedFrameStep = 5000;
+        pacingFrames = [];
+        pacingSlices = [];
+        await wait(() => pacingFrames.some(frame => frame.length === 8 && frame.every(ns => ns === 10000000)),
+            'a delayed repaint is bounded to eight worker slices');
+        fixedFrameStep = 0;
+        pacingFrames = undefined;
+        get('speed').value = '1';
         const demoScreen = get('screen');
         const demoPixels = demoScreen.getContext('2d').getImageData(0, 0, 200, 16).data;
         assert(demoPixels.some((byte, index) => index % 4 !== 3 && byte > 0), 'demo wrote CGA text');
@@ -525,7 +557,7 @@ let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 650), configu
 let probe = Probe()
 view.navigationDelegate = probe
 view.load(URLRequest(url: url))
-DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
     view.evaluateJavaScript("[window.probeStage, JSON.stringify(document.getElementById('serial')?.textContent)].join(' / ')") { details, _ in
         fputs("Browser player probe timed out: \(details ?? "no page")\n", stderr)
         exit(1)

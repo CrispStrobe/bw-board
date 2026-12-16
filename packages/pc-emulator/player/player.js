@@ -2,7 +2,7 @@
 import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
-import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
+import {createI80386WorkerSession, i80386PacedFrameBudget, I80386_MAX_FRAME_NS} from '../src/i80386-worker-session.js';
 import {maxPcTextLength, pcKeyBytes, pcKeyTap, pcTextBytes} from './keyboard.js';
 import {createPcPointer} from './pointer.js';
 
@@ -11,6 +11,7 @@ const form = element('media');
 const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
+const speed = element('speed');
 const serialPanel = element('serial-panel');
 const discardFloppyWrites = element('discard-floppy-writes');
 const discardAtaWrites = element('discard-hdd-writes');
@@ -58,6 +59,7 @@ function controls() {
     const booting = Boolean(pendingBoot);
     const busy = booting || !owner?.session || owner.busy;
     const running = owner?.session?.state().intent === 'running';
+    if (owner && !running) owner.lastFrameAt = null;
     element('boot').disabled = Boolean(booting || owner?.busy);
     element('media-fields').disabled = element('boot').disabled;
     element('demo').disabled = element('boot').disabled;
@@ -150,7 +152,8 @@ function releaseAll(active) {
 function schedule(active) {
     if (owner !== active || active.raf !== null || active.busy ||
         active.session.state().intent !== 'running') return;
-    active.raf = requestAnimationFrame(async () => {
+    active.lastFrameAt ??= performance.now();
+    active.raf = requestAnimationFrame(async time => {
         try {
             if (owner !== active || active.busy) return;
             flushReleases(active);
@@ -162,7 +165,12 @@ function schedule(active) {
             if (owner === active && !active.busy && active.session.inputCapabilities.mouse) {
                 await active.pointer.flush(active.session.sendMouse);
             }
-            if (owner === active && !active.busy) await active.session.pump(undefined, {registers: false});
+            if (owner === active && !active.busy) {
+                const elapsedMs = time - (active.lastFrameAt ?? time);
+                active.lastFrameAt = time;
+                const budget = i80386PacedFrameBudget(elapsedMs, Number(speed.value));
+                await active.session.pump(budget, {registers: false});
+            }
         } catch (failure) {
             if (owner === active) {
                 active.serialInput = null;
@@ -287,7 +295,7 @@ async function boot(demo = false) {
     const bootOrder = vgaProfile ? element('boot-order').value : undefined;
     const active = {
         controller: new AbortController(), demo, busy: false, held: new Set(), releases: [],
-        pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0,
+        pointer: createPcPointer(), serial: '', raf: null, lastFrameAt: null, floppyRevision: 0, savedFloppyRevision: 0,
         ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
     };
     const attempt = {guest: active, wasRunning, rollingBack: false};
@@ -323,7 +331,9 @@ async function boot(demo = false) {
         active.floppy = files.floppy ? {name: files.floppy.name, writeProtected} : null;
         active.hdd = Boolean(media.hdd);
         active.ataGeometry = ataGeometry;
-        active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
+        active.session = createI80386WorkerSession(pc, {
+            onUpdate: state => update(active, state), maxFrameNs: I80386_MAX_FRAME_NS
+        });
         initial = await active.session.resume();
         if (!isCurrentBoot()) return;
         if (!initial) throw new Error('The new PC closed while starting.');

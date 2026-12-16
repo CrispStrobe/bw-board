@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
+import {createI80386WorkerSession, i80386PacedFrameBudget, I80386_MAX_FRAME_NS} from '../src/i80386-worker-session.js';
 
 function gate() {
     let resolve, reject;
@@ -56,13 +56,38 @@ test('one frame request splits execution, retries the refused input suffix, and 
     assert.equal(session.state().pendingInputs, 0);
 });
 
-test('pause during an advance stops further slices and still publishes already emitted bytes', async () => {
+test('elapsed-time pacing agrees across refresh rates and bounds delayed frames', () => {
+    for (const rate of [0.5, 1, 2, 4]) {
+        for (const hz of [60, 120]) {
+            const total = hz * i80386PacedFrameBudget(1000 / hz, rate);
+            assert.ok(Math.abs(total - rate * 1e9) <= hz / 2, `${rate}× at ${hz} Hz`);
+        }
+    }
+    assert.equal(i80386PacedFrameBudget(60_000, 1), 32_000_000);
+    assert.equal(i80386PacedFrameBudget(60_000, 4), I80386_MAX_FRAME_NS);
+});
+
+test('an accelerated frame uses bounded slices and one display snapshot', async () => {
     const pc = fakeWorker();
-    const session = createI80386WorkerSession(pc);
+    const seen = [];
+    const session = createI80386WorkerSession(pc, {maxFrameNs: I80386_MAX_FRAME_NS, onUpdate: update => seen.push(update)});
+    await session.resume();
+    await session.pump(I80386_MAX_FRAME_NS);
+    const slices = pc.calls.slice(1);
+    assert.equal(slices.length, 8);
+    assert.ok(slices.every(([budget]) => budget === 10_000_000));
+    assert.deepEqual(slices.map(([, options]) => options.video), [...new Array(7).fill(false), true]);
+    assert.equal(seen.length, 2, 'resume plus one frame update');
+    await assert.rejects(session.pump(I80386_MAX_FRAME_NS + 1), /frame budget/);
+});
+
+test('pause during an accelerated frame stops further slices and still publishes already emitted bytes', async () => {
+    const pc = fakeWorker();
+    const session = createI80386WorkerSession(pc, {maxFrameNs: I80386_MAX_FRAME_NS});
     await session.resume();
     const entered = gate(), complete = gate();
     pc.advance = () => { entered.resolve(); return complete.promise; };
-    const pumping = session.pump(20_000_000);
+    const pumping = session.pump(I80386_MAX_FRAME_NS);
     await entered.promise;
     const paused = session.pause();
     complete.resolve({status: 'running', acceptedInputs: 0, serial: Uint8Array.of(65)});

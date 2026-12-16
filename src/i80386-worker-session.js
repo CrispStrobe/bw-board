@@ -1,6 +1,15 @@
 import {I80386_SLICE_NS, I80386_INPUTS_PER_SLICE} from './i80386-worker-protocol.js';
 
 const FRAME_NS = Math.round(1e9 / 60);
+const DEFAULT_MAX_FRAME_NS = 2 * I80386_SLICE_NS;
+export const I80386_MAX_FRAME_NS = 8 * I80386_SLICE_NS;
+
+// A delayed repaint gets one bounded burst, so background time never
+// turns into a backlog of simulated instructions when the player returns.
+export function i80386PacedFrameBudget(elapsedMs, rate) {
+    const elapsedNs = Math.round(Math.min(elapsedMs, 32) * rate * 1_000_000);
+    return Math.max(1, Math.min(I80386_MAX_FRAME_NS, elapsedNs));
+}
 const INPUT_CAPACITY = 256;
 const SERIAL_CAPACITY = 8192;
 const isKeyByte = byte => Number.isInteger(byte) && byte >= 0 && byte <= 255;
@@ -9,7 +18,10 @@ const isKeyByte = byte => Number.isInteger(byte) && byte >= 0 && byte <= 255;
  * Drive a functional PC worker on a host's frame clock. Owns the client until
  * close(), with at most one frame outstanding. All controls run between slices.
  */
-export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
+export function createI80386WorkerSession(pc, {onUpdate = () => {}, maxFrameNs = DEFAULT_MAX_FRAME_NS} = {}) {
+    if (!Number.isSafeInteger(maxFrameNs) || maxFrameNs < 1 || maxFrameNs > I80386_MAX_FRAME_NS) {
+        throw new RangeError(`386 worker frame ceiling must be 1–${I80386_MAX_FRAME_NS} ns`);
+    }
     let intent = 'stopped', epoch = 0, closed = false, inFlight = null;
     let tail = Promise.resolve();
     let resetEpoch = 0, dropped = 0, serial = [], frame;
@@ -75,9 +87,9 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         });
     }
 
-    function pump(budgetNs = FRAME_NS, {video = true, registers = true} = {}) {
-        if (!Number.isSafeInteger(budgetNs) || budgetNs < 1 || budgetNs > 2 * I80386_SLICE_NS) {
-            return Promise.reject(new RangeError('386 worker frame budget must be 1–20000000 ns'));
+    function pump(budgetNs = Math.min(FRAME_NS, maxFrameNs), {video = true, registers = true} = {}) {
+        if (!Number.isSafeInteger(budgetNs) || budgetNs < 1 || budgetNs > maxFrameNs) {
+            return Promise.reject(new RangeError(`386 worker frame budget must be 1–${maxFrameNs} ns`));
         }
         if (closed || intent !== 'running') return Promise.resolve(null);
         if (inFlight) return inFlight;
