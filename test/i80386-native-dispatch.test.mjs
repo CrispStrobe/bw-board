@@ -116,6 +116,40 @@ test('dispatcher attaches shared RAM and counts native guest steps', async () =>
   assert.throws(() => dispatcher.run(0), RangeError);
 });
 
+test('concurrent native dispatchers share the RAM attached to the machine', async () => {
+  const fast = fixture(), slow = fixture();
+  const [first, second] = await Promise.all([
+    createI80386NativeDispatcher(fast),
+    createI80386NativeDispatcher(fast),
+  ]);
+  assert.equal(first.ramBridge, second.ramBridge);
+  assert.equal(second.ramBridge.memory.buffer, fast.mem.buffer);
+  for (const dispatcher of [first, second]) {
+    assert.equal(dispatcher.run(6), 6);
+    for (let step = 0; step < 6; step++) slow.step();
+    assert.deepEqual(state(fast), state(slow));
+  }
+});
+
+test('one adapter shares concurrent WASM startup and can retry a refused startup', async () => {
+  const adapter = createI80386Adapter();
+  const refused = await Promise.allSettled([
+    adapter.enableNativeBlocks({blockInstructions: 0}),
+    adapter.enableNativeBlocks(),
+  ]);
+  for (const result of refused) {
+    assert.equal(result.status, 'rejected');
+    assert.match(result.reason.message, /invalid native dispatcher cache or block budget/);
+  }
+  assert.equal(adapter.nativeDispatcher, null);
+  const [first, second] = await Promise.all([
+    adapter.enableNativeBlocks(),
+    adapter.enableNativeBlocks(),
+  ]);
+  assert.equal(first, second);
+  assert.equal(first, adapter.nativeDispatcher);
+});
+
 test('native debug slices spend the resume exemption before a breakpoint is installed', async () => {
   const fast = fixture(), slow = fixture();
   const nativeDispatcher = await createI80386NativeDispatcher(fast);
@@ -406,6 +440,80 @@ for (const [description, oldCode] of [
     assert.ok(dispatcher.stats.instructions > 0, 'replacement code becomes native at the original address');
   });
 }
+
+for (const primeRemap of [false, true]) {
+  test(`a warm decode miss retries a remap with ${primeRemap ? 'warm' : 'cold'} translation`, async () => {
+    const fast = fixture(), slow = fixture();
+    const replacement = fast.mem.slice(PHYSICAL, PHYSICAL + 10);
+    for (const machine of [fast, slow]) {
+      machine._write386(PHYSICAL, 0x40); // Unsupported INC EAX.
+      machine.mem.set(replacement, 0x130000);
+    }
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    assert.equal(dispatcher.run(3), 1);
+    slow.step();
+    assert.equal(dispatcher.stats.instructions, 0);
+
+    const generation = fast.cpu._translationGeneration;
+    const directory = fast.cpu.cr3;
+    for (const machine of [fast, slow]) {
+      // The old physical code page stays untouched. Only its PTE changes.
+      for (let i = 0; i < 4; i++) machine._write386(0x4480 + i, 0x130007 >>> (8 * i) & 255);
+      machine.cpu.eip = CODE;
+      if (primeRemap) machine.cpu._translate(CODE);
+    }
+    assert.equal(fast.cpu.cr3, directory);
+    assert.ok(fast.cpu._translationGeneration > generation);
+    assert.equal(fast.mem[PHYSICAL], 0x40);
+    if (!primeRemap) {
+      assert.equal(dispatcher.run(1), 1);
+      slow.step();
+      // The interpreter filled the replacement translation while retiring
+      // MOV. Revisit the original loop head through its conditional branch.
+      assert.equal(dispatcher.run(2), 2);
+      slow.step();
+      slow.step();
+      assert.equal(fast.cpu.eip, CODE);
+    }
+    const nativeBefore = dispatcher.stats.instructions;
+    assert.equal(dispatcher.run(6), 6);
+    assert.equal(dispatcher.stats.instructions - nativeBefore, 6);
+    for (let i = 0; i < 6; i++) slow.step();
+    assert.deepEqual(state(fast), state(slow));
+  });
+}
+
+test('CPU reset drops the previous boot’s cached native misses', async () => {
+  const fast = fixture(), slow = fixture();
+  for (const machine of [fast, slow]) {
+    machine.mem.set(machine.mem.slice(PHYSICAL, PHYSICAL + 10), 0x130000);
+    machine._write386(PHYSICAL, 0x40); // Unsupported INC EAX.
+  }
+  const dispatcher = await createI80386NativeDispatcher(fast);
+  assert.equal(dispatcher.run(3), 1);
+  slow.step();
+  assert.equal(dispatcher.stats.instructions, 0);
+
+  for (const machine of [fast, slow]) {
+    const {cpu} = machine;
+    const csCache = {...cpu.segmentCaches[1]};
+    cpu.reset();
+    // Model the next boot reusing the selector, CR3 and linear address
+    // while mapping a new physical code page.
+    for (let i = 0; i < 4; i++) machine._write386(0x4480 + i, 0x130007 >>> (8 * i) & 255);
+    cpu.segmentCaches[1] = csCache;
+    cpu.cr0 = 0x80000001;
+    cpu.cr3 = 0x1000;
+    cpu.eip = CODE;
+    cpu._translate(CODE);
+    machine._chipDebt = 0;
+    machine._chipDeadline = 1000;
+  }
+  assert.equal(dispatcher.run(6), 6);
+  assert.equal(dispatcher.stats.instructions, 6);
+  for (let i = 0; i < 6; i++) slow.step();
+  assert.deepEqual(state(fast), state(slow));
+});
 
 test('native REP MOVSD invalidates misses on the destination code page', async () => {
   const fast = fixture(), slow = fixture();

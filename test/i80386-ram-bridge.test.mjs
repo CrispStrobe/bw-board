@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {copyFile, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {createI80386RamBridge} from '../src/experimental/i80386-ram-bridge.js';
 import {ExperimentalI80386ATMachine,
   PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP} from '../src/experimental/i80386-at-machine.js';
@@ -38,3 +42,25 @@ test('shared RAM leaves A20 alias and APIC device decode with the board', async 
   assert.equal(machine._read386(0xfee00020), 0x78);
   assert.equal(machine._read386(0xfee00021), 0x56);
 });
+
+for (const [asset, create] of [
+  ['i80386-ram-bridge', 'createI80386RamBridge'],
+  ['i80386-block-spike', 'createI80386BlockSpike'],
+]) {
+  test(asset + ' can retry compiling a repaired bundled asset', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'i80386-wasm-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    await mkdir(join(dir, 'src', 'experimental'), {recursive: true});
+    await mkdir(join(dir, 'wasm'));
+    const modulePath = join(dir, 'src', 'experimental', asset + '.mjs');
+    const wasmPath = join(dir, 'wasm', asset + '.wasm');
+    const wasmSource = new URL('../wasm/' + asset + '.wasm', import.meta.url);
+    await copyFile(new URL('../src/experimental/' + asset + '.js', import.meta.url), modulePath);
+    await writeFile(wasmPath, new Uint8Array([0, 1, 2, 3]));
+    const exports = await import(pathToFileURL(modulePath));
+    await assert.rejects(exports[create](), WebAssembly.CompileError);
+    await copyFile(wasmSource, wasmPath);
+    const recovered = await exports[create]();
+    assert.ok(recovered.memory instanceof WebAssembly.Memory);
+  });
+}

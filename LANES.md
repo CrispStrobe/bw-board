@@ -140,11 +140,16 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
-## Portable 386 native remap and initialization — ACTIVE, 2026-12-16
+## Portable 386 native remap and initialization — DONE, 2026-12-16
 
 Owner: Codex. Base: `9df4f71`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-remap.ud8WU3/board`.
 Scope: functional 386 WASM cache behavior after mapping changes and
 concurrent native initialization, related tests, package and operator notes.
+Verification: 143 focused Node checks on the final implementation and
+eight offline installed-package checks passed. The remap tests cover cold
+and warm replacements and a new boot at the previous linear address.
+Startup checks cover simultaneous requests and retries after a refused
+configuration or repaired WASM binary. Hosted CI was skipped.
 
 ## Portable 386 native decode retry — DONE, 2026-12-16
 

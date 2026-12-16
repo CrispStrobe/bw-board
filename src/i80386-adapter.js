@@ -199,6 +199,7 @@ export function createI80386Adapter(opts = {}) {
   let board = null;
   let unloggedBoardInputs = false;
   let nativeDispatcher = null;
+  let nativeInitialization = null;
   const stats = { pinChangeCount: 0, advanceToCount: 0 };
   function attachBoard(next) {
     board = next || { advanceTo() {}, setPin() {}, readPin() { return 0; } };
@@ -253,9 +254,13 @@ export function createI80386Adapter(opts = {}) {
     captureAtaMaster() { return captureI80386AtaMaster(machine); },
     async enableNativeBlocks(options = {}) {
       if (nativeDispatcher) return nativeDispatcher;
-      const { createI80386NativeDispatcher } = await import('./experimental/i80386-native-dispatch.js');
-      nativeDispatcher = await createI80386NativeDispatcher(machine, options);
-      return nativeDispatcher;
+      nativeInitialization ??= import('./experimental/i80386-native-dispatch.js')
+        .then(({createI80386NativeDispatcher}) => createI80386NativeDispatcher(machine, options))
+        .then(dispatcher => {
+          nativeDispatcher = dispatcher;
+          return dispatcher;
+        }).finally(() => { nativeInitialization = null; });
+      return nativeInitialization;
     },
     runNativeBlocks(maxInstructions) {
       if (!nativeDispatcher) throw new Error('i80386 native blocks are not enabled');
