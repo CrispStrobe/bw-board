@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assembleRaw} from '../src/i8086-asm.js';
 import {GEOMETRIES, imageSize} from '../src/upd765.js';
-import {createI80386DXFloppyBootImage} from '../src/experimental/i80386dx-memory-board.js';
+import {createI80386DXFloppyBIOSWriteImage, createI80386DXFloppyBootImage} from '../src/experimental/i80386dx-memory-board.js';
 
 const cli = fileURLToPath(new URL('../scripts/run-i80386dx-memory-board.mjs', import.meta.url));
 
@@ -277,4 +277,77 @@ test('raw floppy CLI requires a marker for every reply in a sequence', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Pair each input with a --serial-after=marker/);
     assert.equal(result.stdout, '');
+});
+
+test('raw floppy CLI saves guest writes to a separate image', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved disk.img');
+    const {floppyImage} = createI80386DXFloppyBIOSWriteImage();
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(floppyImage);
+    const {status, report} = runImage(context, disk => disk.set(raw), '--phase-budget=32000', `--save-floppy=${path}`);
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'guest-halt');
+    assert.equal(report.savedFloppy, path);
+    assert.equal(report.floppy.writeProtected, false);
+    assert.equal(report.postByte, 0xd6);
+    const expected = Buffer.from(raw);
+    expected.set([0xd6, 0x6b, 0x34, 0x21], 512);
+    expected.set([0xfe, 0xdc, 0xba, 0x98], 1020);
+    assert.deepEqual(readFileSync(path), expected);
+    assert.deepEqual(readdirSync(directory), ['saved disk.img']);
+});
+
+test('raw floppy CLI does not publish an image after an exhausted phase budget', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved.img');
+    const {status, report} = runImage(context, () => {}, '--phase-budget=5', `--save-floppy=${path}`);
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.savedFloppy, undefined);
+    assert.equal(existsSync(path), false);
+});
+
+test('raw floppy CLI refuses to replace the input image even when it is also the save path', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'boot.img');
+    const {floppyImage} = createI80386DXFloppyBootImage();
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(floppyImage);
+    writeFileSync(path, raw);
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--compiled', `--floppy-image=${path}`, `--save-floppy=${path}`
+    ], {encoding: 'utf8'});
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Could not save the raw diskette image: EEXIST/);
+    assert.equal(JSON.parse(result.stdout).savedFloppy, undefined);
+    assert.deepEqual(readFileSync(path), raw);
+    assert.deepEqual(readdirSync(directory), ['boot.img']);
+});
+
+test('raw floppy CLI can save an image at a requested serial marker while the guest is running', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-floppy-export-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'saved.img');
+    const boot = assembleRaw(`
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+    `, 0x7c00);
+    const {status, report} = runImage(context, disk => disk.set(boot), '--serial-until=K', `--save-floppy=${path}`);
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.savedFloppy, path);
+    assert.equal(report.cpu.status, 'running');
+    const saved = readFileSync(path);
+    assert.equal(saved.length, imageSize(GEOMETRIES['360k']));
+    assert.deepEqual(saved.subarray(0, boot.length), Buffer.from(boot));
 });

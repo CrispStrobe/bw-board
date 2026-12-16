@@ -1,6 +1,7 @@
 import {chsToLba, resolveGeometry} from '../src/upd765.js';
 import assert from 'node:assert/strict';
-import {readFileSync, statSync} from 'node:fs';
+import {constants, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {stdin, stdout} from 'node:process';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {
@@ -83,6 +84,8 @@ if (!process.argv.includes('--experimental')) {
     const floppyBIOSWrite = process.argv.includes('--floppy-bios-write');
     const imageOptions = process.argv.filter(arg => arg === '--floppy-image' || arg.startsWith('--floppy-image='));
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
+    const saveOptions = process.argv.filter(arg => arg === '--save-floppy' || arg.startsWith('--save-floppy='));
+    const saveFloppy = saveOptions[0]?.slice('--save-floppy='.length);
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const timing = process.argv.includes('--timing');
@@ -106,6 +109,9 @@ if (!process.argv.includes('--experimental')) {
         process.exitCode = 1;
     } else if (imageOptions.length > 1 || (imageOptions.length && !imagePath)) {
         console.error('Use --floppy-image=path to boot one raw diskette image.');
+        process.exitCode = 1;
+    } else if (saveOptions.length && (!imagePath || saveOptions.length > 1 || !saveFloppy)) {
+        console.error('Use one --save-floppy=path with --floppy-image.');
         process.exitCode = 1;
     } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
             !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget >= Number.MAX_SAFE_INTEGER)) {
@@ -139,7 +145,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil});
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy});
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -150,7 +156,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil}) {
+function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy}) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -165,7 +171,8 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
     }
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true,
-        pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry
+        pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
+        floppyWritable: saveFloppy !== undefined
     });
     board.stepPhase({reset: true});
     const initial = board.snapshot();
@@ -236,12 +243,30 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
     else if (result.cpu.status === 'halted' && !(result.cpu.eflags & 0x200)) {
         outcome = result.cpu.csBase === 0xf0000 ? 'boot-rom-halt' : 'guest-halt';
     }
-    if (outcome !== (serialUntil === undefined ? 'guest-halt' : 'serial-marker')) process.exitCode = 1;
+    const succeeded = outcome === (serialUntil === undefined ? 'guest-halt' : 'serial-marker');
+    if (!succeeded) process.exitCode = 1;
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (serialReplies.length) report.serialInputBytes = serialInputBytes;
     if (serialUntil !== undefined) report.serialMarkerReached = serialMarkerReached;
     if (rates) report.timing = rates;
+    if (succeeded && saveFloppy !== undefined) {
+        try {
+            if (result.floppy.phase === 'exec') throw new Error('floppy transfer is still in progress');
+            const staging = mkdtempSync(join(dirname(saveFloppy), '.wired-floppy-'));
+            try {
+                const image = join(staging, 'image');
+                writeFileSync(image, board.exportFloppyImage());
+                copyFileSync(image, saveFloppy, constants.COPYFILE_EXCL);
+            } finally {
+                rmSync(staging, {recursive: true, force: true});
+            }
+            report.savedFloppy = saveFloppy;
+        } catch (error) {
+            console.error(`Could not save the raw diskette image: ${error.message}`);
+            process.exitCode = 1;
+        }
+    }
     console.log(JSON.stringify(report, null, 2));
 }
 

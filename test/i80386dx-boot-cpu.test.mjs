@@ -4104,3 +4104,60 @@ for (const netBackend of ['reference', 'compiled']) {
         ]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: DOS COPY loads a split far pointer and reads allocation flags through DS`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov di,04dah
+            mov word ptr [0503h],0613h
+            mov word ptr [0505h],0100h
+            mov word ptr [0633h],0080h
+            mov bx,0001h
+            db 0c4h,75h,29h ; LES SI, [DI+29h]
+            mov ax,es
+            cmp ax,0100h
+            jne failed
+            db 0bh,5ch,20h ; OR BX, [SI+20h]
+            mov ax,bx
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x81);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 3], [0x633, 1], [0x634, 1]]);
+    });
+
+    test(`${netBackend}: DOS COPY masks a split allocation word and carries through accumulator arithmetic`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov bx,0503h
+            mov word ptr [0503h],0ffffh
+            db 81h,27h,0bfh,0bfh ; AND word [BX], BFBFh
+            mov di,2040h
+            mov ax,0040h
+            db 31h,0c7h ; XOR DI, AX
+            mov ax,di
+            cmp ax,2000h
+            jne failed
+            mov ax,0040h
+            db 09h,0f8h ; OR AX, DI
+            cmp ax,2040h
+            jne failed
+            xor ax,ax
+            stc
+            db 15h,0ffh,0ffh ; ADC AX, FFFFh
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.deepEqual([f.readRam(0x503), f.readRam(0x504)], [0xbf, 0xbf]);
+        assert.equal(f.snapshot().eax & 0xffff, 0);
+        assert.equal(f.snapshot().eflags & 0x41, 0x41);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1]]);
+    });
+}

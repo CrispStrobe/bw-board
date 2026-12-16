@@ -741,6 +741,12 @@ returns a nonzero exit status if the guest faults, halts, or exhausts
 the phase budget before the marker arrives. Markers match literal UART
 bytes, including any terminal escape sequences.
 
+Pass `--save-floppy=updated.img` together with `--floppy-image=boot.img`
+to let the guest write to a copy of the input image. The CLI saves the
+copy after a successful guest halt or serial stop, once the floppy
+transfer has finished. The output path must be new. A phase-budget
+stop or a fault leaves no saved image.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
@@ -1722,6 +1728,21 @@ wired SRAM received all 392 bytes, the shell reported the copy, and
 the disk image matched its starting bytes. The floppy DMA transferred
 31,744 bytes in total and the shell returned to `A:\>` at phase
 5,453,313 without a circuit fault.
+
+For a writable replay of `COPY FDCONFIG.SYS BWTEST.TXT`, the board
+resumed the original DOS kernel at `06B3:4E10`, before it allocated
+clusters for the empty destination. After 487,425 phases it returned
+to the prompt without a fault. Reading the exported image's directory
+and FAT12 chain recovered all 392 bytes of the source file from
+`BWTEST.TXT`. Both FAT copies matched.
+
+A replay from the captured FreeDOS prompt then ran the whole copy
+and sent `TYPE BWTEST.TXT` at the next prompt. FreeCOM printed the
+392-byte file verbatim and returned to the prompt again at phase
+8,858,625. The final image matched the image saved after COPY.
+Only sectors 1, 10, 19, and 33 differed from the original floppy.
+They hold the two FAT updates, the directory entry, and the copied
+file data.
 
 ## Wired floppy completion while the timer is running
 
