@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {request} from 'node:http';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
@@ -19,12 +21,15 @@ bios.set([
 test('the installed package contains only the reviewed runtime and notices', () => {
     assert.equal(typeof createI80386Worker, 'function');
     assert.deepEqual(readdirSync(packageRoot).sort(), [
-        'LICENSE', 'NOTICE.md', 'README.md', 'index.d.ts', 'node.d.ts', 'package.json', 'player', 'scripts', 'src', 'wasm'
+        'LICENSE', 'NOTICE.md', 'README.md', 'browser-assets.json', 'index.d.ts', 'node.d.ts', 'package.json',
+        'pc-serve.mjs', 'player', 'scripts', 'src', 'wasm'
     ]);
     const manifest = JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
     assert.equal(manifest.dependencies, undefined);
-    const bin = process.platform === 'win32' ? 'bw-pc-run.cmd' : 'bw-pc-run';
-    assert.ok(existsSync(resolve('node_modules/.bin', bin)));
+    for (const command of ['bw-pc-run', 'bw-pc-serve']) {
+        const bin = process.platform === 'win32' ? command + '.cmd' : command;
+        assert.ok(existsSync(resolve('node_modules/.bin', bin)));
+    }
 });
 
 test('the installed CLI and Node API give the same UART and CPU result', async t => {
@@ -118,4 +123,49 @@ test('the installed demo boots without media and reports real guest I/O', async 
     const stdout = execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
         '--demo', '--guest-ms', '8', '--serial-in', '4:88'], {timeout: 20000});
     assert.equal(stdout.toString(), '386 demo ready\r\nX');
+});
+
+
+test('the installed launcher serves only browser assets and stops on request', async t => {
+    const launcher = resolve(packageRoot, 'pc-serve.mjs');
+    const child = spawn(process.execPath, [launcher], {stdio: ['ignore', 'pipe', 'inherit']});
+    const stopped = once(child, 'exit');
+    t.after(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await stopped;
+    });
+    const output = once(child.stdout, 'data', {signal: AbortSignal.timeout(15000)});
+    const [line] = await Promise.race([output, stopped.then(() => { throw new Error('launcher exited before listening'); })]);
+    const url = new URL(line.toString().trim());
+    assert.equal(url.hostname, '127.0.0.1');
+    assert.equal(url.pathname, '/player/');
+    const redirect = await fetch(new URL('/', url), {redirect: 'manual'});
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get('location'), '/player/');
+    assert.match(await (await fetch(url)).text(), /Run demo/);
+    const worker = await fetch(new URL('../src/i80386-worker-entry.js', url), {method: 'HEAD'});
+    assert.equal(worker.status, 200);
+    assert.match(worker.headers.get('content-type'), /javascript/);
+    assert.equal(await worker.text(), '');
+    const wasm = await fetch(new URL('../wasm/i80386-ram-bridge.wasm', url));
+    assert.equal(wasm.headers.get('content-type'), 'application/wasm');
+    assert.ok(WebAssembly.validate(await wasm.arrayBuffer()));
+    for (const path of ['/package.json', '/scripts/pc-run.mjs', '/player/', '/not-installed.img']) {
+        const method = path === '/player/' ? 'POST' : 'GET';
+        assert.equal((await fetch(new URL(path, url), {method})).status, method === 'POST' ? 405 : 404);
+    }
+    const foreignHost = await new Promise((resolve, reject) => {
+        const req = request(url, {headers: {Host: 'foreign.invalid'}}, response => {
+            response.resume();
+            resolve(response.statusCode);
+        });
+        req.on('error', reject);
+        req.end();
+    });
+    assert.equal(foreignHost, 403);
+    child.kill('SIGTERM');
+    const [code, signal] = await stopped;
+    // Windows terminates a child directly instead of delivering a catchable SIGTERM.
+    if (process.platform !== 'win32') assert.deepEqual([code, signal], [0, null]);
+    await assert.rejects(fetch(url));
 });

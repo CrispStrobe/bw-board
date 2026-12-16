@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.8.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.9.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -24,10 +24,10 @@ npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report
 From the project containing the installed package:
 
 ```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory node_modules/@crispstrobe/pc-emulator
+npm exec --offline -- bw-pc-serve
 ```
 
-Open `http://127.0.0.1:8000/player/` and select **Run demo** for an offline
+Open the printed loopback URL and select **Run demo** for an offline
 AT/CGA guest that displays keyboard scan codes and echoes COM1 input. Reset
 restarts the same demo. The CLI equivalent is `bw-pc-run --demo`.
 
@@ -50,7 +50,8 @@ boot start with an empty input queue. In the VGA profile, move or click over
 the display to send relative PS/2 mouse input after the guest enables it.
 
 On macOS, run the installed browser player probe from the bw-board checkout
-while the installed package is being served:
+while the installed package is being served. Pass `--port 8000` to choose
+the port in this example:
 
 ```sh
 swift test/packaging/pc-player-webkit.swift http://127.0.0.1:8000/player/
@@ -85,6 +86,6 @@ with module Worker support can use the package's root export. Preserve the
 relative `src` and `wasm` directories when serving the files. Both entry
 points use the same commands and result types.
 
-Version 0.8 qualifies the functional 386 interface. The package supplies no
+Version 0.9 qualifies the functional 386 interface. The package supplies no
 guest media. See the [headless runner guide](https://github.com/CrispStrobe/bw-board/blob/master/docs/PORTABLE-386-PC-RUNNER.md)
 for CLI input timing, display and floppy capture.
