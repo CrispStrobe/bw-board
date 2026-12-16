@@ -3,14 +3,16 @@
 import {constants} from 'node:fs';
 import {open, writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
+import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {I80386_SLICE_NS} from '../src/i80386-worker-protocol.js';
 import {createNodeI80386Worker} from './lib/i80386-worker-node.mjs';
 
-const help = `Usage: bw-pc-run --bios FILE [options]
+const help = `Usage: bw-pc-run (--bios FILE | --demo) [options]
 
-Media (local files)
+Media
+  --demo                     Boot the built-in AT/CGA demo
   --profile at|freedos-vga    Functional 386 profile (default at)
   --vga-rom FILE             VGA option ROM for freedos-vga
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
@@ -36,7 +38,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
     'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout'].map(name => [name, {type: 'string'}]));
-const options = {...valueOptions, help: {type: 'boolean', short: 'h'},
+const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
     key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
 function duration(value, name, maximum) {
@@ -99,7 +101,11 @@ async function emitSerial(update) {
 }
 
 async function run(values) {
-    if (!values.bios) throw new Error('--bios is required');
+    if (!values.bios && !values.demo) throw new Error('--bios or --demo is required');
+    if (values.demo && (Object.keys(mediaLimits).some(slot => values[slot] !== undefined) ||
+        (values.profile !== undefined && values.profile !== 'at'))) {
+        throw new Error('--demo uses its built-in AT/CGA ROM and accepts no local media');
+    }
     const profile = values.profile ?? 'at';
     if (profile !== 'at' && profile !== 'freedos-vga') throw new Error('--profile must be at or freedos-vga');
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
@@ -112,7 +118,7 @@ async function run(values) {
         ...schedule(values.key ?? [], 'Keyboard', guestMs),
         ...schedule(values['serial-in'] ?? [], 'Serial', guestMs)
     ].sort((a, b) => a.at - b.at);
-    const media = {};
+    const media = values.demo ? {bios: createI80386DemoRom()} : {};
     for (const [slot, limit] of Object.entries(mediaLimits)) {
         if (values[slot] !== undefined) media[slot] = await readMedia(values[slot], limit);
     }

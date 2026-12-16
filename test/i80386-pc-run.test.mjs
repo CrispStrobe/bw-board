@@ -113,3 +113,12 @@ test('headless 386 reopens a raw ATA copy with the same explicit layout', async 
         assert.deepEqual(await readFile(path(output)), disk);
     }
 });
+
+test('the built-in demo refuses conflicting local firmware or display profiles', () => {
+    for (const conflict of [['--bios', 'local.bin'], ['--profile', 'freedos-vga'], ['--floppy', 'disk.img']]) {
+        const result = run(['--demo', ...conflict]);
+        assert.ifError(result.error);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr.toString(), /built-in AT\/CGA ROM/);
+    }
+});

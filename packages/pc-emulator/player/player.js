@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {parseAtaLayout} from '../src/i80386-ata-layout.js';
+import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {pcKeyBytes} from './keyboard.js';
@@ -28,6 +29,7 @@ function controls() {
     const running = owner?.session?.state().intent === 'running';
     element('boot').disabled = Boolean(booting || owner?.busy);
     element('media-fields').disabled = element('boot').disabled;
+    element('demo').disabled = element('boot').disabled;
     element('run').disabled = busy || running;
     element('pause').disabled = busy || !running;
     element('reset').disabled = busy;
@@ -40,8 +42,8 @@ function controls() {
     element('serial-discard').disabled = !queued;
     const serialStatus = queued ? (running ? 'Sending…' : 'Queued while paused') : '';
     if (element('serial-status').textContent !== serialStatus) element('serial-status').textContent = serialStatus;
-    const state = booting ? 'Starting…' : running ? 'Running' : owner ? 'Paused' :
-        startedOnce ? 'Ready to boot' : 'Choose a BIOS ROM';
+    const state = booting ? 'Starting…' : running ? (owner.demo ? 'Demo running' : 'Running') : owner ? 'Paused' :
+        startedOnce ? 'Ready to boot' : 'Choose a BIOS ROM or run the demo';
     if (element('status').textContent !== state) element('status').textContent = state;
 }
 
@@ -133,11 +135,10 @@ async function readMedia() {
     return media;
 }
 
-form.addEventListener('submit', async event => {
-    event.preventDefault();
+async function boot(demo = false) {
     if (element('boot').disabled) return;
     close();
-    const active = {controller: new AbortController(), busy: false, held: new Set(), releases: [], pointer: createPcPointer(), serial: '', raf: null};
+    const active = {controller: new AbortController(), demo, busy: false, held: new Set(), releases: [], pointer: createPcPointer(), serial: '', raf: null};
     owner = active;
     startedOnce = true;
     serialPanel.open = false;
@@ -147,12 +148,12 @@ form.addEventListener('submit', async event => {
     error();
     controls();
     try {
-        const media = await readMedia();
+        const media = demo ? {bios: createI80386DemoRom()} : await readMedia();
         if (owner !== active) return;
         const layout = element('ata-layout').value.trim();
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
         const pc = await createI80386Worker({
-            profile: profile.value === 'at' ? undefined : 'freedos-vga', media, ataGeometry
+            profile: demo || profile.value === 'at' ? undefined : 'freedos-vga', media, ataGeometry
         }, {signal: active.controller.signal});
         if (owner !== active) {
             pc.close();
@@ -172,7 +173,13 @@ form.addEventListener('submit', async event => {
     } finally {
         controls();
     }
+}
+
+form.addEventListener('submit', event => {
+    event.preventDefault();
+    void boot();
 });
+element('demo').addEventListener('click', () => void boot(true));
 
 function configureProfile() {
     const show = profile.value === 'freedos-vga';
