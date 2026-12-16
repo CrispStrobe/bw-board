@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {floppyWriteRom} from './fixtures/i80386-floppy-write-rom.mjs';
 
 const cli = fileURLToPath(new URL('../scripts/pc-run.mjs', import.meta.url));
 const run = args => spawnSync(process.execPath, [cli, ...args], {timeout: 20000});
@@ -82,6 +83,25 @@ test('headless 386 rejects out-of-window input, floppy capture without a disk an
         assert.equal(result.stdout.length, 0);
         assert.match(result.stderr.toString(), expected);
     }
+});
+
+test('headless floppy write protection reaches the guest and keeps exported bytes intact', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-protect-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const path = name => join(dir, name);
+    const floppy = Buffer.alloc(368640, 0xcc);
+    await writeFile(path('bios.bin'), floppyWriteRom());
+    await writeFile(path('floppy.img'), floppy);
+    const base = ['--bios', path('bios.bin'), '--guest-ms', '10'];
+    const missing = run([...base, '--floppy-read-only']);
+    assert.ifError(missing.error);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr.toString(), /--floppy-read-only requires --floppy/);
+    const result = run([...base, '--floppy', path('floppy.img'), '--floppy-read-only', '--save-floppy', path('out.img')]);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), '2', 'guest observed the not-writable result');
+    assert.deepEqual(await readFile(path('out.img')), floppy);
 });
 
 test('headless 386 reopens a raw ATA copy with the same explicit layout', async t => {

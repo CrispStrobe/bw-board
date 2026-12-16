@@ -12,6 +12,7 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
+const swapFloppyProtect = element('swap-floppy-protect');
 const swapFloppyFile = element('swap-floppy-file');
 const typingInput = element('typing-input');
 typingInput.maxLength = maxPcTextLength;
@@ -38,9 +39,13 @@ function controls() {
     element('reset').disabled = busy;
     element('floppy-panel').hidden = !owner?.session;
     swapFloppyFile.disabled = busy;
+    swapFloppyProtect.disabled = busy;
     element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
     element('eject-floppy').disabled = busy || !owner?.floppy;
-    const floppyStatus = owner?.floppy ? `Mounted ${owner.floppy}` : 'Drive A: empty';
+    const floppy = owner?.floppy;
+    const floppyStatus = floppy
+        ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}`
+        : 'Drive A: empty';
     if (element('floppy-status').textContent !== floppyStatus) element('floppy-status').textContent = floppyStatus;
     element('save').disabled = busy || !owner?.floppy;
     element('save-hdd').disabled = busy || !owner?.hdd;
@@ -127,6 +132,7 @@ function close() {
     const previous = owner;
     owner = undefined;
     swapFloppyFile.value = '';
+    swapFloppyProtect.checked = false;
     element('floppy-panel').open = false;
     if (!previous) return;
     if (previous.raf !== null) cancelAnimationFrame(previous.raf);
@@ -171,17 +177,20 @@ async function boot(demo = false) {
         if (owner !== active) return;
         const layout = element('ata-layout').value.trim();
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
+        const writeProtected = Boolean(media.floppy && element('boot-floppy-protect').checked);
         const vgaProfile = !demo && profile.value === 'freedos-vga';
         const pc = await createI80386Worker({
             profile: vgaProfile ? 'freedos-vga' : undefined,
             bootOrder: vgaProfile ? element('boot-order').value : undefined,
-            media, ataGeometry
+            media, ataGeometry, floppyWriteProtected: writeProtected
         }, {signal: active.controller.signal});
         if (owner !== active) {
             pc.close();
             return;
         }
-        active.floppy = media.floppy ? form.elements.namedItem('floppy').files[0]?.name ?? 'floppy image' : null;
+        active.floppy = media.floppy
+            ? {name: form.elements.namedItem('floppy').files[0]?.name ?? 'floppy image', writeProtected}
+            : null;
         active.hdd = Boolean(media.hdd);
         active.ataGeometry = ataGeometry;
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
@@ -276,7 +285,7 @@ async function saveDisk(active, capture, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function changeFloppy(active, file) {
+async function changeFloppy(active, file, writeProtected = false) {
     const bytes = file && await readImage(file, mediaLimits.floppy);
     if (owner !== active) return;
     const {session} = active;
@@ -286,11 +295,14 @@ async function changeFloppy(active, file) {
     await session.pause();
     try {
         if (owner !== active) return;
-        if (bytes) await session.replaceFloppy(bytes);
+        if (bytes) await session.replaceFloppy(bytes, {writeProtected});
         else await session.ejectFloppy();
         if (owner !== active) return;
-        active.floppy = file?.name ?? null;
-        if (file) swapFloppyFile.value = '';
+        active.floppy = file ? {name: file.name, writeProtected} : null;
+        if (file) {
+            swapFloppyFile.value = '';
+            swapFloppyProtect.checked = false;
+        }
     } finally {
         if (owner === active && wasRunning) await session.resume();
     }
@@ -299,7 +311,7 @@ async function changeFloppy(active, file) {
 swapFloppyFile.addEventListener('change', controls);
 action('mount-floppy', active => {
     const file = swapFloppyFile.files[0];
-    if (file) return changeFloppy(active, file);
+    if (file) return changeFloppy(active, file, swapFloppyProtect.checked);
 });
 action('eject-floppy', active => changeFloppy(active));
 

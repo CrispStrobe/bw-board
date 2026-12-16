@@ -1,8 +1,14 @@
-## Standalone 386 floppy write protection — ACTIVE, 2026-12-16
+## Standalone 386 floppy write protection — DONE, 2026-12-16
 
 Owner: Codex. Base: `b40a384`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-protect.105vbD/board`.
 Scope: per-mount guest floppy write protection in the standalone 386
 Worker, browser player and CLI, with operator notes and tests.
+Verification: 99 focused Node checks and eight offline installed-package
+checks passed. The guest wrote a sector on a writable mount and received
+the FDC's not-writable result on protected mounts before and after reset.
+Removing the protection call reproduced the unwanted write. Windowless
+WebKit verified the actual boot-time drive sensor and the live mount
+controls. Hosted CI was skipped.
 
 ## Standalone 386 floppy eject and reset — DONE, 2026-12-16
 
