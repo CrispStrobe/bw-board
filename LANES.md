@@ -83,6 +83,12 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Portable 386 native execution and debugger — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `e971230`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-native.JnLuKo/board`.
+Scope: native dispatch in the functional 386 debugger loop, Worker
+verification, portable package version and operating notes.
+
 ## Standalone 386 player pacing and speed — DONE, 2026-12-16
 
 Owner: Codex. Base: `6fbc025`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-pacing.r7rD7h/board`.
