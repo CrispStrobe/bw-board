@@ -68,16 +68,20 @@ test('the same ROM and SRAM transfers reach POST through the PGA pins in both ne
     assert.equal(reference.snapshot.postWrites, 1);
 });
 
-test('disconnecting a physical ROM data pin stops the first fetch', () => {
-    const board = createI80386DXMemoryBoard({
-        enabled: true, cpuPackage: 'pga132',
-        editWires: wires => wires.filter(wire =>
-            !(wire.from === 'cpu' && wire.fromTerminal === 'H12' && wire.to === 'rom0'))
-    });
-    board.stepPhase({reset: true});
-    assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
-    assert.equal(board.snapshot().cpu.retired, 0);
-    assert.equal(board.snapshot().postWrites, 0);
+test('a disconnected physical ROM data pin stops the first fetch on both solvers', () => {
+    for (const netBackend of ['reference', 'compiled']) {
+        for (const [pin, rom] of [['H12', 'rom0'], ['M5', 'rom3']]) {
+            const board = createI80386DXMemoryBoard({
+                enabled: true, cpuPackage: 'pga132', netBackend,
+                editWires: wires => wires.filter(wire =>
+                    !(wire.from === 'cpu' && wire.fromTerminal === pin && wire.to === rom))
+            });
+            board.stepPhase({reset: true});
+            assert.throws(() => board.runPhases(32), new RegExp(`FLOATING: cpu\\.${pin.toLowerCase()}`));
+            assert.equal(board.snapshot().cpu.retired, 0);
+            assert.equal(board.snapshot().postWrites, 0);
+        }
+    }
 });
 
 test('missing supplies and CLK2, wrong power, and a requested HOLD fail at the package boundary', () => {

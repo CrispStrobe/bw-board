@@ -885,7 +885,9 @@ export function createI80386DXMemoryBoard({
         };
     };
     const driveAddress = bindBusOutput(cpuPins, ADDRESS.map(cpuTerminal));
-    const driveData = bindBusOutput(cpuPins, DATA.map(cpuTerminal));
+    const cpuDataPins = DATA.map(cpuTerminal);
+    const driveData = bindBusOutput(cpuPins, cpuDataPins);
+    const readCPUData = cpuPins?.vectorReader(cpuDataPins);
     const driveCPUControl = bindBusOutput(cpuPins, I80386DX_CONTROL_PINS.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readHLDA = hold ? bindInput('cpu', cpuTerminal('hlda')) : null;
@@ -906,6 +908,7 @@ export function createI80386DXMemoryBoard({
     const dmaBinding = compiled && dma ? circuit.bind('dma') : null;
     const driveDMAAddress = bindBusOutput(dmaBinding, ADDRESS);
     const driveDMAData = bindBusOutput(dmaBinding, DATA);
+    const readDMAData = dmaBinding?.vectorReader(DATA);
     const dmaControlPins = I80386DX_CONTROL_PINS.filter(pin => pin !== 'hlda');
     const driveDMAControl = bindBusOutput(dmaBinding, dmaControlPins);
     const dmaControlReleaseMask = (1 << dmaControlPins.length) - 1;
@@ -1290,8 +1293,8 @@ export function createI80386DXMemoryBoard({
             if (acknowledge && intaBeat !== null && circuit.require('pic', 'inta_n') !== 0) {
                 throw new CircuitFault('INTA_NOT_WIRED', 'the PIC did not receive INTA#');
             }
-            const cpuTransfer = cpu.endPhase(readCPUTerminal);
-            const completed = dmaActive ? dmaBus.endPhase(readDMA) : cpuTransfer;
+            const cpuTransfer = cpu.endPhase(readCPUTerminal, readCPUData);
+            const completed = dmaActive ? dmaBus.endPhase(readDMA, readDMAData) : cpuTransfer;
             if ((dmaActive && cpuTransfer) || Boolean(completed) !== acknowledge) {
                 throw new CircuitFault('BUS_PHASE_MISMATCH', 'controller and bus master disagree on completion');
             }

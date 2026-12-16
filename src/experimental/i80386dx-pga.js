@@ -94,9 +94,9 @@ export class I80386DXPGA {
         return packed ? {...drive, controls: pins} : pins;
     }
 
-    endPhase(read) {
+    endPhase(read, readDataWord) {
         this.#checkPins(read);
-        return this.#cpu.endPhase(signal => level(read, i80386DXPackagePin(signal)));
+        return this.#cpu.endPhase(signal => level(read, i80386DXPackagePin(signal)), readDataWord);
     }
 
     #checkPins(read) {

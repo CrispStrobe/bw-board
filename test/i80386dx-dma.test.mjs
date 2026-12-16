@@ -118,6 +118,15 @@ for (const backend of ['reference', 'compiled']) {
         }
     });
 
+    test(`${backend}: DMA still samples a disconnected high lane during a byte read`, () => {
+        const board = boot(backend, {editWires: wires => wires.filter(link =>
+            !(link.from === 'dma' && link.fromTerminal === 'd31'))});
+        assert.equal(board.runPhases(240).cpu.status, 'halted');
+        assert.equal(board.requestDMA(read(0x503, 1)), true);
+        assert.throws(() => board.runPhases(100), /FLOATING: dma\.d31/);
+        assert.equal(board.snapshot().dma.completed, 0);
+    });
+
     test(`${backend}: DMA refuses to commit when its memory-select signal is cut`, () => {
         const board = boot(backend, {editWires: wires => wires.filter(link => link.from !== 'dma' ||
             link.fromTerminal !== 'm_io')});

@@ -125,8 +125,12 @@ export class DigitalBusMemoryAdapter {
     part() { return {id: this.id, pins: [...this.model.terminals], outputs: bitPins('d', 8)}; }
     scheduledBinding(binding) {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
-        const controls=binding.watch(['vcc','gnd','oeb','web',this.select]);
+        const controlPins = ['vcc', 'gnd', 'oeb', 'web', this.select];
+        const controls = binding.watch(controlPins);
         const all=binding.watch(this.model.terminals);
+        const controlReaders = binding.pinReader &&
+            Object.fromEntries(controlPins.map(pin => [pin, binding.pinReader(pin)]));
+        const readControl = controlReaders && (pin => controlReaders[pin]());
         const packed = this.writeJournal && this.model.transactionalUpdate === this.model.update &&
             typeof this.model.previewDigital === 'function';
         const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
@@ -137,19 +141,20 @@ export class DigitalBusMemoryAdapter {
             else drivePins(byte);
         });
         let again=true;
-        return {...binding,readAddress,readData,driveData,needsUpdate:()=>{
+        return {...binding,readControl,readAddress,readData,driveData,needsUpdate:()=>{
             const controlChange=controls(),anyChange=all();
             return this.model.eventDrivenUpdate!==this.model.update || again ||
                 (this.state._cycle==='idle'?controlChange:anyChange);
         },didUpdate:changed=>{again=changed;}};
     }
     preview(read, binding) {
-        if (requireLevel(read, 'vcc') !== 1 || requireLevel(read, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
-        const oe = requireLevel(read, 'oeb');
-        const we = requireLevel(read, 'web');
+        const readControl = binding?.readControl ?? read;
+        if (requireLevel(readControl, 'vcc') !== 1 || requireLevel(readControl, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
+        const oe = requireLevel(readControl, 'oeb');
+        const we = requireLevel(readControl, 'web');
         // With both commands inactive, address/select are don't-cares. They
         // MUST be valid during an access; no floating input becomes a byte.
-        const sel = oe === 1 && we === 1 ? 1 : requireLevel(read, this.select);
+        const sel = oe === 1 && we === 1 ? 1 : requireLevel(readControl, this.select);
         const active = sel === 0;
         if(!active&&this.state._cycle==='idle')return IDLE_MEMORY_PREVIEW;
         const cycle = !active ? 'idle' : we === 0 ? 'write' : oe === 0 ? 'read' : 'idle';

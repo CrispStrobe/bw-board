@@ -1221,9 +1221,9 @@ export class I80386DXBootCPU {
         }
     }
 
-    endPhase(read) {
+    endPhase(read, readDataWord) {
         try {
-            const result = this.#bus.endPhase(read);
+            const result = this.#bus.endPhase(read, readDataWord);
             if (read('reset') === 1) this.#reset();
             if (result?.kind === 'interrupt-acknowledge') {
                 if (result.beat === 2) this.#startInterruptEntry(result.value);

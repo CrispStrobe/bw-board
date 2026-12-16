@@ -163,7 +163,7 @@ export class I80386DXBus {
             ...(data === null ? RELEASED_DATA : bitDrives(DATA, data)), ...controls};
     }
 
-    endPhase(read) {
+    endPhase(read, readDataWord) {
         if (!this.#open) throw new CircuitFault('CLOCK_ORDER', 'beginPhase required');
         this.#open = false;
         try {
@@ -192,7 +192,7 @@ export class I80386DXBus {
                 cycle.waits++;
                 return null;
             }
-            return this.#interruptBeat ? this.#acknowledgeInterrupt(read, cycle) : this.#acknowledge(read, cycle);
+            return this.#interruptBeat ? this.#acknowledgeInterrupt(read, cycle) : this.#acknowledge(read, cycle, readDataWord);
         } catch (error) {
             this.#reset();
             this.#state = 'fault';
@@ -214,14 +214,14 @@ export class I80386DXBus {
         return {kind, address, width, waits, beat, value};
     }
 
-    #acknowledge(read, cycle) {
+    #acknowledge(read, cycle, readDataWord) {
         const narrow = input(read, 'bs16_n') === 0;
         if (cycle.secondBeat && !narrow) {
             throw new CircuitFault('BUS_SIZE_MISMATCH', 'BS16# must remain asserted for the second beat');
         }
 
         // Even when logical bytes are ignored, every read pin needs a defined level.
-        const data = cycle.write ? 0 : readBits(DATA, pin => input(read, pin));
+        const data = cycle.write ? 0 : readDataWord ? readDataWord() : readBits(DATA, pin => input(read, pin));
         if (cycle.write) this.#writeHold = cycle.data;
         if (narrow && !cycle.secondBeat && cycle.lane < 2 && cycle.lane + cycle.width > 2) {
             cycle.secondBeat = true;
