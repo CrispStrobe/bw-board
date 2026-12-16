@@ -1,3 +1,9 @@
+## Standalone 386 pauses pending input frames — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `7d2a257`.
+Scope: prevent a previously scheduled display frame from dispatching
+serial or PS/2 input after pause, and verify ordering on resume.
+
 ## Standalone 386 retries mouse packets when the 8042 queue is full — DONE, 2026-12-16
 
 Owner: Codex. Base: `00ca6c7`.
