@@ -1,3 +1,10 @@
+## Wired 386DX BIOS format parameter table — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `1f89f91d`. Branch: `fix/wired-386dx-bios-format-table`.
+Scope: INT 13h AH=05h reads the guest's INT 1Eh format parameters.
+Guest tests cover the fill byte, segment and physical range validation,
+tables across a RAM boundary, and the ROM defaults.
+
 ## Wired 386DX BIOS format media selection — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `03239590`. Branch: `fix/wired-386dx-bios-format-media`.

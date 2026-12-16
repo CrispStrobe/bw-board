@@ -163,7 +163,11 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     valid_cylinder:` : ''}
         mov [053eh],al
         cmp byte ptr [0547h],4dh
-        je buffer_address
+        jne check_sector_start
+        call load_format_table
+        jnc buffer_address
+        jmp bad_function
+    check_sector_start:
         mov al,cl
         cmp al,1
         jae check_start
@@ -324,9 +328,9 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         out dx,al
         mov al,[0538h]
         out dx,al
-        mov al,${formatGap}
+        mov al,[054bh]
         out dx,al
-        mov al,${formatFill}
+        mov al,[054ch]
         out dx,al
         ${waitForFloppyIRQ('wait_data')}
 
@@ -620,6 +624,57 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         out dx,al
         in al,dx
         ret` : ''}
+
+    load_format_table:
+        push bx
+        push es
+        mov bx,[0078h]             ; INT 1Eh table offset and segment
+        mov dx,[007ah]
+        mov ax,bx
+        or ax,dx
+        jz default_format_table
+        cmp bx,0fff7h              ; Last needed byte is at table offset eight
+        ja invalid_format_table
+
+        ; Form the physical address in AX:DX before touching guest memory.
+        mov ax,dx
+        shr ax,12
+        shl dx,4
+        add dx,bx
+        adc ax,0
+        cmp ax,0fh
+        je format_table_in_rom
+        add dx,8
+        adc ax,0
+        cmp ax,${dmaPages}
+        jb read_format_table
+        jmp invalid_format_table
+    format_table_in_rom:
+        cmp dx,0fff7h
+        ja invalid_format_table
+
+    read_format_table:
+        mov ax,[007ah]
+        mov es,ax
+        cmp byte ptr es:[bx+3],2   ; The mounted image uses 512-byte sectors
+        jne invalid_format_table
+        mov al,[0538h]
+        cmp al,es:[bx+4]
+        ja invalid_format_table
+        mov ax,es:[bx+7]
+        jmp save_format_table
+    default_format_table:
+        mov ax,${(formatFill << 8) | formatGap}
+    save_format_table:
+        mov [054bh],ax             ; Format gap and fill bytes
+        clc
+        jmp done_format_table
+    invalid_format_table:
+        stc
+    done_format_table:
+        pop es
+        pop bx
+        ret
     `, WIRED_INT13_ENTRY);
 }
 

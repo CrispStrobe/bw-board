@@ -689,15 +689,19 @@ For writable drive A media, INT 13h AH=05h formats the sectors listed
 at ES:BX on the cylinder in CH and the head in DH. Set DL to zero and
 AL to the number of four-byte cylinder, head, sector and size records.
 Each record must name a sector on that track in the mounted geometry
-and use size code 2 for 512-byte sectors. DMA channel 2 sends the list
-to the controller, which fills each listed sector with 0xF6 in the
-working image. If a later record fails, sectors already formatted retain
-the fill bytes.
+and use size code 2 for 512-byte sectors. The BIOS reads the format gap
+and filler bytes from the table at INT 1Eh. The table must be readable
+through byte 8, specify size code 2, and allow at least AL sectors.
+A null vector uses the ROM defaults, including filler 0xF6. DMA
+channel 2 sends the list to the controller, which fills each listed sector
+in the working image. If a later record fails, sectors already formatted
+retain their fill bytes.
 
-A protected disk returns AH=03h, an invalid sector ID returns AH=04h,
-and an invalid DMA buffer returns AH=09h, with carry set in each case.
-The same BIOS status byte is available through AH=01h. See [Ralf Brown's
-INT 13h format entry](https://fd.lod.bz/rbil/interrup/bios/1305.html).
+An invalid table returns AH=01h, a protected disk returns AH=03h, an
+invalid sector ID returns AH=04h, and an invalid DMA buffer returns
+AH=09h, with carry set in each case. The same BIOS status byte is
+available through AH=01h. See [BIOS track formatting](https://fd.lod.bz/rbil/interrup/bios/1305.html)
+and the [diskette parameter table](https://fd.lod.bz/rbil/interrup/bios/1e.html).
 
 ## BIOS disk reset
 

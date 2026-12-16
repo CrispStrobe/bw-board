@@ -134,7 +134,7 @@ test('compiled: status queries preserve the last error until a successful comman
     assert.equal(read(board, 0x441, 1)[0], 0);
 });
 
-function formatMedia({offset = 0x600, count = 2, firstCylinder = 1} = {}) {
+function formatMedia({offset = 0x600, count = 2, firstCylinder = 1, tableSetup = '', sramBytes = 0x10000} = {}) {
     const floppyGeometry = {cylinders: 2, heads: 2, sectors: 2, bytesPerSector: 512};
     const floppyImage = new Uint8Array(8 * 512).fill(0xe5);
     floppyImage.set(assembleRaw(`
@@ -142,6 +142,7 @@ function formatMedia({offset = 0x600, count = 2, firstCylinder = 1} = {}) {
         mov word ptr [0602h],0202h
         mov word ptr [0604h],0101h
         mov word ptr [0606h],0201h
+        ${tableSetup}
         mov ax,${0x500 | count}
         mov bx,${offset}
         mov cx,01ffh
@@ -155,8 +156,8 @@ function formatMedia({offset = 0x600, count = 2, firstCylinder = 1} = {}) {
     `, 0x7c00));
     floppyImage.set([0x55, 0xaa], 510);
     return {
-        floppyImage, floppyGeometry,
-        rom: createI80386DXFloppyBootROM({int13: true, floppyGeometry})
+        floppyImage, floppyGeometry, sramBytes,
+        rom: createI80386DXFloppyBootROM({int13: true, floppyGeometry, sramBytes})
     };
 }
 
@@ -192,6 +193,90 @@ for (const {name, options, writable, status, bytes} of [
         assert.equal(result.isa8237.transferred, 512 + bytes);
         assert.equal(result.postByte, status);
         assert.equal(read(board, 0x441, 1)[0], status);
+        assert.deepEqual(board.exportFloppyImage(), media.floppyImage);
+    });
+}
+
+function formatTableVector(segment, offset) {
+    return `
+        mov word ptr [0078h],${offset}
+        mov word ptr [007ah],${segment}
+    `;
+}
+
+function formatRAMTable({size = 2, sectors = 2, fill = 0xa7} = {}) {
+    return `
+        ${formatTableVector(0x40, 0x310)}
+        mov word ptr [0713h],${(sectors << 8) | size}
+        mov word ptr [0717h],${(fill << 8) | 0x50}
+    `;
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h format uses the fill byte from a guest's INT 1Eh table`, () => {
+        const media = formatMedia({tableSetup: formatRAMTable()});
+        const board = boot(backend, media);
+        const result = board.runPhases(24000);
+        const expected = media.floppyImage.slice();
+        expected.fill(0xa7, 6 * 512);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.eflags & 1, 0);
+        assert.equal(result.postByte, 0);
+        assert.equal(result.isa8237.transferred, 520);
+        assert.deepEqual(board.exportFloppyImage(), expected);
+        assert.deepEqual([...read(board, 0x78, 4)], [0x10, 3, 0x40, 0]);
+        assert.deepEqual([...read(board, 0x717, 2)], [0x50, 0xa7]);
+    });
+}
+
+test('compiled: track formatting uses the default fill with a null INT 1Eh vector', () => {
+    const media = formatMedia({tableSetup: formatTableVector(0, 0)});
+    const board = boot('compiled', media);
+    const result = board.runPhases(24000);
+    const expected = media.floppyImage.slice();
+    expected.fill(0xf6, 6 * 512);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0);
+    assert.equal(result.cpu.eflags & 1, 0);
+    assert.deepEqual(board.exportFloppyImage(), expected);
+});
+
+test('compiled: the format table can span two mapped physical pages', () => {
+    const media = formatMedia({sramBytes: 0x20000, tableSetup: `
+        ${formatTableVector(0xfff, 0x0c)}
+        mov ax,0fffh
+        mov es,ax
+        mov word ptr es:[000fh],0202h
+        mov word ptr es:[0013h],0050h
+        xor ax,ax
+        mov es,ax
+    `});
+    const board = boot('compiled', media);
+    const result = board.runPhases(24000);
+    const expected = media.floppyImage.slice();
+    expected.fill(0, 6 * 512);
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0);
+    assert.equal(result.cpu.eflags & 1, 0);
+    assert.deepEqual(board.exportFloppyImage(), expected);
+});
+
+for (const [label, tableSetup] of [
+    ['a table with an unsupported sector size', formatRAMTable({size: 1})],
+    ['a table with too few sectors', formatRAMTable({sectors: 1})],
+    ['a table outside installed SRAM', formatTableVector(0x2000, 0)],
+    ['a table that wraps its segment offset', formatTableVector(0, 0xfffc)],
+    ['a table that crosses the ROM boundary', formatTableVector(0xfff0, 0x00f8)]
+]) {
+    test(`compiled: INT 13h format rejects ${label} before seek and DMA`, () => {
+        const media = formatMedia({tableSetup});
+        const board = boot('compiled', media);
+        const result = board.runPhases(16000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.eflags & 1, 1);
+        assert.equal(result.postByte, 1);
+        assert.equal(result.cpu.interruptCount, 1);
+        assert.equal(result.isa8237.transferred, 512);
         assert.deepEqual(board.exportFloppyImage(), media.floppyImage);
     });
 }

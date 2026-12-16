@@ -630,6 +630,9 @@ for (const netBackend of ['reference', 'compiled']) {
             mov ax,[007ah]
             cmp ax,5678h
             jne failed
+            mov [0078h],di
+            mov ax,es
+            mov [007ah],ax
 
             jmp build_ids
         failed:
