@@ -993,6 +993,19 @@ transferred 58,880 bytes through DMA and reached `12CE:0064` after
 4,200,000 bus phases. It had retired 306,637 instructions without a
 circuit fault. This run reached the phase limit inside the decompressor.
 
+A December 16 rerun on the compiled PGA board used the same original
+floppy and 640 KiB of SRAM. It reached `12CE:0034` in the decompressor
+after 4,200,000 bus phases, 58,880 DMA bytes, and 305,508 retired
+instructions. It spent 236.4 seconds wall time and 175.2 seconds host CPU
+time to reach the phase budget with no circuit fault. It had yet to
+reach a DOS prompt.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
+  --phase-budget=4200000 --progress-phases=524288 --timing
+```
+
 A longer reset-to-floppy replay on `b135c26b` ran for 12,500,000 phases.
 The loader had transferred 58,880 bytes through DMA, the kernel
 finished decompression, and the startup code at `0268:A506` had
