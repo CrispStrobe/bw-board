@@ -206,3 +206,25 @@ test('ATA Worker export refuses an active transfer and copies the completed gues
     snapshot.bytes[0] = 0xff;
     assert.equal((await pc.snapshotAtaMaster()).bytes[0], 0x42);
 });
+
+test('the functional VGA Worker exposes boot order to the guest after reset', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    // Read CMOS 3Dh through ports 70h/71h, write it to RAM, then halt.
+    bios.set([0xfa, 0xb0, 0x3d, 0xe6, 0x70, 0xe4, 0x71, 0xa2, 0x00, 0x05, 0xf4], 0x100);
+    for (const [bootOrder, expected] of [[undefined, 0x21], ['disk-first', 0x12]]) {
+        const pc = await createI80386Worker({profile: 'freedos-vga', bootOrder, media: {bios}},
+            {worker: createNodeI80386Worker()});
+        t.after(pc.close);
+        for (let boot = 0; boot < 2; boot++) {
+            await pc.resume();
+            await pc.advance(1_000_000);
+            assert.deepEqual([...await pc.readMemory(0x500, 1)], [expected]);
+            await pc.reset();
+        }
+    }
+    await assert.rejects(createI80386Worker({bootOrder: 'disk-first', media: {bios}},
+        {worker: createNodeI80386Worker()}), /requires the freedos-vga profile/);
+    await assert.rejects(createI80386Worker({profile: 'freedos-vga', bootOrder: 'usb-first', media: {bios}},
+        {worker: createNodeI80386Worker()}), /must be floppy-first or disk-first/);
+});

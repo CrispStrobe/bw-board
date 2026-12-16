@@ -39,7 +39,7 @@ function setAtaDriveGeometry(rtc, {cylinders, heads, sectors}) {
   rtc.initialCmos = [...entries];
 }
 
-function browserFreeDosVgaConfig() {
+function browserFreeDosVgaConfig(bootOrder) {
   const base = PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA;
   return {...base, a20: {...base.a20, mouse: true}, chips: base.chips.map(chip => {
     // The bundled Bochs BIOS implements INT 15h/AH=86h by counting 15 us
@@ -50,7 +50,8 @@ function browserFreeDosVgaConfig() {
     const cmos = new Uint8Array(0x40);
     for (const [index, value] of chip.initialCmos) cmos[index] = value;
     cmos[0x14] |= 4; // PS/2 auxiliary mouse in the AT equipment byte.
-    cmos[0x3d] = 0x21; // Bochs BIOS: try floppy A: before fixed disk C:.
+    // Bochs BIOS device codes: 1 = floppy, 2 = ATA. First device is the low nibble.
+    cmos[0x3d] = bootOrder === 'disk-first' ? 0x12 : 0x21;
     updateCmosChecksum(cmos);
     const initialCmos = chip.initialCmos.map(([index]) => [index, cmos[index]]);
     for (const index of [0x14, 0x2e, 0x2f, 0x3d])
@@ -164,9 +165,14 @@ export function createI80386Adapter(opts = {}) {
   if (opts.config && opts.profile) throw new Error('386 adapter accepts config or profile, not both');
   if (opts.profile && !['freedos-vga', 'xv6-4m'].includes(opts.profile))
     throw new Error(`unknown 386 adapter profile: ${opts.profile}`);
+  if (opts.bootOrder !== undefined) {
+    if (opts.profile !== 'freedos-vga') throw new Error('386 boot order requires the freedos-vga profile');
+    if (!['floppy-first', 'disk-first'].includes(opts.bootOrder))
+      throw new Error('386 boot order must be floppy-first or disk-first');
+  }
   const xv6 = opts.profile === 'xv6-4m';
   const config = opts.config ?? (xv6 ? browserXv6Config() :
-    opts.profile === 'freedos-vga' ? browserFreeDosVgaConfig() : PCAT80386_EXPERIMENTAL);
+    opts.profile === 'freedos-vga' ? browserFreeDosVgaConfig(opts.bootOrder) : PCAT80386_EXPERIMENTAL);
   const {bootDisk, filesystem, bios, vgaRom} = opts.xv6Media ?? {};
   if (xv6 && (!(bios instanceof Uint8Array) || bios.length !== 0x10000 ||
       !(vgaRom instanceof Uint8Array) || vgaRom.length !== 38400))

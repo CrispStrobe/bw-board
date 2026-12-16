@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.7.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.8.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -36,7 +36,8 @@ VGA ROM, floppy or ATA disk, then select **Boot**. Focus the display to
 type into the PC. For a raw ATA image with a non-default layout, enter its
 heads and sectors as `8x32` or `16x63`. The player calculates cylinders from
 the file size. Custom-layout downloads include the layout in the filename
-so you can enter it again on reopen. **Shift+Esc** releases keyboard focus. **Save floppy**
+so you can enter it again on reopen. In the VGA profile the **Boot order**
+selector lets the BIOS try the hard disk before the floppy while both are mounted. **Shift+Esc** releases keyboard focus. **Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
 does the same for the ATA master. After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
@@ -84,6 +85,6 @@ with module Worker support can use the package's root export. Preserve the
 relative `src` and `wasm` directories when serving the files. Both entry
 points use the same commands and result types.
 
-Version 0.7 qualifies the functional 386 interface. The package supplies no
+Version 0.8 qualifies the functional 386 interface. The package supplies no
 guest media. See the [headless runner guide](https://github.com/CrispStrobe/bw-board/blob/master/docs/PORTABLE-386-PC-RUNNER.md)
 for CLI input timing, display and floppy capture.

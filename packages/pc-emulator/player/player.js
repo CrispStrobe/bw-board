@@ -152,8 +152,11 @@ async function boot(demo = false) {
         if (owner !== active) return;
         const layout = element('ata-layout').value.trim();
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
+        const vgaProfile = !demo && profile.value === 'freedos-vga';
         const pc = await createI80386Worker({
-            profile: demo || profile.value === 'at' ? undefined : 'freedos-vga', media, ataGeometry
+            profile: vgaProfile ? 'freedos-vga' : undefined,
+            bootOrder: vgaProfile ? element('boot-order').value : undefined,
+            media, ataGeometry
         }, {signal: active.controller.signal});
         if (owner !== active) {
             pc.close();
@@ -185,6 +188,8 @@ function configureProfile() {
     const show = profile.value === 'freedos-vga';
     element('vga-slot').hidden = !show;
     form.elements.namedItem('vga-rom').disabled = !show;
+    element('boot-order-slot').hidden = !show;
+    element('boot-order').disabled = !show;
 }
 profile.addEventListener('change', configureProfile);
 form.elements.namedItem('hdd').addEventListener('change', event => {
