@@ -200,16 +200,26 @@ export class DigitalBusMemoryAdapter {
 
 export function createScheduledBusMemorySettlement(circuit, memories) {
     const bindings = memories.map(memory => memory.scheduledBinding(circuit.bind(memory.id)));
-    const pins = memories.flatMap(memory => memory.model.terminals.map(pin => [memory.id, pin]));
-    const inputsChanged = circuit.watchPins(pins);
+    const controls = [], bus = [];
+    for (const memory of memories) {
+        const controlPins = ['vcc', 'gnd', 'oeb', 'web', memory.select];
+        for (const pin of memory.model.terminals) {
+            (controlPins.includes(pin) ? controls : bus).push([memory.id, pin]);
+        }
+    }
+    const controlsChanged = circuit.watchPins(controls);
+    const busChanged = circuit.watchPins(bus);
     const models = [...new Set(memories.map(memory => memory.model))];
-    let stable = false;
+    let stable = false, active = true;
     return () => {
         circuit.settle();
-        const changed = inputsChanged();
-        if (stable && !changed && models.every(model => model.eventDrivenUpdate === model.update)) return;
+        const changedControl = controlsChanged();
+        const changedBus = busChanged();
+        if (stable && !changedControl && (!active || !changedBus) &&
+            models.every(model => model.eventDrivenUpdate === model.update)) return;
         stable = false;
         settleResolvedBusMemories(circuit, memories, 8, bindings);
+        active = memories.some(memory => memory.state._cycle !== 'idle');
         stable = true;
     };
 }

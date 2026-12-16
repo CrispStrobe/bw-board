@@ -296,6 +296,7 @@ test('a stable memory group skips polling and wakes for writes, overrides and po
     const initialPolls = polls;
     net.drive('other', {p: 1});
     settle();
+    drive({a0: 1, d1: 1});
     settle();
     assert.equal(polls, initialPolls);
 
