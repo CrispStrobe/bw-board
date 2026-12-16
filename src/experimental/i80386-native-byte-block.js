@@ -41,12 +41,40 @@ function operandOffset(cpu, {base, index, scale, disp}) {
     (index < 8 ? (cpu[REG[index]] << scale) : 0) + disp) >>> 0;
 }
 
-function watchReadAdmission(machine, cpu, ea, segment, offset) {
+function offsetFromRegisters(registers, {base, index, scale, disp}) {
+  const baseValue = registers[base];
+  const indexValue = registers[index];
+  if (baseValue === undefined || indexValue === undefined) return undefined;
+  return (baseValue + (indexValue << scale) + disp) >>> 0;
+}
+
+function offsetAfterPrefix(cpu, instructions, ea) {
+  // Project register values only. A load or an unmodelled write leaves its
+  // destination unknown, and no guest memory or flags are touched here.
+  const registers = REG.map(name => cpu[name]);
+  registers.push(0); // Address operand 8 means no register.
+  for (const instruction of instructions) {
+    const {op, src, dst, width} = instruction;
+    if (REGISTER_PRESERVING_OPS.has(op)) continue;
+    if (!REGISTER_DESTINATION_OPS.has(op)) return undefined;
+    if (width !== 32) registers[dst] = undefined;
+    else if (op === 1) registers[dst] = registers[src]; // MOV reg,reg.
+    else if (op === 11) registers[dst] = src; // MOV reg,imm32.
+    else if (op === 9) registers[dst] = offsetFromRegisters(registers, instruction); // LEA.
+    else if (op === 12 && registers[dst] !== undefined)
+      registers[dst] = (registers[dst] + src) >>> 0; // ADD reg,imm.
+    else registers[dst] = undefined;
+  }
+  return offsetFromRegisters(registers, ea);
+}
+
+function watchReadAdmission(machine, cpu, readOffset, segment, offset) {
   let page = offset >>> 12;
   let translation = cpu._translations?.[page & 511];
   let cache = cpu.segmentCaches[segment];
   return () => {
-    const currentOffset = operandOffset(cpu, ea);
+    const currentOffset = readOffset(cpu);
+    if (currentOffset === undefined) return false;
     const currentPage = currentOffset >>> 12;
     const currentTranslation = cpu._translations?.[currentPage & 511];
     const currentCache = cpu.segmentCaches[segment];
@@ -177,11 +205,16 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) 
             // packed instruction retains the original address and checks it
             // against that window after the preceding instructions execute.
             const admission = operandAtEntry(instructions, ea);
-            const offset = operandOffset(cpu, admission ?? ea);
+            const projected = admission ? operandOffset(cpu, admission) :
+              offsetAfterPrefix(cpu, instructions, ea);
+            const offset = projected ?? operandOffset(cpu, ea);
             const window=prevalidateI80386ReadWindow(machine,offset,segment);
             if (!window) {
-              if (miss && admission)
-                miss.retryRead = watchReadAdmission(machine, cpu, admission, segment, offset);
+              if (miss && projected !== undefined) {
+                const readOffset = admission ? current => operandOffset(current, admission) :
+                  current => offsetAfterPrefix(current, instructions, ea);
+                miss.retryRead = watchReadAdmission(machine, cpu, readOffset, segment, offset);
+              }
               break;
             }
             readWindows.push(window);
