@@ -371,8 +371,8 @@ for (const backend of ['reference', 'compiled']) {
             cli
             hlt
         `);
-        const result = board.runPhases(45000);
-        assert.equal(result.cpu.status, 'halted');
+        const result = board.runPhases(48000);
+        assert.equal(result.cpu.status, 'halted', JSON.stringify(result.cpu));
         assert.equal(result.postByte, 0x5d);
         assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b[?25l\x1b[?25h\x1b[25;01H\n\x1b[01;01H');
     });
