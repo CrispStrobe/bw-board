@@ -131,7 +131,8 @@ export async function createI80386NativeDispatcher(machine, {
   }
 
   function decodeEntry(cpu, key, slot, entry) {
-    let block = runner.decode(decodeInstructions);
+    const miss = {};
+    let block = runner.decode(decodeInstructions, miss);
     const codeWindow = block?.codeWindow ?? prevalidateI80386ReadWindow(machine, key, 1);
     if (block && (block.instructions.length >= 2 || isRepeatBlock(block))) {
       stats.decoded++;
@@ -150,7 +151,7 @@ export async function createI80386NativeDispatcher(machine, {
     const retryCodeTranslation = cpu._translationCacheEnabled && !codeWindow;
     const missPage = !block && codeWindow ? codeWindow.physicalPage >>> 12 : undefined;
     const next = {key, cs: cpu.cs, cr3: cpu.cr3, cr4: cpu.cr4, block, missPage,
-      retryCodeTranslation,
+      retryRead: miss.retryRead, retryCodeTranslation,
       codeTranslation: retryCodeTranslation ? cpu._translations[(key >>> 12) & 511] : null,
       translationGeneration: cpu._translationGeneration,
       codeSegment: cpu.segmentCaches[1]};
@@ -189,7 +190,8 @@ export async function createI80386NativeDispatcher(machine, {
            entry.codeTranslation !== cpu._translations?.[(key >>> 12) & 511] ||
            entry.translationGeneration !== cpu._translationGeneration ||
            entry.codeSegment !== cpu.segmentCaches[1])) || (!entry.block &&
-          cpu._repeatContext?.cs === cpu.cs && cpu._repeatContext?.eip === key)) {
+          (entry.retryRead?.() ||
+           (cpu._repeatContext?.cs === cpu.cs && cpu._repeatContext?.eip === key)))) {
       entry = decodeEntry(cpu, key, slot, entry);
     }
     if (entry.block) {

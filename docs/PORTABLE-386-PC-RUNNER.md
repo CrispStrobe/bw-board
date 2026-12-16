@@ -111,6 +111,9 @@ that replaces code in place can use the new instructions in a WASM batch
 on its next visit. Version 0.27 also retries cached decode misses when the
 guest remaps that address. Concurrent starts share the board's WASM RAM
 initialization, and a failed WASM asset read or compilation can be retried.
+Version 0.28 lets a supported load retry WASM admission after the interpreter
+fills its data translation or an operand moves to an eligible page. The
+decoder still leaves page walks and faults to the interpreter.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -145,6 +148,13 @@ was 71.4 ms before the cache fix and 9.6 ms after it. An unpatched
 interpreter-only control under the WASM dispatcher measured 148 ms
 and 158 ms with wide sample variation. Both comparisons used seven
 alternating samples through the in-process functional target.
+
+A 400,000-step loop starting with a warm code page and a cold data page
+used about 266,246 WASM steps before the data admission fix and 399,443
+after it. The loop ran MOV EAX,[ESI], CMP and JNZ on a mapped RAM
+operand. Median wall time for seven alternating in-process samples
+was 272.3 ms before and 31.6 ms after, with identical final registers.
+Sample timings varied widely on the busy host.
 
 ### Interpreter ROM and RAM read throughput
 
