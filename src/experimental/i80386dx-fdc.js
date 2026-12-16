@@ -49,10 +49,10 @@ export class Wired386DXFloppy extends PinTransferFDC {
         if (!(this.dor & DOR.NRESET)) throw new CircuitFault('FDC_HELD_RESET', 'floppy FIFO write');
         if (this.phase !== 'command') throw new CircuitFault('FDC_FIFO_DIRECTION', 'drain floppy results before writing a command');
         if (this.cmdBuf.length) return;
-        if ((value & 0x1f) === 6 || (value & 0x1f) === 5) {
+        if ([5, 6, 0x0d].includes(value & 0x1f)) {
             if (this.nonDma) throw new CircuitFault('UNSUPPORTED_FDC_PIO', 'floppy sector transfers use wired DMA');
         } else if (![3, 4, 7, 8, 15].includes(value)) {
-            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA, WRITE DATA and controller setup');
+            throw new CircuitFault('UNSUPPORTED_FDC_COMMAND', 'wired floppy supports READ DATA, WRITE DATA, FORMAT TRACK and controller setup');
         }
     }
 

@@ -133,3 +133,65 @@ test('compiled: status queries preserve the last error until a successful comman
     assert.deepEqual([...read(board, 0x56e, 8)], [0, 0, 0, 1, 0, 1, 0, 0]);
     assert.equal(read(board, 0x441, 1)[0], 0);
 });
+
+function formatMedia({offset = 0x600, count = 2, firstCylinder = 1} = {}) {
+    const floppyGeometry = {cylinders: 2, heads: 2, sectors: 2, bytesPerSector: 512};
+    const floppyImage = new Uint8Array(8 * 512).fill(0xe5);
+    floppyImage.set(assembleRaw(`
+        mov word ptr [0600h],${0x100 | firstCylinder}
+        mov word ptr [0602h],0202h
+        mov word ptr [0604h],0101h
+        mov word ptr [0606h],0201h
+        mov ax,${0x500 | count}
+        mov bx,${offset}
+        mov cx,01ffh
+        mov dx,0100h
+        stc
+        int 13h
+        mov [0608h],ax
+        mov al,ah
+        out 80h,al
+        hlt
+    `, 0x7c00));
+    floppyImage.set([0x55, 0xaa], 510);
+    return {
+        floppyImage, floppyGeometry,
+        rom: createI80386DXFloppyBootROM({int13: true, floppyGeometry})
+    };
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: INT 13h formats the requested track from a DMA sector ID list`, () => {
+        const media = formatMedia();
+        const board = boot(backend, media);
+        const result = board.runPhases(24000);
+        const expected = media.floppyImage.slice();
+        expected.fill(0xf6, 6 * 512);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.eflags & 1, 0);
+        assert.equal(result.isa8237.transferred, 512 + 8);
+        assert.equal(result.isa8237.terminalCounts, 2);
+        assert.equal(result.postByte, 0);
+        assert.deepEqual([...read(board, 0x600, 10)], [1, 1, 2, 2, 1, 1, 1, 2, 2, 0]);
+        assert.deepEqual(board.exportFloppyImage(), expected);
+    });
+}
+
+for (const {name, options, writable, status, bytes} of [
+    {name: 'read-only media', writable: false, status: 3, bytes: 0},
+    {name: 'a sector ID from another track', options: {firstCylinder: 0}, status: 4, bytes: 4},
+    {name: 'a descriptor list crossing the DMA page', options: {offset: 0xfff9}, status: 9, bytes: 0},
+    {name: 'a count larger than the track', options: {count: 3}, status: 1, bytes: 0}
+]) {
+    test(`compiled: INT 13h format rejects ${name} without changing the image`, () => {
+        const media = formatMedia(options);
+        const board = boot('compiled', media, writable);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.cpu.eflags & 1, 1);
+        assert.equal(result.isa8237.transferred, 512 + bytes);
+        assert.equal(result.postByte, status);
+        assert.equal(read(board, 0x441, 1)[0], status);
+        assert.deepEqual(board.exportFloppyImage(), media.floppyImage);
+    });
+}

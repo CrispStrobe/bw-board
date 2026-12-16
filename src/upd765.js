@@ -1072,7 +1072,9 @@ export class UPD765 {
         } else if (x.kind === 'format') {
             // The four bytes are the ID field to write: C, H, R, N.
             const [fc, fh, fr, fn] = x.buf;
-            const off = this._offsetOf(d, fc, fh, fr);
+            // A flat image cannot store arbitrary IDs for the selected track.
+            // Resolve only sectors on the cylinder and head being formatted.
+            const off = fc === x.c && fh === x.h ? this._offsetOf(d, fc, fh, fr) : -1;
             if (off < 0 || fn !== sizeCode(d.geom.bytesPerSector)) {
                 x.st1 |= ST1.ND;
                 x.c = fc; x.h = fh; x.r = fr; x.n = fn;

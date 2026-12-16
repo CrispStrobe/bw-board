@@ -47,6 +47,8 @@ export function assembleWiredFloppyIRQ(entry) {
 export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
+    const formatGap = diskette?.table[7] ?? 0x6c;
+    const formatFill = diskette?.table[8] ?? 0xf6;
     const clearFloppyIRQ = `mov byte ptr [${FLOPPY_IRQ_PENDING}],0`;
     // A timer interrupt can wake HLT while the controller is still busy.
     const waitForFloppyIRQ = label => `
@@ -102,8 +104,15 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp ax,0301h
         jb invalid_function
         cmp ax,033fh
-        ja invalid_function
+        ja check_format
         mov ax,454ah                ; AH is WRITE DATA, AL is channel 2 memory-to-FDC
+        jmp check_drive
+    check_format:
+        cmp ax,0501h
+        jb invalid_function
+        cmp ax,${0x500 | lastSector}
+        ja invalid_function
+        mov ax,4d4ah                ; AH is FORMAT TRACK, AL is channel 2 memory-to-FDC
         jmp check_drive
     invalid_function:
         jmp bad_function
@@ -133,6 +142,8 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp bad_seek
     valid_cylinder:` : ''}
         mov [053eh],al
+        cmp byte ptr [0547h],4dh
+        je buffer_address
         mov al,cl
         cmp al,1
         jae check_start
@@ -151,6 +162,7 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp bad_sector
     check_buffer:
         mov [053ah],al
+    buffer_address:
         mov ax,es
         shr ax,12
         mov [0548h],al
@@ -174,7 +186,13 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     check_end:
         mov al,[0538h]
         xor ah,ah
+        cmp byte ptr [0547h],4dh
+        jne sector_byte_count
+        shl ax,2                    ; One four-byte CHRN record per sector
+        jmp check_dma_end
+    sector_byte_count:
         shl ax,9
+    check_dma_end:
         dec ax
         mov [053ch],ax
         add ax,[0544h]
@@ -239,6 +257,8 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov al,[0539h]
         shl al,2
         out dx,al
+        cmp byte ptr [0547h],4dh
+        je send_format_parameters
         mov al,[053eh]
         out dx,al
         mov al,[0539h]
@@ -252,6 +272,16 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov al,1bh
         out dx,al
         mov al,0ffh
+        out dx,al
+        jmp wait_data
+    send_format_parameters:
+        mov al,2
+        out dx,al
+        mov al,[0538h]
+        out dx,al
+        mov al,${formatGap}
+        out dx,al
+        mov al,${formatFill}
         out dx,al
         ${waitForFloppyIRQ('wait_data')}
 

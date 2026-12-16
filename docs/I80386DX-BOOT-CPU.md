@@ -633,6 +633,22 @@ into writable media and verifies all 512 bytes in both the exported
 working image and the separate readback buffer. The original input
 bytes are preserved. See [Ralf Brown's INT 13h write entry](https://fd.lod.bz/rbil/interrup/bios/1303.html).
 
+## BIOS format track
+
+For writable drive A media, INT 13h AH=05h formats the sectors listed
+at ES:BX on the cylinder in CH and the head in DH. Set DL to zero and
+AL to the number of four-byte cylinder, head, sector and size records.
+Each record must name a sector on that track in the mounted geometry
+and use size code 2 for 512-byte sectors. DMA channel 2 sends the list
+to the controller, which fills each listed sector with 0xF6 in the
+working image. If a later record fails, sectors already formatted retain
+the fill bytes.
+
+A protected disk returns AH=03h, an invalid sector ID returns AH=04h,
+and an invalid DMA buffer returns AH=09h, with carry set in each case.
+The same BIOS status byte is available through AH=01h. See [Ralf Brown's
+INT 13h format entry](https://fd.lod.bz/rbil/interrup/bios/1305.html).
+
 ## BIOS disk reset
 
 Call INT 13h with AH=00h and DL=0 to reset drive A. The ROM masks DMA

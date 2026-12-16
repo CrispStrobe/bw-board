@@ -1,3 +1,11 @@
+## Wired 386DX BIOS format track — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `42de3bbf`. Branch: `fix/wired-386dx-bios-format-track`.
+Scope: INT 13h AH=05h for mounted writable floppy images through channel 2
+DMA. Guest tests cover formatting and preserving adjacent tracks on both
+solvers, plus write protection, a wrong-track sector ID, an invalid DMA
+buffer and an out-of-range record count.
+
 ## Wired 386DX BIOS text mode setup — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `250bcbcf`. Branch: `fix/wired-386dx-bios-text-mode`.
