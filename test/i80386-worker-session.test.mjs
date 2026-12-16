@@ -175,3 +175,15 @@ test('enhanced keyboard sequences enter the queue atomically and retain byte ord
     session.close();
     assert.equal(session.keySequence([0xe0, 0x48]), false);
 });
+
+test('a refused direct pointer sample leaves the keyboard queue runnable', async () => {
+    const pc = fakeWorker();
+    pc.mouseIn = async event => { pc.calls.push(event); return false; };
+    const session = createI80386WorkerSession(pc);
+    await session.resume();
+    assert.equal(await session.sendMouse({dx: 2, dy: 3, buttons: 1}), false);
+    assert.ok(session.keyIn(0x30));
+    await session.pump(10_000_000);
+    assert.deepEqual(pc.calls.at(-1)[1].inputs, [{kind: 'key', byte: 0x30}]);
+    assert.equal(session.state().pendingInputs, 0);
+});

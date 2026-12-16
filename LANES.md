@@ -1,10 +1,14 @@
-## Standalone 386 PS/2 pointer — CLAIMED, 2026-12-16
+## Standalone 386 PS/2 pointer — DONE, 2026-12-16
 
 Owner: Codex. Base: `eda40ad`. Scope: add mouse input for VGA/PS/2
 guests in the standalone browser player. Own player assets and
 metadata, the Worker session's direct pointer submission method,
 related tests and operator notes. Managed PC input, CPU and device
 emulation, and firmware remain outside this lane.
+Verification: 17 focused Node 22 checks, four offline package checks and the
+windowless WebKit player probe passed. The VGA guest received relative PS/2
+motion, short clicks, and a release on blur. Keyboard input reached the guest
+while mouse reporting was disabled. Hosted CI was skipped.
 
 ## Standalone 386 COM1 input — DONE, 2026-12-16
 

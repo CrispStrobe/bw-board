@@ -2,6 +2,7 @@
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {pcKeyBytes} from './keyboard.js';
+import {createPcPointer} from './pointer.js';
 
 const element = id => document.getElementById(id);
 const form = element('media');
@@ -31,6 +32,7 @@ function controls() {
     element('reset').disabled = busy;
     element('save').disabled = busy || !owner?.floppy;
     serialPanel.hidden = !owner?.session;
+    element('mouse-hint').hidden = !owner?.session?.inputCapabilities.mouse;
     const queued = Boolean(owner?.serialInput);
     element('serial-send').disabled = busy || queued;
     element('serial-discard').disabled = !queued;
@@ -86,6 +88,9 @@ function schedule(active) {
                 pending.offset++;
                 if (active.serialInput === pending && pending.offset === pending.bytes.length) active.serialInput = null;
             }
+            if (owner === active && !active.busy && active.session.inputCapabilities.mouse) {
+                await active.pointer.flush(active.session.sendMouse);
+            }
             if (owner === active && !active.busy) await active.session.pump(undefined, {registers: false});
         } catch (failure) {
             if (owner === active) {
@@ -130,7 +135,7 @@ form.addEventListener('submit', async event => {
     event.preventDefault();
     if (element('boot').disabled) return;
     close();
-    const active = {controller: new AbortController(), busy: false, held: new Set(), releases: [], serial: '', raf: null};
+    const active = {controller: new AbortController(), busy: false, held: new Set(), releases: [], pointer: createPcPointer(), serial: '', raf: null};
     owner = active;
     startedOnce = true;
     serialPanel.open = false;
@@ -195,11 +200,13 @@ function action(id, operation) {
 action('run', ({session}) => session.resume());
 action('pause', active => {
     releaseAll(active);
+    active.pointer.release(true);
     return active.session.pause();
 });
 action('reset', async active => {
     active.held.clear();
     active.releases.length = 0;
+    active.pointer = createPcPointer();
     active.serial = '';
     active.serialInput = null;
     element('serial-input').value = '';
@@ -213,6 +220,7 @@ action('reset', async active => {
 });
 action('save', async active => {
     releaseAll(active);
+    active.pointer.release(true);
     await active.session.pause();
     const bytes = await active.session.captureFloppy();
     if (owner !== active) return;
@@ -246,7 +254,32 @@ element('serial-discard').addEventListener('click', () => {
     controls();
 });
 
-screen.addEventListener('pointerdown', () => screen.focus());
+function pointerIsActive() {
+    return owner?.session?.inputCapabilities.mouse && owner.session.state().intent === 'running' && !owner.busy;
+}
+
+function trackPointer(event) {
+    if (event.pointerType === 'mouse' && pointerIsActive()) {
+        owner.pointer.sample(event.clientX, event.clientY, event.buttons);
+    }
+}
+
+screen.addEventListener('pointerdown', event => {
+    screen.focus();
+    trackPointer(event);
+    if (event.isTrusted && event.pointerType === 'mouse' && pointerIsActive()) {
+        screen.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    }
+});
+screen.addEventListener('pointermove', trackPointer);
+screen.addEventListener('pointerup', trackPointer);
+for (const type of ['pointerleave', 'pointercancel', 'lostpointercapture']) {
+    screen.addEventListener(type, () => owner?.pointer.release());
+}
+screen.addEventListener('contextmenu', event => {
+    if (pointerIsActive()) event.preventDefault();
+});
 screen.addEventListener('keydown', event => {
     if (event.code === 'Escape' && event.shiftKey) {
         screen.blur();
@@ -268,8 +301,12 @@ screen.addEventListener('keyup', event => {
     active.releases.push(pcKeyBytes(event.code, true));
     flushReleases(active);
 });
-screen.addEventListener('blur', () => releaseAll(owner));
-window.addEventListener('blur', () => releaseAll(owner));
+function blurScreen() {
+    releaseAll(owner);
+    owner?.pointer.release(true);
+}
+screen.addEventListener('blur', blurScreen);
+window.addEventListener('blur', blurScreen);
 window.addEventListener('pagehide', () => {
     close();
     controls();

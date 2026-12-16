@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
+import {pathToFileURL} from 'node:url';
 import {createI80386Worker} from '@crispstrobe/pc-emulator';
 import {createNodePc} from '@crispstrobe/pc-emulator/node';
 
@@ -56,4 +57,25 @@ test('the installed CLI and Node API give the same UART and CPU result', async t
 test('the installed Node entry rejects a cancelled launch before it starts a Worker', async () => {
     const reason = new Error('test cancellation');
     await assert.rejects(createNodePc({media: {bios}}, {signal: AbortSignal.abort(reason)}), reason);
+});
+
+test('the installed pointer keeps click edges ordered and releases after a busy guest', async () => {
+    const {createPcPointer} = await import(pathToFileURL(resolve(packageRoot, 'player/pointer.js')));
+    const pointer = createPcPointer();
+    const packets = [];
+    const send = async packet => { packets.push(packet); return true; };
+    pointer.sample(0, 0, 0);
+    pointer.sample(2, 3, 0);
+    pointer.sample(2, 3, 1);
+    pointer.sample(2, 3, 0);
+    for (let i = 0; i < 3; i++) await pointer.flush(send);
+    assert.deepEqual(packets, [
+        {dx: 2, dy: 3, buttons: 0}, {dx: 0, dy: 0, buttons: 1}, {dx: 0, dy: 0, buttons: 0}
+    ]);
+    pointer.sample(2, 3, 2);
+    await pointer.flush(send);
+    pointer.release(true);
+    await pointer.flush(async () => false);
+    await pointer.flush(send);
+    assert.deepEqual(packets.slice(3), [{dx: 0, dy: 0, buttons: 2}, {dx: 0, dy: 0, buttons: 0}]);
 });
