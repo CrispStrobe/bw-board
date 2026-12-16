@@ -1522,6 +1522,18 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled 386DX board settles the wires before checking its memory
+banks. It skips the bank pass when the relevant settled pins hold
+steady. Address and data changes alone can leave a fully inactive
+group idle. Power and control changes still wake the group, and
+custom model updates continue to run on steady pins.
+
+A 1,048,576-phase cold boot of the original FreeDOS 1.4 floppy with
+640 KiB of SRAM and the compiled PGA model reported identical guest
+and device state, including 32,768 DMA bytes. Host CPU time fell from
+25.31 to 23.33 seconds. Elapsed time rose from 56.97 to 88.51 seconds
+under different host load. The run ended during the boot loader.
+
 The wired 8237s sample the settled DREQ pins and update arbitration
 when a request changes. Register writes and transfer completion still
 reevaluate eligibility, including when a masked channel already has a

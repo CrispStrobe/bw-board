@@ -1,3 +1,11 @@
+## Wired 386DX stable memory pins — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `8bb4418b`. Branch: `perf/wired-memory-stable-pins`.
+Scope: skip compiled bank passes when settled inputs are steady and
+skip address and data changes when every bank is inactive. The
+1,048,576-phase FreeDOS replay matched all reported state and reduced
+host CPU time from 25.31 to 23.33 seconds.
+
 ## Wired 386DX DMA arbitration and net settlement — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `f3076157`. Branch: `perf/wired-386dx-dma-arbitration`.
@@ -214,6 +222,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Standalone 386 retries mouse packets when the 8042 queue is full — DONE, 2026-12-16
 
 Owner: Codex. Base: `00ca6c7`.
