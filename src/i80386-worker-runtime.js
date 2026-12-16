@@ -117,7 +117,7 @@ export function attachI80386Worker(port) {
                 return;
             }
             if (!(args?.bytes instanceof Uint8Array)) throw new TypeError('Floppy replacement requires Uint8Array bytes');
-            adapter.replaceFloppy(args.bytes);
+            adapter.replaceFloppy(args.bytes, args.writeProtected);
             return;
         case 'captureFloppy':
             return adapter.captureFloppy();

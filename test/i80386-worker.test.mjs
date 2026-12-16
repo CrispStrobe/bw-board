@@ -5,6 +5,7 @@ import {createNodeI80386Worker} from '../scripts/lib/i80386-worker-node.mjs';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386Target} from '../src/i80386-target.js';
 import {PCAT80386_EXPERIMENTAL} from '../src/experimental/i80386-at-machine.js';
+import {floppyWriteRom} from './fixtures/i80386-floppy-write-rom.mjs';
 
 function program() {
     const rom = new Uint8Array(0x10000);
@@ -203,6 +204,40 @@ test('worker ejects an idle disk and the running guest sees an empty drive', asy
     await assert.rejects(pc.captureFloppy(), /No floppy is mounted/);
     await pc.replaceFloppy(floppy);
     assert.deepEqual(await pc.captureFloppy(), floppy);
+});
+
+test('guest floppy writes honor per-mount protection and keep it through reset', async t => {
+    const floppy = new Uint8Array(368640).fill(0xcc);
+    const pc = await createI80386Worker({
+        floppyWriteProtected: true, media: {bios: floppyWriteRom(), floppy}
+    }, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+
+    async function runGuestWrite(expected) {
+        await pc.resume();
+        const result = await pc.advance(10000000, {video: false});
+        assert.equal(result.registers.halted, true);
+        assert.equal(new TextDecoder().decode(result.serial), expected);
+        await pc.pause();
+        return pc.captureFloppy();
+    }
+
+    assert.deepEqual(await runGuestWrite('2'), floppy);
+    await pc.reset();
+    assert.deepEqual(await runGuestWrite('2'), floppy, 'reset does not change write protection');
+
+    // With no options the new image is writable, even after a protected mount.
+    await pc.replaceFloppy(floppy);
+    await pc.reset();
+    const written = await runGuestWrite('0');
+    const expected = floppy.slice();
+    expected.fill(0x5a, 0, 512);
+    assert.deepEqual(written, expected);
+
+    await pc.replaceFloppy(floppy, {writeProtected: true});
+    await assert.rejects(pc.replaceFloppy(written, {writeProtected: 'false'}), /requires a boolean/);
+    await pc.reset();
+    assert.deepEqual(await runGuestWrite('2'), floppy);
 });
 
 test('worker validates a batch before injecting and returns the accepted keyboard prefix', async t => {

@@ -16,6 +16,7 @@ Media
   --profile at|freedos-vga    Functional 386 profile (default at)
   --vga-rom FILE             VGA option ROM for freedos-vga
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
+  --floppy-read-only         Mount the floppy with guest write protection
   --hdd FILE                 Raw ATA disk (default layout 4x17)
   --ata-layout HEADSxSECTORS  Explicit raw disk layout, such as 16x63
   --boot-order ORDER         floppy-first (default) or disk-first, VGA only
@@ -40,7 +41,7 @@ const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024,
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
     'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
-    key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
+    'floppy-read-only': {type: 'boolean'}, key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
 function duration(value, name, maximum) {
     const number = Number(value);
@@ -110,6 +111,7 @@ async function run(values) {
     const profile = values.profile ?? 'at';
     if (profile !== 'at' && profile !== 'freedos-vga') throw new Error('--profile must be at or freedos-vga');
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
+    if (values['floppy-read-only'] && !values.floppy) throw new Error('--floppy-read-only requires --floppy');
     if (values['save-floppy'] && !values.floppy) throw new Error('--save-floppy requires --floppy');
     if (values['save-hdd'] && !values.hdd) throw new Error('--save-hdd requires --hdd');
     if (values['ata-layout'] !== undefined && !values.hdd) throw new Error('--ata-layout requires --hdd');
@@ -129,6 +131,7 @@ async function run(values) {
     const pc = await createI80386Worker({
         profile: profile === 'at' ? undefined : profile,
         bootOrder: values['boot-order'],
+        floppyWriteProtected: values['floppy-read-only'],
         media, ataGeometry
     },
         {worker: createNodeI80386Worker(), signal: deadline});

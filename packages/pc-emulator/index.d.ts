@@ -8,6 +8,8 @@ export interface PcOptions {
     media: {bios: Uint8Array; 'vga-rom'?: Uint8Array; floppy?: Uint8Array; hdd?: Uint8Array};
     /** Geometry for the hdd media slot. Defaults to 4 heads and 17 sectors. */
     ataGeometry?: {cylinders: number; heads: number; sectors: number};
+    /** Mount the initial floppy with the drive's write-protect sensor set. */
+    floppyWriteProtected?: boolean;
     nativeBlocks?: boolean;
 }
 
@@ -74,7 +76,7 @@ export interface PcWorker {
     /** Requires an idle ATA drive, a paused guest, and WebCrypto. */
     snapshotAtaMaster(): Promise<PcAtaSnapshot>;
     /** Mount in drive A: while the guest is paused and the floppy controller is idle. */
-    replaceFloppy(bytes: Uint8Array): Promise<void>;
+    replaceFloppy(bytes: Uint8Array, options?: {writeProtected?: boolean}): Promise<void>;
     /** Eject drive A: while the guest is paused and the floppy controller is idle. */
     ejectFloppy(): Promise<void>;
     captureFloppy(): Promise<Uint8Array>;

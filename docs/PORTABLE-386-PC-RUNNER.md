@@ -74,7 +74,9 @@ replacement in drive A: through the browser player and Worker API. The
 Worker requires a paused target and refuses to replace media during
 floppy I/O. Version 0.12 adds ejection through the player and Worker
 API. Reset clears unfinished floppy controller commands and transfers
-while retaining the drive's current media.
+while retaining the drive's current media. Version 0.13 adds per-mount guest
+write protection to the browser and Worker. Use `--floppy-read-only` with
+`--floppy` in the headless runner.
 
 ### BIOS layout check
 

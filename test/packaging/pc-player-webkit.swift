@@ -30,7 +30,10 @@ final class Probe: NSObject, WKNavigationDelegate {
         bios.set([
             0xfa, 0xba, 0xd8, 0x03, 0xb0, 0x09, 0xee,
             0xba, 0x00, 0xb8, 0x8e, 0xc2, 0x26, 0xc7, 0x06, 0, 0, 0x41, 0x07,
-            0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // COM1 ready marker.
+            0xba, 0xf2, 0x03, 0xb0, 0x14, 0xee, // Enable the floppy controller.
+            0xba, 0xf5, 0x03, 0xb0, 0x04, 0xee, 0x30, 0xc0, 0xee, 0xec, // Sense drive A status.
+            0xa8, 0x40, 0xb0, 0x21, 0x74, 0x02, 0xb0, 0x3e, // '>' if protected, otherwise '!'.
+            0xba, 0xf8, 0x03, 0xee, // Report on COM1.
             0x31, 0xdb, // XOR BX,BX.
             0xe4, 0x64, 0xa8, 0x01, 0x74, 0x09, // Skip keyboard read if empty.
             0xe4, 0x60, 0xee, 0x3c, 0x30, 0x75, 0x02, 0xb3, 0x01, // Echo scancodes. B enables UART RX.
@@ -62,8 +65,10 @@ final class Probe: NSObject, WKNavigationDelegate {
         await wait(() => get('error').textContent.includes('floppy image must be'), 'invalid media error');
         assert(terminated === 2, 'demo replacement and failed boot retire their Workers');
         setFile('floppy', floppy);
+        get('boot-floppy-protect').checked = true;
         get('boot').click();
-        await wait(() => serialText() === '>', 'guest ready marker');
+        await wait(() => serialText() === '>', 'guest sensed the boot floppy is write-protected');
+        assert(get('floppy-status').textContent.includes('(write-protected)'), 'initial protected mount status');
         const screen = get('screen');
         const pixels = screen.getContext('2d').getImageData(0, 0, 8, 16).data;
         assert(pixels.some((byte, index) => index % 4 !== 3 && byte > 0), 'guest glyph drawn');
@@ -151,9 +156,10 @@ final class Probe: NSObject, WKNavigationDelegate {
         assert(get('swap-floppy-file').files.length === 1, 'refusal keeps the chosen file');
         const replacement = new Uint8Array(1474560).fill(0x42);
         selectSwap('replacement', replacement);
+        get('swap-floppy-protect').checked = true;
         get('mount-floppy').click();
-        await wait(() => get('floppy-status').textContent.includes('replacement.img') &&
-            !get('run').disabled, 'mount keeps a previously paused guest paused');
+        await wait(() => get('floppy-status').textContent.includes('replacement.img (write-protected)') &&
+            !get('run').disabled, 'protected mount keeps a previously paused guest paused');
         assert(terminated === previousTerminated && serialText() === previousSerial, 'mount preserves the current guest');
         download = undefined;
         get('save').click();
@@ -181,6 +187,8 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('eject-floppy').click();
         await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
             !get('run').disabled, 'eject leaves paused guest paused');
+        assert(!get('swap-floppy-protect').checked, 'next mount defaults to writable');
+        get('boot-floppy-protect').checked = false;
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');
         bios.set([
             0xfa, 0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.

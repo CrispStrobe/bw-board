@@ -222,7 +222,8 @@ export function createI80386Adapter(opts = {}) {
     return fdc;
   }
 
-  function attachFloppyImage(bytes) {
+  function attachFloppyImage(bytes, writeProtected = opts.floppyWriteProtected ?? false) {
+    if (typeof writeProtected !== 'boolean') throw new TypeError('Floppy write protection requires a boolean');
     const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const geometry = {
       368640: {cylinders: 40, heads: 2, sectors: 9, bytesPerSector: 512},
@@ -230,7 +231,9 @@ export function createI80386Adapter(opts = {}) {
       1474560: {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512},
     }[image.length];
     if (!geometry) throw new Error('386 AT floppy image must be 360 KiB, 1200 KiB or 1440 KiB');
-    floppyController().insert(0, new Uint8Array(image), geometry);
+    const fdc = floppyController();
+    fdc.insert(0, new Uint8Array(image), geometry);
+    fdc.setWriteProtect(0, writeProtected);
     if (opts.profile === 'freedos-vga') {
       setFloppyDriveType(machine.chips.rtc1, geometry.sectors === 18 ? 4 : 2);
     }
@@ -293,9 +296,9 @@ export function createI80386Adapter(opts = {}) {
       machine.ata.image = new Uint8Array(image); machine.ata.reset();
     },
     attachFloppyImage,
-    replaceFloppy(bytes) {
+    replaceFloppy(bytes, writeProtected = false) {
       requireIdleFloppy(floppyController());
-      attachFloppyImage(bytes);
+      attachFloppyImage(bytes, writeProtected);
     },
     ejectFloppy() {
       const fdc = floppyController();

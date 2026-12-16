@@ -26,7 +26,10 @@
             <option value="disk-first">Hard disk, then floppy</option>
           </select>
         </label>
-        <label>Floppy <input type="file" name="floppy"></label>
+        <div class="boot-floppy">
+          <label>Floppy <input type="file" name="floppy"></label>
+          <label class="write-protect"><input id="boot-floppy-protect" type="checkbox"> Write-protect floppy</label>
+        </div>
         <label>ATA disk <input type="file" name="hdd"></label>
         <label id="ata-layout-slot" hidden>ATA heads × sectors
           <input id="ata-layout" placeholder="4x17" maxlength="6" autocomplete="off" spellcheck="false">
@@ -56,6 +59,7 @@
           <summary>Change floppy</summary>
           <div class="floppy-row">
             <label>Floppy image <input id="swap-floppy-file" type="file" aria-describedby="floppy-hint"></label>
+            <label class="write-protect"><input id="swap-floppy-protect" type="checkbox"> Write-protect floppy</label>
             <button id="mount-floppy" disabled>Mount in A:</button>
             <button id="eject-floppy" disabled>Eject floppy</button>
             <span id="floppy-status" role="status"></span>
