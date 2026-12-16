@@ -239,11 +239,18 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
-## Standalone 386 preserves large pointer motion — ACTIVE, 2026-12-16
+## Standalone 386 preserves large pointer motion — DONE, 2026-12-16
 
 Owner: Codex. Base: `9805b10`.
 Scope: split large pointer deltas into ordered PS/2 packets, retain retry
 and release semantics, and distinguish keyboard bytes in the live test.
+Verification: 118 focused PS/2, device, Worker, session and 386 checks
+plus 13 offline installed-package checks passed. The baseline regression
+clipped large motion. The targeted installed WebKit check received all
+three motion packets and preserved a retried click with a key between
+its edges. The full windowless WebKit probe also passed after the
+resume check used a bounded trace of Worker requests and explicitly
+delivered the first resumed frame. Hosted CI was skipped.
 
 ## Standalone 386 pauses pending input frames — DONE, 2026-12-16
 

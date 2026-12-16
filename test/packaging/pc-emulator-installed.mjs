@@ -142,6 +142,47 @@ test('discarding pending pointer input cancels a late retry', async () => {
     assert.deepEqual(packets, [{dx: 0, dy: 0, buttons: 0}]);
 });
 
+test('large motion keeps its signed remainder ahead of later click edges', async () => {
+    const {createPcPointer} = await import(pathToFileURL(resolve(packageRoot, 'player/pointer.js')));
+    const pointer = createPcPointer();
+    pointer.sample(0, 0, 0);
+    pointer.sample(300, -230, 0);
+    pointer.sample(600, -530, 0);
+    pointer.sample(600, -530, 1);
+    pointer.sample(600, -530, 0);
+    const packets = [];
+    const send = async packet => {
+        packets.push(packet);
+        return packets.length === 2 ? 'busy' : true;
+    };
+    for (let i = 0; i < 7; i++) await pointer.flush(send);
+    assert.deepEqual(packets, [
+        {dx: 255, dy: -255, buttons: 0}, {dx: 255, dy: -255, buttons: 0},
+        {dx: 255, dy: -255, buttons: 0}, {dx: 90, dy: -20, buttons: 0},
+        {dx: 0, dy: 0, buttons: 1}, {dx: 0, dy: 0, buttons: 0}
+    ]);
+});
+
+test('discard while a large movement is in flight drops the unsent remainder', async () => {
+    const {createPcPointer} = await import(pathToFileURL(resolve(packageRoot, 'player/pointer.js')));
+    const pointer = createPcPointer();
+    pointer.sample(0, 0, 0);
+    pointer.sample(-700, 511, 1);
+    let resolveSend;
+    const inFlight = pointer.flush(packet => {
+        assert.deepEqual(packet, {dx: -255, dy: 255, buttons: 1});
+        return new Promise(resolve => { resolveSend = resolve; });
+    });
+    pointer.release(true);
+    resolveSend(true);
+    await inFlight;
+    const packets = [];
+    const send = async packet => { packets.push(packet); return true; };
+    await pointer.flush(send);
+    await pointer.flush(send);
+    assert.deepEqual(packets, [{dx: 0, dy: 0, buttons: 0}]);
+});
+
 test('the installed Worker and CLI can copy a mounted ATA disk with WASM enabled', async t => {
     const ataGeometry = {cylinders: 2, heads: 8, sectors: 32};
     const disk = Buffer.alloc(2 * 8 * 32 * 512, 0x4d);

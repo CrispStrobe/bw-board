@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 const limit = 16;
-const clamp = value => Math.max(-255, Math.min(255, value));
+const packetLimit = 255;
+const motionLimit = limit * packetLimit;
+const clamp = (value, max) => Math.max(-max, Math.min(max, value));
 
 export function createPcPointer() {
     const queue = [];
@@ -15,11 +17,11 @@ export function createPcPointer() {
         buttons = nextButtons;
         const tail = queue.at(-1);
         if (tail?.buttons === buttons) {
-            tail.dx = clamp(tail.dx + dx);
-            tail.dy = clamp(tail.dy + dy);
+            tail.dx = clamp(tail.dx + dx, motionLimit);
+            tail.dy = clamp(tail.dy + dy, motionLimit);
         } else {
             if (queue.length === limit) queue.shift();
-            queue.push({dx: clamp(dx), dy: clamp(dy), buttons});
+            queue.push({dx: clamp(dx, motionLimit), dy: clamp(dy, motionLimit), buttons});
         }
     }
 
@@ -40,15 +42,23 @@ export function createPcPointer() {
             record(0, 0, 0);
         },
         async flush(send) {
-            const packet = queue.shift() ?? (buttons !== sentButtons ? {dx: 0, dy: 0, buttons} : null);
-            if (!packet) return;
+            const motion = queue.shift() ?? (buttons !== sentButtons ? {dx: 0, dy: 0, buttons} : null);
+            if (!motion) return;
+            const dx = clamp(motion.dx, packetLimit);
+            const dy = clamp(motion.dy, packetLimit);
+            const split = dx !== motion.dx || dy !== motion.dy;
+            const packet = split ? {dx, dy, buttons: motion.buttons} : motion;
             const revision = inputRevision;
             const result = await send(packet, {reportBusy: true});
             if (result === true) sentButtons = packet.buttons;
-            // Keep the original order when the controller can accept the
-            // packet later. A discard or full host queue still drops it.
-            if (result === 'busy' && revision === inputRevision && queue.length < limit) {
-                queue.unshift(packet);
+            if (revision !== inputRevision || queue.length === limit) return;
+            // Keep a retry or the untransmitted portion ahead of later input.
+            if (result === 'busy') {
+                queue.unshift(motion);
+            } else if (result === true && split) {
+                motion.dx -= dx;
+                motion.dy -= dy;
+                queue.unshift(motion);
             }
         }
     };
