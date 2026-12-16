@@ -207,11 +207,16 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
-## Portable 386 long-running WASM cycle accounting — ACTIVE, 2026-12-16
+## Portable 386 long-running WASM cycle accounting — DONE, 2026-12-16
 
 Owner: Codex. Base: `34b736e`.
 Scope: keep the full CPU cycle counter in the host, preserve native
 execution past the WASM counter's 32-bit limit and verify event parity.
+Verification: 289 focused Node checks and eight offline installed-package
+checks passed. Tests cover rollover, high counts, interpreter fallback,
+REP byte stores and the limit of exact host integer arithmetic. The
+rollover and REP controls reproduced native fallback on 0.34.
+Hosted CI was skipped.
 
 ## Portable 386 resident WASM instruction blocks — DONE, 2026-12-16
 

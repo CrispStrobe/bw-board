@@ -131,6 +131,27 @@ test('custom WASM instances conservatively disable instruction block reuse on sh
   assert.equal(custom.loadPreparedProgram(program), true);
 });
 
+test('CPU state transfers can leave the host cycle counter authoritative', async () => {
+  const native = await createI80386BlockSpike();
+  const cpu = {eax: 1, ecx: 2, edx: 3, ebx: 4, esp: 5, ebp: 6, esi: 7, edi: 8,
+    eip: 0x100, eflags: 2, cycles: 12};
+  native.setCpuState(cpu);
+  native.setProgram([{op: 0}]);
+  assert.equal(native.run(0, 1, 1).completed, 1);
+  native.copyStateToCpu(cpu);
+  assert.equal(cpu.cycles, 13);
+  assert.equal(cpu.eip, 0x101);
+
+  cpu.cycles = 2 ** 32 + 13;
+  native.setCpuState(cpu, false);
+  assert.equal(native.state().cycles, 13);
+  assert.equal(native.run(0, 1, 1).completed, 1);
+  native.copyStateToCpu(cpu, false);
+  assert.equal(native.state().cycles, 14);
+  assert.equal(cpu.cycles, 2 ** 32 + 13);
+  assert.equal(cpu.eip, 0x102);
+});
+
 test('event horizon and fault boundary stop before the next guest instruction',async()=>{
   const bridge=await createI80386BlockSpike();
   bridge.setState({regs:[0x12345678,0,0,0xabcd0000,0,0,0,0],eip:0x100,cycles:9});

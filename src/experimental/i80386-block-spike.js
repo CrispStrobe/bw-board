@@ -90,7 +90,7 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
       words[stateAt + 9] = eflags >>> 0;
       words[stateAt + 10] = cycles >>> 0;
     },
-    setCpuState(cpu) {
+    setCpuState(cpu, syncCycles = true) {
       words[stateAt] = cpu.eax >>> 0;
       words[stateAt + 1] = cpu.ecx >>> 0;
       words[stateAt + 2] = cpu.edx >>> 0;
@@ -101,9 +101,9 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
       words[stateAt + 7] = cpu.edi >>> 0;
       words[stateAt + 8] = cpu.eip >>> 0;
       words[stateAt + 9] = cpu.eflags >>> 0;
-      words[stateAt + 10] = cpu.cycles >>> 0;
+      if (syncCycles) words[stateAt + 10] = cpu.cycles >>> 0;
     },
-    copyStateToCpu(cpu) {
+    copyStateToCpu(cpu, syncCycles = true) {
       cpu.eax = words[stateAt];
       cpu.ecx = words[stateAt + 1];
       cpu.edx = words[stateAt + 2];
@@ -114,7 +114,7 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
       cpu.edi = words[stateAt + 7];
       cpu.eip = words[stateAt + 8];
       cpu.eflags = words[stateAt + 9];
-      cpu.cycles = words[stateAt + 10];
+      if (syncCycles) cpu.cycles = words[stateAt + 10];
     },
     state() {
       return {regs: Array.from(words.slice(stateAt, stateAt + 8)),
