@@ -39,6 +39,12 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Standalone 386 FAT12 file import — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `4ecd5bb`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-filedisk.R6j5IM/board`.
+Scope: add host files to a newly generated FAT12 floppy in the portable
+386 player and CLI, with operator notes and guest/filesystem tests.
+
 ## Standalone 386 blank floppy creation — DONE, 2026-12-16
 
 Owner: Codex. Base: `4d83342`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-blank.3jabA4/board`.
