@@ -6,6 +6,12 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
+## Standalone 386 live floppy swap — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `f739d89`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-swap.pF4219/board`.
+Scope: idle floppy replacement in the 386 Worker and portable player, with
+package metadata, operator notes and tests.
+
 ## Standalone 386 touch and pasted keyboard input — DONE, 2026-12-16
 
 Owner: Codex. Base: `51176ae`. Scope: add optional typed text and
