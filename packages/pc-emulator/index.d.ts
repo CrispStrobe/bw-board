@@ -75,6 +75,8 @@ export interface PcWorker {
     snapshotAtaMaster(): Promise<PcAtaSnapshot>;
     /** Mount in drive A: while the guest is paused and the floppy controller is idle. */
     replaceFloppy(bytes: Uint8Array): Promise<void>;
+    /** Eject drive A: while the guest is paused and the floppy controller is idle. */
+    ejectFloppy(): Promise<void>;
     captureFloppy(): Promise<Uint8Array>;
     setBreakpoint(spec: {kind: 'code'; addr: number} | {kind: 'write'; addr: number; len?: number}):
         Promise<number | Unsupported>;

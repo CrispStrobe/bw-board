@@ -39,6 +39,9 @@ function controls() {
     element('floppy-panel').hidden = !owner?.session;
     swapFloppyFile.disabled = busy;
     element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
+    element('eject-floppy').disabled = busy || !owner?.floppy;
+    const floppyStatus = owner?.floppy ? `Mounted ${owner.floppy}` : 'Drive A: empty';
+    if (element('floppy-status').textContent !== floppyStatus) element('floppy-status').textContent = floppyStatus;
     element('save').disabled = busy || !owner?.floppy;
     element('save-hdd').disabled = busy || !owner?.hdd;
     serialPanel.hidden = !owner?.session;
@@ -124,7 +127,6 @@ function close() {
     const previous = owner;
     owner = undefined;
     swapFloppyFile.value = '';
-    element('floppy-status').textContent = '';
     element('floppy-panel').open = false;
     if (!previous) return;
     if (previous.raf !== null) cancelAnimationFrame(previous.raf);
@@ -179,7 +181,7 @@ async function boot(demo = false) {
             pc.close();
             return;
         }
-        active.floppy = Boolean(media.floppy);
+        active.floppy = media.floppy ? form.elements.namedItem('floppy').files[0]?.name ?? 'floppy image' : null;
         active.hdd = Boolean(media.hdd);
         active.ataGeometry = ataGeometry;
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
@@ -274,11 +276,8 @@ async function saveDisk(active, capture, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-swapFloppyFile.addEventListener('change', controls);
-action('mount-floppy', async active => {
-    const file = swapFloppyFile.files[0];
-    if (!file) return;
-    const bytes = await readImage(file, mediaLimits.floppy);
+async function changeFloppy(active, file) {
+    const bytes = file && await readImage(file, mediaLimits.floppy);
     if (owner !== active) return;
     const {session} = active;
     const wasRunning = session.state().intent === 'running';
@@ -287,15 +286,22 @@ action('mount-floppy', async active => {
     await session.pause();
     try {
         if (owner !== active) return;
-        await session.replaceFloppy(bytes);
+        if (bytes) await session.replaceFloppy(bytes);
+        else await session.ejectFloppy();
         if (owner !== active) return;
-        active.floppy = true;
-        element('floppy-status').textContent = `Mounted ${file.name}`;
-        swapFloppyFile.value = '';
+        active.floppy = file?.name ?? null;
+        if (file) swapFloppyFile.value = '';
     } finally {
         if (owner === active && wasRunning) await session.resume();
     }
+}
+
+swapFloppyFile.addEventListener('change', controls);
+action('mount-floppy', active => {
+    const file = swapFloppyFile.files[0];
+    if (file) return changeFloppy(active, file);
 });
+action('eject-floppy', active => changeFloppy(active));
 
 action('save', active => saveDisk(active, session => session.captureFloppy(), '386-floppy.img'));
 action('save-hdd', active => saveDisk(active, async session => {

@@ -167,6 +167,20 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('mount-floppy').click();
         await wait(() => get('floppy-status').textContent.includes('original.img') &&
             !get('pause').disabled, 'mount resumes a previously running guest');
+        assert(!get('eject-floppy').disabled, 'mounted disk exposes eject');
+        get('eject-floppy').click();
+        await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
+            !get('pause').disabled, 'eject keeps guest running');
+        assert(get('eject-floppy').disabled && get('save').disabled, 'empty drive cannot eject or save');
+        assert(terminated === previousTerminated && serialText() === previousSerial, 'eject preserves the current guest');
+        get('pause').click();
+        await wait(() => !get('run').disabled, 'pause to mount a new floppy');
+        selectSwap('replacement', replacement);
+        get('mount-floppy').click();
+        await wait(() => !get('eject-floppy').disabled && !get('run').disabled, 'mount into empty drive while paused');
+        get('eject-floppy').click();
+        await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
+            !get('run').disabled, 'eject leaves paused guest paused');
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');
         bios.set([
             0xfa, 0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.

@@ -699,6 +699,11 @@ test('the motor hook fires on the edges of the DOR motor bits', () => {
     fdc.write(R_DOR, 0x0c);
     assert.deepEqual(seen, [[0, true], [0, false]],
         'only transitions are reported -- a re-write of the same DOR is not an edge');
+    fdc.write(R_DOR, 0x5c);
+    fdc.reset();
+    fdc.reset();
+    assert.deepEqual(seen.slice(2), [[0, true], [2, true], [0, false], [2, false]],
+        'reset reports stopped motors once');
 });
 
 // ============================================================ state
