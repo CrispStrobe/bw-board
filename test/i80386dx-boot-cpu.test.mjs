@@ -3978,3 +3978,129 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM TYPE classifies an open file handle without changing DX or AL`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0a541h
+            mov dx,05a07h
+            stc
+            db 30h,0f4h ; XOR AH, DH
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xff41);
+        assert.equal(f.snapshot().edx & 0xffff, 0x5a07);
+        assert.equal(f.snapshot().eflags & 0x8c5, 0x84);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+
+    test(`${netBackend}: FreeCOM TYPE tests file attributes in CL without changing CX`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov cx,0ab10h
+            stc
+            db 0f6h,0c1h,20h ; TEST CL, 20h
+            jnz failed
+            jc failed
+            db 0f6h,0c1h,10h ; TEST CL, 10h
+            jz failed
+            mov ax,cx
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xab10);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+
+    test(`${netBackend}: FreeCOM TYPE computes the read buffer offset without a stack access`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,0100h
+            stc
+            db 8dh,0b6h,0f8h,0feh ; LEA SI, [BP-264]
+            mov ax,si
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0xfff8);
+        assert.equal(f.snapshot().eflags & 1, 1);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM COPY shifts a signed index and checks the resulting stack byte`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,0560h
+            mov di,0ffe0h
+            mov cx,8001h
+            mov byte ptr [252eh],80h
+            mov ax,8000h
+            db 0d3h,0ffh      ; SAR DI, CL
+            db 8ah,43h,0deh  ; MOV AL, [BP+DI-34]
+            stc
+            db 85h,0c1h      ; TEST CX, AX
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x8080);
+        assert.equal(f.snapshot().eflags & 0x8c1, 0x80);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x252e, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM COPY initializes a split word and addresses two stack locals`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0200h
+            mov ss,ax
+            mov bp,0500h
+            mov di,0603h
+            mov byte ptr [23e6h],41h
+            db 0c7h,05h,0a7h,5ch ; MOV word [DI], 5CA7h
+            db 8dh,8eh,0f0h,0feh ; LEA CX, [BP-272]
+            mov ax,cx
+            cmp ax,03f0h
+            jne failed
+            db 8ah,86h,0e6h,0feh ; MOV AL, [BP-282]
+            hlt
+        failed:
+            mov ax,0ffffh
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x0341);
+        assert.deepEqual([f.readRam(0x603), f.readRam(0x604)], [0xa7, 0x5c]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-read')
+            .map(({address, width}) => [address, width]), [[0x23e6, 1]]);
+    });
+
+    test(`${netBackend}: FreeCOM COPY calls the handler in CX and returns through split stack lanes`, () => {
+        const f = fixture({netBackend, phaseBudget: 1100, program: assembleRaw(`
+            mov ax,0100h
+            mov ss,ax
+            mov sp,0605h
+            mov cx,offset handler
+            db 0ffh,0d1h ; CALL CX
+            cmp sp,0605h
+            hlt
+        handler:
+            mov ax,1234h
+            ret
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x1234);
+        assert.equal(f.snapshot().eflags & 0x40, 0x40);
+        assert.deepEqual([f.readRam(0x1603), f.readRam(0x1604)], [0x0d, 0x01]);
+        assert.deepEqual(f.completed.filter(({kind}) => kind === 'memory-write' || kind === 'memory-read')
+            .map(({kind, address, width}) => [kind, address, width]), [
+            ['memory-write', 0x1603, 1], ['memory-write', 0x1604, 1],
+            ['memory-read', 0x1603, 1], ['memory-read', 0x1604, 1]
+        ]);
+    });
+}

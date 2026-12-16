@@ -75,6 +75,14 @@ Verification: 15 Node 22 driver and Worker tests passed. The Bochs legacy BIOS
 booted an authored 1440 KiB floppy in the VGA profile and emitted `BWRUN`;
 PPM and byte-identical floppy capture succeeded. No hosted run or app build.
 
+## Wired 386DX FreeCOM TYPE and COPY — CANDIDATE, 2026-12-16
+
+Owner: Codex. Branch: `feat/wired-386dx-freedos-type`. Base: `c9823d6b`.
+Ten additional instruction forms support the file-read path and COPY
+dispatch. The wired TYPE replay prints all 392 bytes of the original
+FreeDOS 1.4 `FDCONFIG.SYS` and returns to the prompt.
+COPY to NUL reads the same bytes and leaves the disk image intact.
+
 ## Wired 386DX formatted FreeCOM DIR — CANDIDATE, 2026-12-16
 
 Owner: Codex. Branch: `feat/wired-386dx-freedos-full-dir`. Base: `a839b41b`.

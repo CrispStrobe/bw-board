@@ -1704,6 +1704,25 @@ which matched the directory entries and allocation table. The wired
 board returned to `A:\>` at phase 15,963,137 without a fault and
 transferred 34,816 bytes through the floppy DMA channel.
 
+## Reading files from FreeCOM
+
+`TYPE` tests file attributes in CL and computes its DOS read buffer
+from BP. `COPY` uses signed stack displacements, split word stores,
+and a near call through CX to dispatch its handler. Both wired
+solvers test the exact encodings, register results, and bus accesses.
+
+A replay from the original FreeDOS 1.4 command prompt sent
+`TYPE FDCONFIG.SYS` over COM1. Its output matched the 392-byte file
+from the floppy's FAT12 data sector byte for byte. The floppy DMA
+transferred 2,560 bytes during the run, which returned to `A:\>`
+without a fault at phase 2,759,681.
+
+A second replay ran `COPY FDCONFIG.SYS NUL`. The source buffer in
+wired SRAM received all 392 bytes, the shell reported the copy, and
+the disk image matched its starting bytes. The floppy DMA transferred
+31,744 bytes in total and the shell returned to `A:\>` at phase
+5,453,313 without a circuit fault.
+
 ## Wired floppy completion while the timer is running
 
 The INT 13h ROM clears an IRQ6 flag before each floppy command that
