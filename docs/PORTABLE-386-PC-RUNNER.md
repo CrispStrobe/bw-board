@@ -51,5 +51,6 @@ separate project.
 Version 0.2 adds a static player at `player/` in the installed package. It
 runs the same Worker with local BIOS and disk files, a canvas display, keyboard
 input, COM1 output and floppy export. Version 0.3 adds ASCII line input
-to COM1 and retries full-buffer refusals from the Worker. Support for other
+to COM1 and retries full-buffer refusals from the Worker. Version 0.4 adds
+PS/2 pointer input for VGA guests. Support for other
 PC generations, native installers and registry publishing remain open.

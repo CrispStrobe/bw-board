@@ -104,9 +104,44 @@ final class Probe: NSObject, WKNavigationDelegate {
         const output = new Uint8Array(await captured.arrayBuffer());
         assert(output.length === floppy.length && output.every((byte, i) => byte === floppy[i]),
             'downloaded floppy bytes match');
+        assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');
+        bios.set([
+            0xfa, 0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.
+            0xe4, 0x64, 0xa8, 0x01, 0x74, 0xfa,
+            0xe4, 0x60, 0x3c, 0x30, 0x75, 0xf4, // Wait for B before enabling the mouse.
+            0xb0, 0xa8, 0xe6, 0x64, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60,
+            0xe4, 0x64, 0xa8, 0x01, 0x74, 0xfa,
+            0xe4, 0x60, 0xee, 0xeb, 0xf5 // Echo keyboard and mouse bytes to COM1.
+        ], 0x100);
+        setFile('bios', bios);
+        get('profile').value = 'freedos-vga';
+        get('profile').dispatchEvent(new Event('change'));
+        get('boot').click();
+        await wait(() => serialText() === '>' && !get('mouse-hint').hidden, 'VGA mouse available');
+        const pointer = (type, x, y, buttons) => screen.dispatchEvent(new PointerEvent(type, {
+            pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, buttons, bubbles: true
+        }));
+        pointer('pointermove', 10, 10, 0);
+        pointer('pointermove', 12, 13, 0);
+        await new Promise(resolve => setTimeout(resolve, 120));
+        key('keydown', 'KeyB');
+        await wait(() => serialText().includes('ú'), 'keyboard reached the guest while mouse reporting was disabled');
+        pointer('pointerleave', 0, 0, 0);
+        pointer('pointermove', 10, 10, 0);
+        pointer('pointermove', 12, 13, 0);
+        const packet = (...bytes) => String.fromCharCode(...bytes);
+        await wait(() => serialText().includes(packet(0x28, 2, 0xfd)), 'relative mouse packet');
+        pointer('pointerdown', 12, 13, 1);
+        pointer('pointerup', 12, 13, 0);
+        await wait(() => serialText().includes(packet(9, 0, 0, 8, 0, 0)), 'short click preserves press and release');
+        pointer('pointerdown', 12, 13, 2);
+        await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button packet');
+        const releaseStart = serialText().length;
+        window.dispatchEvent(new Event('blur'));
+        await wait(() => serialText().slice(releaseStart).includes(packet(8, 0, 0)), 'blur releases guest mouse');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 2, 'page leaves no live Worker');
-        return 'Passed: invalid-media recovery, guest framebuffer, keyboard make/break and blur, COM1 backpressure, pause/resume, discard/reset, full screen, floppy download, Worker cleanup';
+        assert(terminated === 3, 'page leaves no live Worker');
+        return 'Passed: console, screen, guest keyboard and PS/2 motion, press/release and blur, floppy download, Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)
@@ -132,7 +167,7 @@ let probe = Probe()
 view.navigationDelegate = probe
 view.load(URLRequest(url: url))
 DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-    view.evaluateJavaScript("[window.probeStage, document.body.innerText].join(' / ')") { details, _ in
+    view.evaluateJavaScript("[window.probeStage, JSON.stringify(document.getElementById('serial')?.textContent)].join(' / ')") { details, _ in
         fputs("Browser player probe timed out: \(details ?? "no page")\n", stderr)
         exit(1)
     }

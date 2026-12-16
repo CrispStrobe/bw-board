@@ -35,8 +35,10 @@
         <span id="status" role="status">Choose a BIOS ROM</span>
       </div>
       <canvas id="screen" width="640" height="400" tabindex="0"
-        aria-label="386 display and keyboard" aria-describedby="keyboard-hint"></canvas>
-      <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.</p>
+        aria-label="386 display and keyboard" aria-describedby="keyboard-hint mouse-hint"></canvas>
+      <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.
+        <span id="mouse-hint" hidden>Move or click over the screen to use the guest mouse.</span>
+      </p>
     </div>
     <p id="error" role="alert" hidden></p>
     <details id="serial-panel" hidden>

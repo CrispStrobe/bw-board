@@ -155,6 +155,9 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         },
         snapshot,
         sendSerial: byte => submit(() => pc.sendSerial(byte)),
+        // An inactive PS/2 device can refuse input indefinitely. A player can
+        // submit motion separately so the keyboard queue still makes progress.
+        sendMouse: event => submit(() => pc.mouseIn(event)),
         readMemory: (address, length) => submit(() => pc.readMemory(address, length)),
         captureFloppy: () => submit(() => pc.captureFloppy()),
         setBreakpoint: spec => submit(() => pc.setBreakpoint(spec)),
