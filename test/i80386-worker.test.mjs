@@ -6,6 +6,7 @@ import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386Target} from '../src/i80386-target.js';
 import {PCAT80386_EXPERIMENTAL} from '../src/experimental/i80386-at-machine.js';
 import {floppyWriteRom} from './fixtures/i80386-floppy-write-rom.mjs';
+import {protectedLoopRom} from './fixtures/i80386-protected-loop-rom.mjs';
 import {createI80386FloppyFromFiles, readI80386FloppyFiles} from '../src/i80386-blank-floppy.js';
 
 function program() {
@@ -76,6 +77,37 @@ test('worker owns persistent CPU and RAM, with the same breakpoint and reset sta
     pc.close();
     await assert.rejects(pending, /closed/);
     await assert.rejects(pc.snapshot(), /closed/);
+});
+
+test('worker counts real protected-mode WASM batches and resets the counters', async t => {
+    const media = {bios: protectedLoopRom()};
+    const fast = await createI80386Worker({media, nativeBlocks: true}, {worker: createNodeI80386Worker()});
+    t.after(fast.close);
+    const slow = await createI80386Worker({media}, {worker: createNodeI80386Worker()});
+    t.after(slow.close);
+    const initial = {backend: 'wasm', wasmSteps: 0, wasmBatches: 0};
+    assert.deepEqual((await fast.resume()).execution, initial);
+    await slow.resume();
+
+    const update = await fast.advance(1_000_000, {video: false, registers: false});
+    assert.equal(update.registers, undefined);
+    assert.ok(update.execution.wasmBatches > 0);
+    assert.ok(update.execution.wasmSteps > update.execution.wasmBatches);
+    const reference = await slow.advance(1_000_000, {video: false});
+    assert.deepEqual(reference.execution, {backend: 'interpreter', wasmSteps: 0, wasmBatches: 0});
+    assert.equal(reference.registers.ecx, 0x12345678);
+    assert.equal(reference.registers.protectedMode, true);
+    assert.equal(reference.timeNs, update.timeNs);
+    const paused = await fast.pause();
+    assert.deepEqual(paused.execution, update.execution);
+    assert.deepEqual(paused.registers, reference.registers);
+
+    assert.deepEqual((await fast.reset()).execution, initial);
+    await fast.resume();
+    const restarted = await fast.advance(1_000_000, {video: false});
+    assert.ok(restarted.execution.wasmSteps > 0);
+    assert.ok(restarted.execution.wasmSteps <= restarted.registers.cpuCycles);
+    assert.ok(restarted.execution.wasmBatches <= restarted.execution.wasmSteps);
 });
 
 test('worker loads BIOS and floppy media, receives keyboard input and publishes UART output once', async t => {

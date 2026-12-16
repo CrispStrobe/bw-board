@@ -405,6 +405,9 @@ final class Probe: NSObject, WKNavigationDelegate {
         await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
             !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
         assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
+        get('execution-panel').open = true;
+        await wait(() => get('execution-stats').textContent === 'WASM blocks · 0 steps in 0 batches',
+            '16-bit disk guest reports WASM enabled with no accelerated work');
         get('execution').value = 'interpreter';
         const protectedAtaWorker = terminated;
         get('demo').click();

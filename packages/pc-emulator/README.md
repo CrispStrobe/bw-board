@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.23.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.24.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -75,7 +75,10 @@ display time and caps work after delayed frames. Before booting, choose
 **Execution → WASM blocks (experimental)** to try acceleration on eligible
 32-bit code. The same opt-in is available as `--native-blocks` in the CLI
 or `nativeBlocks: true` in the Worker API. 16-bit guest code still executes
-in the interpreter. ATA disk export is available with either setting.
+in the interpreter. Open **Execution statistics** below the screen to see
+how many steps ran in WASM since boot or Reset. Use `--report FILE` for the
+same counts and wall-clock measurements in the CLI. ATA disk export is
+available with either setting.
 After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial

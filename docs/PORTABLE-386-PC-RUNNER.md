@@ -40,7 +40,10 @@ to a file if the guest emits binary output.
 by an execution quantum. The wall deadline applies to the Worker. A deadline,
 invalid media, a refused input or a reported serial overflow exits with an
 error. The state report includes the actual guest time, final registers and
-stop reason. An available frame is written in binary PPM format.
+stop reason. The execution report includes the selected backend, actual
+WASM work, wall time from resume through final snapshot, and simulated time
+divided by that wall time. Media loading and output-file writes are outside
+the timed run. An available frame is written in binary PPM format.
 
 Run the fixture and the adjacent Worker contracts with:
 
@@ -96,7 +99,10 @@ player. Version 0.22 fixes breakpoint delivery after an opt-in native
 block returns to the address where execution resumed. In the debugger's
 execution loop, 16-bit guest code goes directly to the interpreter.
 Version 0.23 adds browser and CLI opt-ins for WASM blocks and supports
-idle ATA master exports during a paused WASM session.
+idle ATA master exports during a paused WASM session. Version 0.24 adds
+**Execution statistics** to the player and execution measurements to
+the CLI's JSON report. WASM step counts include batched REP iterations
+and reset when the player resets the guest.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -115,6 +121,13 @@ Seven samples per mode ran twenty 10 ms guest slices each after warm-up.
 Both modes finished with the same PC and cycle counts. The host was
 busy and timings varied widely. This loop measures a favorable 32-bit
 case and does not estimate DOS, BIOS or boot performance.
+
+The CLI's 500 ms protected-mode loop from
+`test/fixtures/i80386-protected-loop-rom.mjs` measured 0.64× real time
+interpreted and 2.08× with WASM, using the median of three alternating runs
+per mode on the same Mac. Each WASM run counted 499,247 accelerated steps.
+Final CPU registers matched across all six runs. This measurement includes
+the Worker round trips and applies to this fixture.
 
 
 ### BIOS layout check

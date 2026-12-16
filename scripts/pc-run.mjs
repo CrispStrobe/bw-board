@@ -160,6 +160,7 @@ async function run(values) {
     const budget = guestMs * 1e6;
     let elapsed = 0, cursor = 0, droppedSerialBytes = 0;
     try {
+        const startedAt = performance.now();
         let state = await pc.resume();
         const startNs = state.timeNs;
         droppedSerialBytes += await emitSerial(state);
@@ -182,6 +183,7 @@ async function run(values) {
 
         const final = await pc.snapshot({video: Boolean(values.screen)});
         droppedSerialBytes += await emitSerial(final);
+        const runWallMs = performance.now() - startedAt;
         if (values.screen) await writeFile(values.screen, ppm(final.frame), {flag: 'wx'});
         if (values['save-floppy']) await writeFile(values['save-floppy'], await pc.captureFloppy(), {flag: 'wx'});
         if (values['save-hdd']) {
@@ -191,9 +193,12 @@ async function run(values) {
             await writeFile(values['save-hdd'], snapshot.bytes, {flag: 'wx'});
         }
         if (values.report) {
+            const guestElapsedNs = final.timeNs - startNs;
             const report = {
                 schema: 'bw.pc-run.v1', profile, timeNs: final.timeNs.toString(), inputsDelivered: cursor,
                 stop: final.status === 'halted' ? 'halted' : 'budget', haltReason: final.haltReason,
+                execution: {...final.execution, guestElapsedNs: guestElapsedNs.toString(), runWallMs,
+                    realtimeFactor: runWallMs > 0 ? Number(guestElapsedNs) / (runWallMs * 1e6) : null},
                 droppedSerialBytes, registers: final.registers
             };
             await writeFile(values.report, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});

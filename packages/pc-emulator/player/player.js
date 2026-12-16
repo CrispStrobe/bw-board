@@ -12,6 +12,9 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const speed = element('speed');
+const executionPanel = element('execution-panel');
+const executionStats = element('execution-stats');
+const number = new Intl.NumberFormat();
 const serialPanel = element('serial-panel');
 const discardFloppyWrites = element('discard-floppy-writes');
 const discardAtaWrites = element('discard-hdd-writes');
@@ -116,8 +119,27 @@ function applyFrame(frame) {
     surface.putImageData(new ImageData(frame.rgba, frame.width, frame.height), 0, 0);
 }
 
+function showExecution(active, force = false) {
+    if (!executionPanel.open || !active?.execution) return;
+    const now = performance.now();
+    if (!force && now < (active.nextExecutionUpdate ?? 0)) return;
+    active.nextExecutionUpdate = now + 250;
+    const {backend, wasmSteps, wasmBatches} = active.execution;
+    const text = backend === 'interpreter' ? 'Interpreter' :
+        `WASM blocks · ${number.format(wasmSteps)} steps in ${number.format(wasmBatches)} batches`;
+    if (executionStats.textContent !== text) executionStats.textContent = text;
+}
+
+executionPanel.addEventListener('toggle', () => showExecution(owner, true));
+
 function update(active, state) {
     if (owner !== active) return;
+    if (state.execution) {
+        const previousSteps = active.execution?.wasmSteps ?? 0;
+        active.execution = state.execution;
+        executionPanel.hidden = false;
+        showExecution(active, state.status === 'halted' || state.execution.wasmSteps < previousSteps);
+    }
     if (state.floppyWriteRevision !== undefined && state.floppyWriteRevision !== active.floppyRevision) {
         active.floppyRevision = state.floppyWriteRevision;
         discardFloppyWrites.checked = false;
@@ -200,6 +222,9 @@ function clearGuestDisplay() {
     newFloppyFiles.value = '';
     swapFloppyFile.value = '';
     swapFloppyProtect.checked = false;
+    executionPanel.open = false;
+    executionPanel.hidden = true;
+    executionStats.textContent = '';
     element('floppy-panel').open = false;
     serialPanel.open = false;
     element('serial-input').value = '';
