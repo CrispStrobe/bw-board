@@ -1,8 +1,13 @@
-## Portable 386 WASM boot and ATA export — ACTIVE, 2026-12-16
+## Portable 386 WASM boot and ATA export — DONE, 2026-12-16
 
 Owner: Codex. Base: `61dc7fd`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-ata-native.Yevuuv/board`.
 Scope: synchronous native dispatcher ATA snapshot qualification, portable
 browser and CLI opt-in, package version, operator notes and tests.
+Verification: 148 focused Node checks and eight offline installed-package
+checks passed. The native regression exported a detached sector between
+verified WASM batches. Windowless WebKit checked the WASM selection,
+pending ATA refusal, completed sector download and reboot protection.
+Hosted CI was skipped.
 
 ## Portable 386 native execution and debugger — DONE, 2026-12-16
 

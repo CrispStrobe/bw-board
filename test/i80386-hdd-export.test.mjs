@@ -170,7 +170,7 @@ test('running or resumed-before-copy request refuses; halted pending step is ine
   const pending=t.snapshotAtaMaster();t.run();assert.equal((await pending).refused.code,'snapshot-running');
  });
 });
-test('native dispatcher, active ATA, unavailable and rejected hashing refuse',async()=>{
+test('unqualified dispatcher, active ATA, unavailable and rejected hashing refuse',async()=>{
  const {a,m,t}=setup();Object.defineProperty(a,'nativeDispatcher',{configurable:true,value:{}});
  assert.equal((await t.snapshotAtaMaster()).refused.code,'snapshot-backend-unsupported');
  Object.defineProperty(a,'nativeDispatcher',{configurable:true,value:null});

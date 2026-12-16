@@ -18,6 +18,12 @@
             <option value="freedos-vga">386 AT · VGA</option>
           </select>
         </label>
+        <label>Execution
+          <select name="execution" id="execution">
+            <option value="interpreter">Interpreter</option>
+            <option value="wasm">WASM blocks (experimental)</option>
+          </select>
+        </label>
         <label>BIOS ROM <input type="file" name="bios" required></label>
         <label id="vga-slot" hidden>VGA ROM <input type="file" name="vga-rom" disabled></label>
         <label id="boot-order-slot" hidden>Boot order

@@ -49,6 +49,7 @@ final class Probe: NSObject, WKNavigationDelegate {
         const floppy = new Uint8Array(368640);
         floppy.set([0x42, 0x57, 0x38, 0x36]);
         let terminated = 0;
+        let nativeBoot = false;
         const terminate = Worker.prototype.terminate;
         Worker.prototype.terminate = function () { terminated++; return terminate.call(this); };
         const post = Worker.prototype.postMessage;
@@ -74,6 +75,7 @@ final class Probe: NSObject, WKNavigationDelegate {
                 }));
                 return;
             }
+            if (message.command === 'init') nativeBoot = message.args.nativeBlocks;
             if (holdNextInit && message.command === 'init') {
                 holdNextInit = false;
                 heldInit = true;
@@ -398,9 +400,12 @@ final class Probe: NSObject, WKNavigationDelegate {
         await wait(() => get('error').textContent.includes('does not match the 8x17 layout') && !get('boot').disabled,
             'wrong geometry is rejected before boot');
         get('ata-layout').value = '8×32';
+        get('execution').value = 'wasm';
         get('boot').click();
         await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
             !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
+        assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
+        get('execution').value = 'interpreter';
         const protectedAtaWorker = terminated;
         get('demo').click();
         await wait(() => get('error').textContent.includes('hard disk has a write in progress') &&
@@ -557,7 +562,7 @@ let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 650), configu
 let probe = Probe()
 view.navigationDelegate = probe
 view.load(URLRequest(url: url))
-DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
     view.evaluateJavaScript("[window.probeStage, JSON.stringify(document.getElementById('serial')?.textContent)].join(' / ')") { details, _ in
         fputs("Browser player probe timed out: \(details ?? "no page")\n", stderr)
         exit(1)

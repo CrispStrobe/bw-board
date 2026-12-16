@@ -26,6 +26,7 @@ Media
   --boot-order ORDER         floppy-first (default) or disk-first, VGA only
 
 Execution
+  --native-blocks            Enable experimental WASM blocks for eligible 32-bit code
   --guest-ms N               Simulated budget, 1–60000 ms (default 1000)
   --key MS:BYTE              Schedule a raw keyboard scancode (repeatable)
   --serial-in MS:BYTE        Schedule a COM1 receive byte (repeatable)
@@ -45,7 +46,7 @@ const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024,
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
     'blank-floppy', 'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
-    'floppy-read-only': {type: 'boolean'}, 'floppy-file': {type: 'string', multiple: true},
+    'native-blocks': {type: 'boolean'}, 'floppy-read-only': {type: 'boolean'}, 'floppy-file': {type: 'string', multiple: true},
     key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
 function duration(value, name, maximum) {
@@ -151,6 +152,7 @@ async function run(values) {
     const pc = await createI80386Worker({
         profile: profile === 'at' ? undefined : profile,
         bootOrder: values['boot-order'],
+        nativeBlocks: values['native-blocks'],
         floppyWriteProtected: values['floppy-read-only'],
         media, ataGeometry
     },
