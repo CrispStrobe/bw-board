@@ -173,6 +173,11 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+## Portable 386 native read through masks and shifts — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `102defb`.
+Scope: select guarded WASM read windows through register masks and shifts,
+test the dispatcher and update the portable player.
 
 ## Portable 386 native read through address arithmetic — DONE, 2026-12-16
 
