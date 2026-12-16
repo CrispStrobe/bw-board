@@ -1,3 +1,11 @@
+## Standalone 386 ATA disk export — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `d49ad60`. Scope: expose the existing stopped,
+idle ATA-master snapshot over the 386 Worker, standalone player and CLI.
+Own those callers, package types, tests and operator notes. The ATA
+device, snapshot policy, managed-machine paths and firmware stay in
+their existing lanes.
+
 ## Standalone 386 PS/2 pointer — DONE, 2026-12-16
 
 Owner: Codex. Base: `eda40ad`. Scope: add mouse input for VGA/PS/2
