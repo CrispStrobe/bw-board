@@ -53,12 +53,17 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 unsaved floppy writes — ACTIVE, 2026-12-16
+## Standalone 386 unsaved floppy writes — DONE, 2026-12-16
 
 Owner: Codex. Base: `9085874`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-dirty.l5pFyf/board`.
 Scope: expose actual floppy write revisions and protect unsaved writes
 during media changes in the standalone player. Own device accounting,
 the related Worker state, player controls, tests and notes.
+Verification: 110 focused Node checks and eight offline installed-package
+checks passed. The floppy controller counts full writes, partial DMA
+writes and valid formatting. Windowless WebKit checked refused eject,
+replacement and boot, reset persistence, saving written bytes and
+discard permission invalidation on a newer write. Hosted CI was skipped.
 
 ## Standalone 386 FAT12 file download — DONE, 2026-12-16
 

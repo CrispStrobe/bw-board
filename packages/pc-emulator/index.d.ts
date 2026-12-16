@@ -39,6 +39,8 @@ export type PcFrame = {
 export interface PcState {
     status: 'running' | 'halted';
     timeNs: bigint;
+    /** Committed sector writes to the current drive A: image since mounting it. */
+    floppyWriteRevision?: number;
     haltReason: {cause: string; bp?: number} | null;
     registers?: PcRegisters;
     serial?: Uint8Array;

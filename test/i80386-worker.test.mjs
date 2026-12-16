@@ -214,31 +214,35 @@ test('guest floppy writes honor per-mount protection and keep it through reset',
     }, {worker: createNodeI80386Worker()});
     t.after(pc.close);
 
-    async function runGuestWrite(expected) {
+    async function runGuestWrite(expected, revision) {
         await pc.resume();
         const result = await pc.advance(10000000, {video: false});
         assert.equal(result.registers.halted, true);
         assert.equal(new TextDecoder().decode(result.serial), expected);
+        assert.equal(result.floppyWriteRevision, revision);
         await pc.pause();
         return pc.captureFloppy();
     }
 
-    assert.deepEqual(await runGuestWrite('2'), floppy);
+    assert.deepEqual(await runGuestWrite('2', 0), floppy);
     await pc.reset();
-    assert.deepEqual(await runGuestWrite('2'), floppy, 'reset does not change write protection');
+    assert.deepEqual(await runGuestWrite('2', 0), floppy, 'reset does not change write protection');
 
     // With no options the new image is writable, even after a protected mount.
     await pc.replaceFloppy(floppy);
     await pc.reset();
-    const written = await runGuestWrite('0');
+    const written = await runGuestWrite('0', 1);
     const expected = floppy.slice();
     expected.fill(0x5a, 0, 512);
     assert.deepEqual(written, expected);
+    assert.equal((await pc.reset()).floppyWriteRevision, 1, 'reset keeps the write revision of the mounted disk');
 
     await pc.replaceFloppy(floppy, {writeProtected: true});
     await assert.rejects(pc.replaceFloppy(written, {writeProtected: 'false'}), /requires a boolean/);
     await pc.reset();
-    assert.deepEqual(await runGuestWrite('2'), floppy);
+    assert.deepEqual(await runGuestWrite('2', 0), floppy);
+    await pc.ejectFloppy();
+    assert.equal((await pc.snapshot()).floppyWriteRevision, 0);
 });
 
 test('extracts file bytes written by the guest to the mounted floppy', async t => {

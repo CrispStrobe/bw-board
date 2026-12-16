@@ -12,6 +12,7 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
+const discardFloppyWrites = element('discard-floppy-writes');
 const newFloppyFiles = element('new-floppy-files');
 const swapFloppyProtect = element('swap-floppy-protect');
 const swapFloppyFile = element('swap-floppy-file');
@@ -27,6 +28,16 @@ let startedOnce = false;
 function error(message = '') {
     element('error').textContent = message;
     element('error').hidden = !message;
+}
+
+function hasUnsavedFloppyWrites(active) {
+    return Boolean(active?.floppy && active.floppyRevision !== active.savedFloppyRevision);
+}
+
+function requireFloppyDiscardAllowed(active) {
+    if (hasUnsavedFloppyWrites(active) && !discardFloppyWrites.checked) {
+        throw new Error('The floppy has unsaved writes. Save floppy or allow the writes to be discarded.');
+    }
 }
 
 function controls() {
@@ -49,8 +60,11 @@ function controls() {
     element('blank-floppy-size').disabled = busy;
     element('create-floppy').disabled = busy;
     const floppy = owner?.floppy;
+    const unsaved = hasUnsavedFloppyWrites(owner);
+    element('floppy-write-guard').hidden = !unsaved;
+    discardFloppyWrites.disabled = busy || !unsaved;
     const floppyStatus = floppy
-        ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}`
+        ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}${unsaved ? ' · unsaved writes' : ''}`
         : 'Drive A: empty';
     if (element('floppy-status').textContent !== floppyStatus) element('floppy-status').textContent = floppyStatus;
     element('save').disabled = busy || !owner?.floppy;
@@ -82,6 +96,10 @@ function applyFrame(frame) {
 
 function update(active, state) {
     if (owner !== active) return;
+    if (state.floppyWriteRevision !== undefined && state.floppyWriteRevision !== active.floppyRevision) {
+        active.floppyRevision = state.floppyWriteRevision;
+        discardFloppyWrites.checked = false;
+    }
     if (Object.hasOwn(state, 'frame')) applyFrame(state.frame);
     if (state.serial?.length || state.droppedSerialBytes) {
         if (!active.serial) serialPanel.open = true;
@@ -137,6 +155,7 @@ function schedule(active) {
 function close() {
     const previous = owner;
     owner = undefined;
+    discardFloppyWrites.checked = false;
     showFloppyFiles(null);
     newFloppyFiles.value = '';
     swapFloppyFile.value = '';
@@ -170,8 +189,19 @@ async function readMedia() {
 
 async function boot(demo = false) {
     if (element('boot').disabled) return;
+    const previous = owner;
+    if (previous?.session && previous.floppy) {
+        const allowed = await performAction(active => withPausedGuest(active, () => {
+            requireFloppyDiscardAllowed(active);
+            return true;
+        }));
+        if (!allowed || owner !== previous) return;
+    }
     close();
-    const active = {controller: new AbortController(), demo, busy: false, held: new Set(), releases: [], pointer: createPcPointer(), serial: '', raf: null};
+    const active = {
+        controller: new AbortController(), demo, busy: false, held: new Set(), releases: [],
+        pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0
+    };
     owner = active;
     startedOnce = true;
     serialPanel.open = false;
@@ -234,25 +264,27 @@ form.elements.namedItem('hdd').addEventListener('change', event => {
 });
 configureProfile();
 
-function action(id, operation) {
-    element(id).addEventListener('click', async () => {
-        const active = owner;
-        if (!active?.session || active.busy) return;
-        active.busy = true;
-        error();
-        controls();
-        try {
-            await operation(active);
-        } catch (failure) {
-            if (owner === active) error(failure.message);
-        } finally {
-            if (owner === active) {
-                active.busy = false;
-                controls();
-                schedule(active);
-            }
+async function performAction(operation) {
+    const active = owner;
+    if (!active?.session || active.busy) return;
+    active.busy = true;
+    error();
+    controls();
+    try {
+        return await operation(active);
+    } catch (failure) {
+        if (owner === active) error(failure.message);
+    } finally {
+        if (owner === active) {
+            active.busy = false;
+            controls();
+            schedule(active);
         }
-    });
+    }
+}
+
+function action(id, operation) {
+    element(id).addEventListener('click', () => void performAction(operation));
 }
 
 action('run', ({session}) => session.resume());
@@ -282,9 +314,11 @@ async function saveDisk(active, capture, filename) {
     releaseAll(active);
     active.pointer.release(true);
     await active.session.pause();
-    if (owner !== active) return;
+    if (owner !== active) return false;
     const bytes = await capture(active.session);
-    if (owner === active) downloadFile(bytes, filename);
+    if (owner !== active) return false;
+    downloadFile(bytes, filename);
+    return true;
 }
 
 function downloadFile(bytes, filename) {
@@ -314,10 +348,14 @@ async function withPausedGuest(active, operation) {
 
 async function changeFloppy(active, bytes, floppy = null) {
     return withPausedGuest(active, async session => {
+        requireFloppyDiscardAllowed(active);
         if (bytes) await session.replaceFloppy(bytes, {writeProtected: floppy.writeProtected});
         else await session.ejectFloppy();
         if (owner !== active) return;
         active.floppy = floppy;
+        active.floppyRevision = 0;
+        active.savedFloppyRevision = 0;
+        discardFloppyWrites.checked = false;
         showFloppyFiles(null);
         if (floppy) {
             swapFloppyFile.value = '';
@@ -377,7 +415,12 @@ action('create-floppy', async active => {
 });
 action('eject-floppy', active => changeFloppy(active));
 
-action('save', active => saveDisk(active, session => session.captureFloppy(), '386-floppy.img'));
+action('save', async active => {
+    discardFloppyWrites.checked = false;
+    if (await saveDisk(active, session => session.captureFloppy(), '386-floppy.img')) {
+        active.savedFloppyRevision = active.floppyRevision;
+    }
+});
 action('save-hdd', active => saveDisk(active, async session => {
     const snapshot = await session.snapshotAtaMaster();
     if (snapshot?.refused) {

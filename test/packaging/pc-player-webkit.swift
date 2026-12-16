@@ -331,8 +331,75 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('boot-order').value = 'floppy-first';
         get('boot').click();
         await wait(() => serialText() === 'a', 'floppy-first reaches guest CMOS');
+        const writer = new Uint8Array(0x10000);
+        writer.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
+        const out = byte => [0xb0, byte, 0xee];
+        const writeOnB = [
+            0xe4, 0x60, 0x3c, 0x30, 0x75, 0xfa, // Wait for B.
+            ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // Write C0/H0/R1 using PIO.
+            0x43, 0x88, 0xd8, 0xb9, 0, 2, 0xee, 0xe2, 0xfd, // Fill the sector with the next byte.
+            0xb9, 7, 0, 0xec, 0xe2, 0xfd, // Drain the result FIFO.
+            0xba, 0xf8, 3, ...out(0x57), 0xba, 0xf5, 3 // Mark the write on COM1.
+        ];
+        writer.set([
+            0xfa, 0xbb, 0x5a, 0, 0xba, 0xf2, 3, ...out(0x14),
+            0xba, 0xf5, 3, ...[0x03, 0xdf, 0x03].flatMap(out),
+            ...writeOnB, 0xeb, (-writeOnB.length - 2) & 0xff
+        ], 0x100);
+        setFile('bios', writer);
+        setFile('floppy', floppy);
+        get('media').elements.namedItem('hdd').value = '';
+        get('profile').value = 'at';
+        get('profile').dispatchEvent(new Event('change'));
+        get('boot-floppy-protect').checked = false;
+        get('boot').click();
+        await wait(() => !get('pause').disabled && get('save').disabled === false &&
+            serialText() === '', 'new floppy writer is running');
+        const beforeGuard = terminated;
+        const pressB = () => {
+            key('keydown', 'KeyB');
+            key('keyup', 'KeyB');
+        };
+        pressB();
+        await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'guest write makes floppy unsaved');
+        get('eject-floppy').click();
+        await wait(() => get('error').textContent.includes('unsaved writes') &&
+            !get('pause').disabled, 'dirty eject is refused and guest stays running');
+        get('floppy-panel').open = true;
+        selectSwap('guarded', floppy);
+        get('mount-floppy').click();
+        await wait(() => get('error').textContent.includes('unsaved writes') &&
+            !get('pause').disabled, 'dirty replacement is refused and guest stays running');
+        get('demo').click();
+        await wait(() => get('error').textContent.includes('unsaved writes') &&
+            !get('pause').disabled, 'dirty boot is refused and guest stays running');
+        assert(terminated === beforeGuard && serialText() === 'W' &&
+            get('floppy-status').textContent.includes('unsaved writes'), 'refusal keeps the current guest and floppy');
+        get('reset').click();
+        await wait(() => serialText() === '' && !get('pause').disabled &&
+            !get('floppy-write-guard').hidden, 'guest reset keeps unsaved writes');
+        download = undefined;
+        get('save').click();
+        await wait(() => download === '386-floppy.img' && get('floppy-write-guard').hidden,
+            'saving the floppy clears the guard for the downloaded revision');
+        const guestBytes = new Uint8Array(await captured.arrayBuffer());
+        assert(guestBytes[0] === 0x5b && guestBytes[511] === 0x5b, 'download includes the guest sector write');
+
+        get('run').click();
+        await wait(() => !get('pause').disabled, 'resume after floppy download');
+        pressB();
+        await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'a later write restores the guard');
+        get('discard-floppy-writes').checked = true;
+        pressB();
+        await wait(() => serialText() === 'WW' && !get('discard-floppy-writes').checked,
+            'another write clears permission for the older revision');
+        get('discard-floppy-writes').checked = true;
+        get('eject-floppy').click();
+        await wait(() => get('floppy-status').textContent === 'Drive A: empty' &&
+            !get('pause').disabled && get('floppy-write-guard').hidden, 'explicit discard ejects the dirty floppy');
+        assert(terminated === beforeGuard, 'eject does not restart the guest');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 8, 'page leaves no live Worker');
+        assert(terminated === 9, 'page leaves no live Worker');
         return 'Passed: demo, console, physical and text keyboard, PS/2, disk export/reopen, boot orders and Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
