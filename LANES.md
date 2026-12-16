@@ -1,8 +1,14 @@
-## Standalone 386 windowless WebKit probe diagnostics — ACTIVE, 2026-12-16
+## Standalone 386 windowless WebKit probe diagnostics — DONE, 2026-12-16
 
 Owner: Codex. Base: `0b38e3e`.
 Scope: bound and identify standalone player probe failures, and qualify
 the installed package on a windowless WebKit process.
+Verification: the 120 second run reached exported ATA disk reopen before
+the harness deadline. The full windowless 0.32.0 installed-player probe
+passed with a 300 second budget, including disk reopen and Worker cleanup.
+Controlled runs verified the last-check diagnostic for a stalled page,
+the provisional navigation error and rejection of an invalid timeout.
+Hosted CI was skipped.
 
 ## Portable 386 native read through masks and shifts — DONE, 2026-12-16
 

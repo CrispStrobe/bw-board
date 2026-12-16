@@ -97,6 +97,11 @@ the port in this example:
 swift test/packaging/pc-player-webkit.swift http://127.0.0.1:8000/player/
 ```
 
+The probe runs without a window. On a busy Mac, set
+`BW_PC_WEBKIT_TIMEOUT_SECONDS=300` for more time (the default is 120).
+A timeout reports the last check reached, even if the WebKit content
+process stops responding.
+
 For touch devices or pasted commands, open **Type into guest** beneath the
 screen. **Type** sends up to 63 printable ASCII characters as US-position
 keystrokes. **Type + Enter** adds Return. Esc, Tab, Backspace and the
