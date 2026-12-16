@@ -1,3 +1,10 @@
+## Standalone 386 blank floppy creation — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `4d83342`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-blank.3jabA4/board`.
+Scope: create empty FAT12 floppies for the portable 386 player and CLI,
+reuse the existing floppy mount path, and verify filesystem and guest I/O.
+Own the related package metadata, documentation and tests.
+
 ## Standalone 386 floppy write protection — DONE, 2026-12-16
 
 Owner: Codex. Base: `b40a384`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-protect.105vbD/board`.
