@@ -299,7 +299,13 @@ final class Probe: NSObject, WKNavigationDelegate {
             'wrong geometry is rejected before boot');
         get('ata-layout').value = '8×32';
         get('boot').click();
-        await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'guest started ATA write');
+        await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
+            !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
+        const protectedAtaWorker = terminated;
+        get('demo').click();
+        await wait(() => get('error').textContent.includes('hard disk has a write in progress') &&
+            !get('pause').disabled, 'pending ATA write prevents a different boot');
+        assert(terminated === protectedAtaWorker && serialText() === '>', 'refused boot preserves the ATA transfer');
         download = undefined;
         captured = undefined;
         get('save-hdd').click();
@@ -307,25 +313,34 @@ final class Probe: NSObject, WKNavigationDelegate {
         assert(!download && !captured, 'active ATA export produces no file');
         get('run').click();
         await wait(() => !get('pause').disabled, 'resume pending write');
+        get('discard-hdd-writes').checked = true;
         key('keydown', 'KeyB');
-        await wait(() => serialText() === '>+', 'guest completed ATA write');
+        await wait(() => serialText() === '>+' && !get('discard-hdd-writes').checked,
+            'commit clears discard permission for the earlier pending write');
+        get('boot').click();
+        await wait(() => get('error').textContent.includes('hard disk has unsaved writes') &&
+            !get('pause').disabled, 'committed but unsaved ATA write prevents another boot');
+        assert(terminated === protectedAtaWorker && serialText() === '>+', 'refusal preserves the guest and its written sector');
         get('save-hdd').click();
-        await wait(() => download, 'ATA disk download');
+        await wait(() => download && get('hdd-write-guard').hidden, 'ATA disk download clears the guard');
         assert(download === '386-hard-disk-8x32.img', 'named ATA download');
         const savedDisk = new Uint8Array(await captured.arrayBuffer());
         assert(savedDisk.length === disk.length &&
             savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
         setFile('hdd', savedDisk);
         get('boot').click();
-        await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'reopen exported custom-layout disk');
+        await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
+            !get('hdd-write-guard').hidden, 'reopen exported disk and start a fresh pending write');
         // A tiny BIOS prints the CMOS byte programmed by the player, converted
         // to an ASCII letter by adding 40h. 12h -> R, 21h -> a.
         bios.set([0xfa, 0xb0, 0x3d, 0xe6, 0x70, 0xe4, 0x71, 0x04, 0x40, 0xba, 0xf8, 3, 0xee, 0xf4], 0x100);
         setFile('bios', bios);
         assert(!get('boot-order-slot').hidden, 'VGA shows the boot selector');
         get('boot-order').value = 'disk-first';
+        get('discard-hdd-writes').checked = true;
         get('boot').click();
-        await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first reaches guest CMOS');
+        await wait(() => serialText() === 'R' && !get('pause').disabled &&
+            get('hdd-write-guard').hidden, 'explicit discard permits the ATA-first boot');
         get('reset').click();
         await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first survives reset');
         get('boot-order').value = 'floppy-first';

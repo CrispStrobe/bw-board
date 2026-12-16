@@ -41,6 +41,10 @@ export interface PcState {
     timeNs: bigint;
     /** Committed sector writes to the current drive A: image since mounting it. */
     floppyWriteRevision?: number;
+    /** Committed sector writes to the currently attached ATA master image. */
+    ataMasterWriteRevision?: number;
+    /** An ATA data-out command is awaiting words or the next sector. */
+    ataWritePending?: boolean;
     haltReason: {cause: string; bp?: number} | null;
     registers?: PcRegisters;
     serial?: Uint8Array;

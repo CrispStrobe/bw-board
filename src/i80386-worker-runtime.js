@@ -18,10 +18,13 @@ export function attachI80386Worker(port) {
     let droppedSerialBytes = 0;
 
     function snapshot(video, registers = true) {
+        const ata = adapter.machine.ata;
         const state = {
             status: target.state(),
             timeNs: adapter.timeNs(),
             floppyWriteRevision: adapter.floppyWriteRevision(),
+            ataMasterWriteRevision: ata?.masterWriteRevision ?? 0,
+            ataWritePending: ata?.writePending ?? false,
             haltReason
         };
         if (registers || state.status === 'halted') state.registers = target.regs();

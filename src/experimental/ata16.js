@@ -29,6 +29,7 @@ export class ExperimentalATA16 {
     if (image.length !== cylinders * heads * sectors * 512)
       throw new Error('ATA image size does not match geometry');
     this.image = new Uint8Array(image);
+    this.masterWriteRevision = 0;
     if (slaveImage !== null && (!(slaveImage instanceof Uint8Array) || slaveImage.length !== image.length))
       throw new Error('ATA slave image must match the master image size');
     this.slaveImage = slaveImage === null ? null : new Uint8Array(slaveImage);
@@ -43,6 +44,8 @@ export class ExperimentalATA16 {
   }
 
   _media() { return (this.driveHead & 0x10) && this.slaveImage && this.slaveEnabled ? this.slaveImage : this.image; }
+
+  get writePending() { return this.direction === 'write' || this._intersector === 'write'; }
 
   reset() {
     const wasOutput = this._irqOutput ?? false;
@@ -284,7 +287,9 @@ export class ExperimentalATA16 {
     this.buffer[byte + 1] = value >>> 8 & 0xff;
     if (++this.wordIndex !== 256) return;
     const lba = this._lba();
-    this._media().set(this.buffer, lba * 512);
+    const media = this._media();
+    media.set(this.buffer, lba * 512);
+    if (media === this.image) this.masterWriteRevision++;
     if (this._advanceAddress()) {
       this._beginIntersector('write');
     }
