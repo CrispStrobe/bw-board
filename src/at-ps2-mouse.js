@@ -1,3 +1,11 @@
+const clampAxis = value => Math.max(-255, Math.min(255, value));
+
+function validateSample(dx, dy, buttons) {
+    if (!Number.isInteger(dx) || !Number.isInteger(dy) || !Number.isInteger(buttons) ||
+        buttons < 0 || buttons > 7)
+        throw new TypeError('PS/2 mouse input requires integer dx, dy and buttons 0..7');
+}
+
 /** Bounded standard three-byte PS/2 mouse, attached to an AT 8042 aux port. */
 export class ATPS2Mouse {
     constructor() { this.reset(); }
@@ -10,13 +18,28 @@ export class ATPS2Mouse {
         this.buttons=0;
         this.pending=null;
         this.lastReply=0xfa;
+        this.clearMotion();
+    }
+    clearMotion() {
+        this.motionX = 0;
+        this.motionY = 0;
+        this.motionOverflow = 0;
+    }
+    sampleRemote(dx, dy, buttons) {
+        validateSample(dx, dy, buttons);
+        const x = this.motionX + dx;
+        const y = this.motionY + dy;
+        this.motionX = clampAxis(x);
+        this.motionY = clampAxis(y);
+        if (x !== this.motionX) this.motionOverflow |= 0x40;
+        if (y !== this.motionY) this.motionOverflow |= 0x80;
+        this.buttons = buttons;
     }
     packet(dx=0,dy=0,buttons=this.buttons) {
-        if(!Number.isInteger(dx)||!Number.isInteger(dy)||!Number.isInteger(buttons)||
-            buttons<0||buttons>7)throw new TypeError('PS/2 mouse input requires integer dx, dy and buttons 0..7');
+        validateSample(dx, dy, buttons);
         // Host +Y is screen-down; the PS/2 wire convention is +Y up.
-        const x=Math.max(-255,Math.min(255,dx));
-        const y=Math.max(-255,Math.min(255,-dy));
+        const x=clampAxis(dx);
+        const y=clampAxis(-dy);
         this.buttons=buttons;
         return [0x08|buttons|(x<0?0x10:0)|(y<0?0x20:0)|
             (dx!==x?0x40:0)|(dy!==-y?0x80:0),x&255,y&255];
@@ -40,22 +63,37 @@ export class ATPS2Mouse {
         else if(value===0xf0)this.remote=true;
         else if(value===0xe9)reply=[0xfa,(this.remote?0x40:0)|(this.reporting?0x20:0)|
             (this.scaling21?0x10:0)|this.buttons,this.resolution,this.sampleRate];
-        else if(value===0xeb)reply=[0xfa,...this.packet()];
-        else if(value===0xfe)reply=[this.lastReply];
+        else if(value===0xeb){
+            const packet=this.packet(this.motionX,this.motionY);
+            packet[0]|=this.motionOverflow;
+            reply=[0xfa,...packet];
+        }
+        else if(value===0xfe)return [this.lastReply];
         else return null;
+        this.clearMotion();
         this.lastReply=reply.at(-1);
         return reply;
     }
     getState() { return {reporting:this.reporting,remote:this.remote,scaling21:this.scaling21,
         resolution:this.resolution,sampleRate:this.sampleRate,buttons:this.buttons,
-        pending:this.pending,lastReply:this.lastReply}; }
+        pending:this.pending,lastReply:this.lastReply,
+        ...(this.motionX || this.motionY || this.motionOverflow
+            ? {motionX:this.motionX,motionY:this.motionY,motionOverflow:this.motionOverflow}
+            : {})}; }
     setState(s) {
+        // Checkpoints written before remote-mode sampling have no counters.
+        const {motionX=0,motionY=0,motionOverflow=0}=s??{};
         if(!s||typeof s.reporting!=='boolean'||typeof s.remote!=='boolean'||
             typeof s.scaling21!=='boolean'||!Number.isInteger(s.resolution)||s.resolution<0||
             s.resolution>3||!Number.isInteger(s.sampleRate)||s.sampleRate<0||s.sampleRate>255||
             !Number.isInteger(s.buttons)||s.buttons<0||s.buttons>7||
             ![null,0xf3,0xe8].includes(s.pending)||!Number.isInteger(s.lastReply)||
-            s.lastReply<0||s.lastReply>255)throw new Error('AT PS/2 mouse state is invalid');
-        Object.assign(this,s);
+            s.lastReply<0||s.lastReply>255||
+            !Number.isInteger(motionX)||Math.abs(motionX)>255||
+            !Number.isInteger(motionY)||Math.abs(motionY)>255||
+            ![0,0x40,0x80,0xc0].includes(motionOverflow)||
+            (!s.remote&&(motionX||motionY||motionOverflow)))
+            throw new Error('AT PS/2 mouse state is invalid');
+        Object.assign(this,s,{motionX,motionY,motionOverflow});
     }
 }

@@ -73,13 +73,57 @@ test('mouse commands and checkpoint preserve reporting, parameters and pending a
   assert.equal(restored.injectMouse({dx:1}),false);
   restored.writeCommand(0xa8);
   send(restored,0xf0);drain(restored);
-  assert.equal(restored.injectMouse({dx:1}),false);
+  assert.equal(restored.injectMouse({dx:1}),true);
+  assert.deepEqual(drain(restored),[]);
   send(restored,0xea);drain(restored);
+  send(restored,0xeb);
+  assert.deepEqual(drain(restored),[0xfa,0x0a,0,0]);
   assert.equal(restored.injectMouse({dx:1}),true);
   drain(restored);
   restored.reset();
   assert.equal(restored.getState().v,8);
   assert.equal(restored.injectMouse({dx:1}),false);
+});
+
+test('remote mode polls accumulated motion and current buttons without streaming', () => {
+  const controller = new AT8042A20({mouse: true});
+  send(controller, 0xf0);
+  assert.deepEqual(drain(controller), [0xfa]);
+  assert.equal(controller.injectMouse({dx: 10, dy: -7, buttons: 1}), true);
+  assert.equal(controller.injectMouse({dx: -2, dy: 4, buttons: 2}), true);
+  assert.equal(controller.readStatus() & 1, 0);
+  send(controller, 0xeb);
+  assert.deepEqual(drain(controller), [0xfa, 0x0a, 8, 3]);
+  send(controller, 0xeb);
+  assert.deepEqual(drain(controller), [0xfa, 0x0a, 0, 0]);
+});
+
+test('a refused remote reply and checkpoint restore preserve motion until a poll succeeds', () => {
+  const controller = new AT8042A20({mouse: true, queueLimit: 4});
+  send(controller, 0xf0);
+  drain(controller);
+  controller.injectMouse({dx: 300, dy: -400, buttons: 1});
+  controller.injectMouse({dx: -1, dy: 1, buttons: 3});
+  const checkpoint = controller.getState();
+  const restored = new AT8042A20({mouse: true, queueLimit: 4});
+  restored.setState(checkpoint);
+  assert.equal(restored.injectSet1(0x1e), true);
+  assert.throws(() => send(restored, 0xeb), /aux output queue full/);
+  assert.deepEqual(drain(restored), [0x1e]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0xcb, 254, 254]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x0b, 0, 0]);
+
+  const legacyMouse = {...checkpoint.mouse};
+  delete legacyMouse.motionX;
+  delete legacyMouse.motionY;
+  delete legacyMouse.motionOverflow;
+  restored.setState({...checkpoint, mouse: legacyMouse});
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x0b, 0, 0]);
+  assert.throws(() => restored.setState({...checkpoint,
+    mouse: {...checkpoint.mouse, motionX: 256}}), /mouse state is invalid/);
 });
 
 test('opt-in 386 machine routes mouse packets through the slave PIC and retains legacy default',()=>{
