@@ -1614,6 +1614,15 @@ remains unverified.
 
 ## FreeDOS color banner
 
+The serial text BIOS supports 80-by-25 color mode 03h and page zero.
+INT 10h AH=00h resets the mode, cursor, and text attributes. Mode 03h
+blanks the wired 4 KiB text page and COM1 display. Mode 83h keeps the
+page contents. AH=05h can select page zero, and AH=0Fh returns the
+mode, no-clear bit, column count, and active page.
+[Set video mode](https://fd.lod.bz/rbil/interrup/video/1000.html).
+[Select the active display page](https://fd.lod.bz/rbil/interrup/video/1005.html).
+[Query the current video mode](https://fd.lod.bz/rbil/interrup/video/100f.html).
+
 The single-page serial text BIOS records the cursor in the BIOS data
 area. INT 10h AH=03h returns its position and shape. Teletype output
 updates the position for carriage returns, line feeds, backspaces

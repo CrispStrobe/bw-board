@@ -1,3 +1,10 @@
+## Wired 386DX BIOS text mode setup — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `250bcbcf`. Branch: `fix/wired-386dx-bios-text-mode`.
+Scope: BIOS mode 03h and 83h, page-zero selection, and a consistent
+4 KiB text aperture and BIOS data area. Guest tests cover clearing,
+preserving contents, cursor reset and video-mode queries.
+
 ## Wired 386DX BIOS string output — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `69b9f34c`. Branch: `fix/wired-386dx-bios-write-string`.

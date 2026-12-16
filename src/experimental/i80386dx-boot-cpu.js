@@ -1018,6 +1018,7 @@ const FORMS = new Map([
     [0x80ec, {length: 3}], // SUB AH, imm8
     [0x08c4, {length: 2}], // OR AH, AL
     [0x08c8, {length: 2}], // OR AL, CL
+    [0x08e0, {length: 2}], // OR AL, AH
     [0x08c2, {length: 2}], // OR DL, AL
     [0x8a1d, {length: 2, kind: 'memory-read', width: 1, indexRegister: 'di'}], // MOV BL, [DI]
     [0xf7e1, {length: 2}], // MUL CX
@@ -1405,8 +1406,9 @@ export class I80386DXBootCPU {
             const writeCell = (functionNumber === 0x09 || functionNumber === 0x0a) && (bx >>> 8) === 0;
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
             const writeString = functionNumber === 0x13 && (ax & 0xff) <= 3 && (bx >>> 8) === 0 && withinText;
+            const textModeSetup = ax === 0x0003 || ax === 0x0083 || ax === 0x0500;
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
-                cursor || readCursor || scrollWindow || readCell || writeCell || writeString || defaultFont);
+                cursor || readCursor || scrollWindow || readCell || writeCell || writeString || defaultFont || textModeSetup);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x02 || functionNumber === 0x05 || (functionNumber >= 0x10 && functionNumber <= 0x12));
             const serial = vector === 0x14 && functionNumber <= 0x03;

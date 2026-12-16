@@ -22,8 +22,7 @@ import {
 } from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
-    assembleWiredVideo, TEXT_COLUMNS, TEXT_ROWS, TEXT_CURSOR_SHAPE, WIRED_CURSOR_POSITION, WIRED_CURSOR_SHAPE,
-    TEXT_FONT_HEIGHT, WIRED_TEXT_BASE, WIRED_TEXT_BYTES, WIRED_TEXT_COLUMNS, WIRED_TEXT_FONT_HEIGHT, WIRED_TEXT_MODE, WIRED_VIDEO_ENTRY
+    assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
 import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
@@ -270,13 +269,7 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0xb8, WIRED_KEYBOARD_BUFFER_END, 0x00,
             0xa3, 0x82, 0x04, // BDA keyboard buffer end
             0xb8, COM1_BASE & 0xff, COM1_BASE >>> 8, 0xa3, 0x00, 0x04, // BDA COM1 base port
-            0xb8, TEXT_COLUMNS, 0x00, 0xa3, WIRED_TEXT_COLUMNS & 0xff, WIRED_TEXT_COLUMNS >>> 8,
-            0xb0, TEXT_ROWS - 1, 0xa2, 0x84, 0x04,     // BDA last text row
-            0xb8, 0x00, 0x00, 0xa3, WIRED_CURSOR_POSITION & 0xff, WIRED_CURSOR_POSITION >>> 8,
-            0xb8, TEXT_CURSOR_SHAPE & 0xff, TEXT_CURSOR_SHAPE >>> 8,
-            0xa3, WIRED_CURSOR_SHAPE & 0xff, WIRED_CURSOR_SHAPE >>> 8,
-            0xb0, 0x03, 0xa2, WIRED_TEXT_MODE & 0xff, WIRED_TEXT_MODE >>> 8,
-            0xb8, TEXT_FONT_HEIGHT, 0x00, 0xa3, WIRED_TEXT_FONT_HEIGHT & 0xff, WIRED_TEXT_FONT_HEIGHT >>> 8,
+            ...assembleWiredVideoData(),
             ...COM1_9600_8N1
         ] : []),
         ...(int13 ? [
@@ -546,7 +539,7 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips, textMemory) {
         const memory = mode === 1;
         const write = writeLevel === 1;
         const ram = memory && address >= 0 && address < sramBytes;
-        const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_BYTES;
+        const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
         const ramBank = address >>> 17;
         const rom = memory && !write && (address >= 0xffff0000 ||
             (romLowAlias && address >= 0xf0000 && address < 0x100000));
@@ -791,7 +784,7 @@ export function createI80386DXMemoryBoard({
             const lane = chipIndex & 3;
             const id = `${prefix}${chipIndex}`;
             const contents = isROM ? rom.filter((_, offset) => (offset & 3) === lane) :
-                new Uint8Array(isText ? textChipOffset + WIRED_TEXT_BYTES / ENABLE.length : 0);
+                new Uint8Array(isText ? textChipOffset + WIRED_TEXT_PAGE_BYTES / ENABLE.length : 0);
             if (isText) contents.fill(lane & 1 ? 0x07 : 0x20, textChipOffset);
             const chip = new DigitalBusMemoryAdapter({
                 enabled, id, kind, model: getDevice(kind), readOnly: isROM, writeJournal: compiled, contents

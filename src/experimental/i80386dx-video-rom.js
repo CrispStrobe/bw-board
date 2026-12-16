@@ -7,12 +7,36 @@ export const WIRED_CURSOR_POSITION = 0x450;
 export const WIRED_CURSOR_SHAPE = 0x460;
 export const WIRED_TEXT_MODE = 0x449;
 export const WIRED_TEXT_COLUMNS = 0x44a;
+const WIRED_TEXT_PAGE_SIZE = 0x44c;
+const WIRED_TEXT_PAGE_START = 0x44e;
+const WIRED_TEXT_PAGE = 0x462;
+const WIRED_TEXT_LAST_ROW = 0x484;
 export const WIRED_TEXT_FONT_HEIGHT = 0x485;
+const WIRED_TEXT_CONTROL = 0x487;
 export const TEXT_FONT_HEIGHT = 16;
 export const TEXT_CURSOR_SHAPE = 0x0607;
 export const WIRED_TEXT_BASE = 0xb8000;
+export const WIRED_TEXT_PAGE_BYTES = 0x1000;
 export const WIRED_TEXT_BYTES = TEXT_COLUMNS * TEXT_ROWS * 2;
 const TEXT_SEGMENT = WIRED_TEXT_BASE >>> 4;
+
+const TEXT_MODE_DATA = `
+        mov byte ptr [${WIRED_TEXT_MODE}],3
+        mov word ptr [${WIRED_TEXT_COLUMNS}],${TEXT_COLUMNS}
+        mov word ptr [${WIRED_TEXT_PAGE_SIZE}],${WIRED_TEXT_PAGE_BYTES}
+        mov word ptr [${WIRED_TEXT_PAGE_START}],0
+        mov word ptr [${WIRED_CURSOR_POSITION}],0
+        mov word ptr [${WIRED_CURSOR_SHAPE}],${TEXT_CURSOR_SHAPE}
+        mov byte ptr [${WIRED_TEXT_PAGE}],0
+        mov byte ptr [${WIRED_TEXT_LAST_ROW}],${TEXT_ROWS - 1}
+        mov word ptr [${WIRED_TEXT_FONT_HEIGHT}],${TEXT_FONT_HEIGHT}
+`;
+
+export function assembleWiredVideoData() {
+    return assembleRaw(`${TEXT_MODE_DATA}
+        mov byte ptr [${WIRED_TEXT_CONTROL}],60h
+    `);
+}
 
 // Each ROM entry holds the UTF-8 bytes for one CP437 display cell.
 // The first two rows use the PC text-mode glyphs for C0 positions.
@@ -44,6 +68,14 @@ export function assembleWiredVideo(com1Base) {
         xor ax,ax
         mov ds,ax
         pop ax
+        cmp ah,0
+        jne check_page_selection
+        jmp set_text_mode
+    check_page_selection:
+        cmp ax,0500h
+        jne check_teletype
+        jmp select_text_page
+    check_teletype:
         cmp ah,0eh
         jne check_cursor_shape
         jmp teletype
@@ -98,6 +130,11 @@ export function assembleWiredVideo(com1Base) {
     set_cursor_shape:
         mov [${WIRED_CURSOR_SHAPE}],cx
         push ax
+        call mirror_cursor_shape
+        pop ax
+        jmp return_video
+
+    mirror_cursor_shape:
         call csi
         mov al,'?'
         call serial_byte
@@ -110,9 +147,7 @@ export function assembleWiredVideo(com1Base) {
         jz cursor_visibility
         mov al,'l'
     cursor_visibility:
-        call serial_byte
-        pop ax
-        jmp return_video
+        jmp serial_byte
 
     read_cell:
         push es
@@ -124,9 +159,61 @@ export function assembleWiredVideo(com1Base) {
         jmp return_video
 
     read_mode:
+        mov al,[${WIRED_TEXT_CONTROL}]
+        and al,80h
+        mov ah,[${WIRED_TEXT_MODE}]
+        or al,ah
         mov ah,[${WIRED_TEXT_COLUMNS}]
-        mov al,[${WIRED_TEXT_MODE}]
-        xor bh,bh
+        mov bh,[${WIRED_TEXT_PAGE}]
+        jmp return_video
+
+    set_text_mode:
+        push bx
+        push cx
+        ${TEXT_MODE_DATA}
+        and al,80h
+        or al,60h
+        mov [${WIRED_TEXT_CONTROL}],al
+        mov bh,al
+        mov bl,7
+        call text_attributes
+        mov al,bh
+        test al,80h
+        jnz home_text_cursor
+        push es
+        push di
+        call text_segment
+        xor di,di
+        mov cx,${WIRED_TEXT_PAGE_BYTES / 2}
+        mov ax,0720h
+        cld
+        rep stosw
+        pop di
+        pop es
+        call csi
+        mov al,'2'
+        call serial_byte
+        mov al,'J'
+        call serial_byte
+    home_text_cursor:
+        xor cx,cx
+        call cursor
+        mov cx,${TEXT_CURSOR_SHAPE}
+        call mirror_cursor_shape
+        pop cx
+        pop bx
+        mov ax,0030h
+        jmp return_video
+
+    select_text_page:
+        mov byte ptr [${WIRED_TEXT_PAGE}],0
+        mov word ptr [${WIRED_TEXT_PAGE_START}],0
+        push ax
+        push cx
+        mov cx,[${WIRED_CURSOR_POSITION}]
+        call cursor
+        pop cx
+        pop ax
         jmp return_video
 
     teletype:

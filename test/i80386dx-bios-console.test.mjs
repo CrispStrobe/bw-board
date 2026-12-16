@@ -128,7 +128,9 @@ for (const [name, com1, ax, bx = '0'] of [
     ['the guest requests an unsupported video function', true, '0b41h'],
     ['a character-only write selects another page', true, '0a41h', '0100h'],
     ['a string write selects another page', true, '1300h', '0100h'],
-    ['a string write uses a reserved mode', true, '1304h']
+    ['a string write uses a reserved mode', true, '1304h'],
+    ['the guest selects a graphics mode', true, '0012h'],
+    ['the guest selects another display page', true, '0501h']
 ]) {
     test(`compiled: INT 10h is refused when ${name}`, () => {
         const {board} = boot('compiled', `mov bx,${bx}\nmov ax,${ax}\nint 10h\nhlt`, {com1});
@@ -904,3 +906,107 @@ test('compiled: BIOS string controls can backspace, ring the bell, and scroll th
         '\x1b7\x1b[25;03H\x1b[0;93;44mA\x1b[25;03HB\x1b[25;01H' +
         '\x1b[0;37;40m\x1b[01S\x1b[0;93;44m\x1b[25;01HC\x07\x1b8\x1b[25;02H');
 });
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: mode 83h keeps the text page and mode 03h resets and clears it`, () => {
+        const {board} = boot(backend, `
+            xor bx,bx
+            mov dx,0304h
+            mov ax,0200h
+            int 10h
+            mov ax,0100h
+            mov cx,2000h
+            int 10h
+
+            mov ax,0b800h
+            mov es,ax
+            xor di,di
+            mov ax,1e41h
+            mov es:[di],ax
+            mov di,0ffeh
+            mov ax,2742h
+            mov es:[di],ax
+            xor di,di
+            mov ax,0083h
+            stc
+            int 10h
+            jnc failed_early
+            cmp ax,0030h
+            jne failed_early
+            mov ax,es:[di]
+            cmp ax,1e41h
+            jne failed_early
+            mov di,0ffeh
+            mov ax,es:[di]
+            cmp ax,2742h
+            jne failed_early
+            mov ax,0300h
+            int 10h
+            cmp dx,0
+            jne failed_early
+            cmp cx,0607h
+            jne failed_early
+            mov ax,0f00h
+            int 10h
+            cmp ax,5083h
+            jne failed_early
+            cmp bx,0
+            jne failed_early
+            jmp check_page
+        failed_early:
+            jmp failed
+
+        check_page:
+            mov dx,0102h
+            mov ax,0200h
+            int 10h
+            mov byte ptr [0462h],1
+            mov word ptr [044eh],1000h
+            mov ax,0500h
+            int 10h
+            mov ax,[044eh]
+            cmp ax,0
+            jne failed
+            mov ax,0300h
+            int 10h
+            cmp dx,0102h
+            jne failed
+            mov ax,0003h
+            int 10h
+            cmp ax,0030h
+            jne failed
+            mov ax,es:[di]
+            cmp ax,0720h
+            jne failed
+            mov ax,0800h
+            int 10h
+            cmp ax,0720h
+            jne failed
+            mov ax,0f00h
+            int 10h
+            cmp ax,5003h
+            jne failed
+            cmp bx,0
+            jne failed
+            mov al,5ah
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `);
+        const result = board.runPhases(78000);
+        assert.equal(result.cpu.status, 'halted', JSON.stringify(result.cpu));
+        assert.equal(result.postByte, 0x5a);
+        assert.deepEqual(read(board, 0x449, 7), [3, 80, 0, 0, 16, 0, 0]);
+        assert.deepEqual(read(board, 0x450, 2), [0, 0]);
+        assert.deepEqual(read(board, 0x460, 3), [7, 6, 0]);
+        assert.deepEqual(read(board, 0x484, 4), [24, 16, 0, 0x60]);
+        assert.equal(Buffer.from(board.drainSerial()).toString(),
+            '\x1b[04;05H\x1b[?25l\x1b[0;37;40m\x1b[01;01H\x1b[?25h' +
+            '\x1b[02;03H\x1b[02;03H\x1b[0;37;40m\x1b[2J\x1b[01;01H\x1b[?25h');
+    });
+}
