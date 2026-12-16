@@ -1,3 +1,9 @@
+## Portable 386 resident WASM instruction blocks — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `ec0cc63`.
+Scope: retain prepared instruction blocks in the WASM program buffer
+between successive batches with ownership and invalidation checks.
+
 ## Portable 386 repeated read-window validation — DONE, 2026-12-16
 
 Owner: Codex. Base: `ea86a44`.
