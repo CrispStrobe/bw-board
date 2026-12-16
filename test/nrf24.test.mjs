@@ -207,4 +207,65 @@ describe('nRF24L01+', () => {
         assert.equal(r.xfer(0, [0xff])[0] & 0x30, 0x10, 'static and dynamic peers cannot ACK the packet');
         assert.equal(r.xfer(1, [0x17, 0])[1] & 1, 1);
     });
+
+    it('sends ACK data on a shared-prefix pipe and leaves it queued for NO_ACK', () => {
+        const r = rig(['NTX', 'NRX']);
+        const address = [0x42, 0x33, 0x44, 0x55];
+        for (const index of [0, 1]) {
+            r.xfer(index, [0x23, 2]);
+            r.xfer(index, [0x26, 0x0e]);           // 2 Mbps
+            r.xfer(index, [0x3c, 0x3f]);
+            r.xfer(index, [0x3d, 7]);              // DPL, ACK payload and NO_ACK
+        }
+        r.xfer(0, [0x20, 0x0e]);
+        r.xfer(0, [0x30, ...address]);
+        r.xfer(0, [0x2a, ...address]);
+        r.xfer(1, [0x20, 0x0f]);
+        r.xfer(1, [0x22, 4]);
+        r.xfer(1, [0x2b, 0x13, ...address.slice(1)]);
+        r.xfer(1, [0x2c, 0x42]);
+        r.xfer(1, [0xaa, 91, 92]);
+        r.pin(1, 'ce', true);
+        r.xfer(0, [0xb0, 14]);
+        r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        assert.equal(r.xfer(0, [0xff])[0] & 0x70, 0x20);
+        assert.equal(r.xfer(1, [0xff])[0] >> 1 & 7, 2);
+        assert.equal(r.xfer(1, [0x61, 0])[1], 14);
+        assert.equal(r.xfer(1, [0x17, 0])[1] & 0x10, 0, 'NO_ACK left the reply queued');
+        r.xfer(0, [0x27, 0x70]);
+        r.xfer(0, [0xa0, 15]);
+        r.pin(0, 'ce', true); r.pin(0, 'ce', false);
+        assert.equal(r.xfer(0, [0xff])[0] & 0x70, 0x60);
+        assert.equal(r.xfer(0, [0x60, 0])[1], 2);
+        assert.deepEqual(r.xfer(0, [0x61, 0, 0]).slice(1), [91, 92]);
+        assert.equal(r.xfer(1, [0x17, 0])[1] & 0x10, 0x10);
+        assert.equal(r.xfer(1, [0x09, 0])[1], 1, 'receiver observed RF energy');
+    });
+
+    it('detects an enabled continuous carrier on the listening channel', () => {
+        const r = rig(['NTX', 'NRX']);
+        r.xfer(0, [0x20, 0x02]);             // PTX powered up
+        r.xfer(0, [0x26, 0x96]);             // CONT_WAVE and PLL_LOCK
+        r.xfer(1, [0x20, 0x03]);             // PRX powered up
+        r.pin(1, 'ce', true);
+        assert.equal(r.xfer(1, [0x09, 0])[1], 0);
+        r.pin(0, 'ce', true);
+        assert.equal(r.xfer(1, [0x09, 0])[1], 1);
+        r.pin(0, 'ce', false);
+        assert.equal(r.xfer(1, [0x09, 0])[1], 1, 'RPD stays latched');
+        r.pin(1, 'ce', false);
+        r.pin(1, 'ce', true);
+        assert.equal(r.xfer(1, [0x09, 0])[1], 0, 'a new RX session clears RPD');
+    });
+
+    it('drains queued ordinary packets while CE remains high', () => {
+        const r = rig(['NTX']);
+        r.xfer(0, [0x20, 0x0e]);
+        r.xfer(0, [0x21, 0]);
+        for (const byte of [1, 2, 3]) r.xfer(0, [0xa0, byte]);
+        r.pin(0, 'ce', true);
+        r.advance(750);
+        assert.equal(r.xfer(0, [0x17, 0])[1] & 0x10, 0x10);
+        r.pin(0, 'ce', false);
+    });
 });

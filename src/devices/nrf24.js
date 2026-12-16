@@ -22,15 +22,15 @@
  * low, honoring the mask bits).
  *
  * The ideal air path supports empty ACKs and scheduled SETUP_RETR retries.
- * Delivery is instantaneous within each attempt. Dynamic payload width
- * follows FEATURE and DYNPD. ACK payloads, range and interference are
- * outside this model.
+ * Delivery is instantaneous within each attempt. Dynamic payload width,
+ * ACK payloads and selective NO_ACK follow FEATURE and DYNPD. The air
+ * path models address, rate and CRC compatibility without RF loss.
  *
  * @module
  */
 
 import { registerDevice } from '../devices.js';
-import { joinAir, leaveAir, airSend } from '../air.js';
+import { joinAir, leaveAir, airOthers, airSend } from '../air.js';
 
 const R_OUT = 50;
 const R_OFF = 1e9;
@@ -44,7 +44,7 @@ const R_OFF = 1e9;
 const REG = {
     CONFIG: 0x00, EN_AA: 0x01, EN_RXADDR: 0x02, SETUP_AW: 0x03,
     SETUP_RETR: 0x04, RF_CH: 0x05, RF_SETUP: 0x06, STATUS: 0x07, OBSERVE_TX: 0x08,
-    RX_ADDR_P0: 0x0a, TX_ADDR: 0x10, RX_PW_P0: 0x11, FIFO_STATUS: 0x17,
+    RPD: 0x09, RX_ADDR_P0: 0x0a, TX_ADDR: 0x10, RX_PW_P0: 0x11, FIFO_STATUS: 0x17,
     DYNPD: 0x1c, FEATURE: 0x1d,
 };
 const ACK_WAIT_NS = 250_000n;
@@ -73,7 +73,7 @@ export function registerNrf24() {
                 _cmd: null, _byteIdx: 0, _inByte: 0, _bit: 0,
                 _outByte: 0, _multi: [],
                 _ch: null, _member: null,
-                _wakeNs: null, _retry: null, _retries: 0, _lost: 0,
+                _wakeNs: null, _retry: null, _retries: 0, _lost: 0, _rpd: false, _reuse: false,
             };
             joinChannel(state);
             return state;
@@ -95,8 +95,13 @@ export function registerNrf24() {
             if (state._ch !== state.regs[REG.RF_CH]) joinChannel(state);
 
             if (csn && !state._csn) {                   // transaction end
-                if (state._cmd === 0xa0 && state._multi.length && state.txFifo.length < 3) {
-                    state.txFifo.push({bytes: state._multi});
+                if (state._multi.length && state.txFifo.length < 3 && payloadCommand(state, state._cmd)) {
+                    const command = state._cmd;
+                    state.txFifo.push({
+                        bytes: state._multi, noAck: command === 0xb0,
+                        ackPipe: (command & 0xf8) === 0xa8 ? command & 7 : null,
+                    });
+                    state._reuse = false;
                 }
                 state._cmd = null;
                 state.drives.miso = { vTh: 0, rTh: R_OFF };
@@ -128,7 +133,10 @@ export function registerNrf24() {
             }
             state._csn = csn; state._sck = sck;
 
-            // CE rising in TX mode transmits the FIFO head.
+            const cfg = state.regs[REG.CONFIG];
+            if (ce && !state._ce && (cfg & 0x03) === 0x03) state._rpd = false;
+            if (!ce && state._ce && !state._retry) state._wakeNs = null;
+            state._ce = ce;
             if (state._retry && tNs >= state._wakeNs) {
                 if (state._retries === state._retry.limit) {
                     state._lost = Math.min(15, state._lost + 1);
@@ -140,9 +148,10 @@ export function registerNrf24() {
                 }
                 changed = true;
             }
-            if (ce && !state._ce && !state._retry && !(status(state) & 0x10)) {
-                const cfg = state.regs[REG.CONFIG];
-                if ((cfg & 0x03) === 0x02 && state.txFifo.length) {
+            if (!state._retry && state._wakeNs !== null && tNs >= state._wakeNs) state._wakeNs = null;
+            if (ce && !state._retry && state._wakeNs == null && !(status(state) & 0x10)) {
+                if ((cfg & 0x03) === 0x02 && !(state.regs[REG.RF_SETUP] & 0x80) &&
+                    regularHead(state)) {
                     const setup = state.regs[REG.SETUP_RETR];
                     state._retries = 0;
                     state._retry = {limit: setup & 15, delayNs: BigInt((setup >> 4) + 1) * ACK_WAIT_NS};
@@ -150,11 +159,8 @@ export function registerNrf24() {
                     changed = true;
                 }
             }
-            state._ce = ce;
-
             // IRQ: active low while any unmasked flag is set.
             const st = status(state);
-            const cfg = state.regs[REG.CONFIG];
             const irqActive = ((st & 0x40) && !(cfg & 0x40))
                 || ((st & 0x20) && !(cfg & 0x20))
                 || ((st & 0x10) && !(cfg & 0x10));
@@ -176,8 +182,9 @@ export function registerNrf24() {
                 } else if (b === 0x61) {                // R_RX_PAYLOAD
                     const pkt = state.rxFifo[0];
                     state._outByte = pkt ? (pkt.bytes[0] ?? 0) : 0;
-                } else if (b === 0xe1) { state.txFifo = []; cancelRetry(state); state._outByte = 0; }
+                } else if (b === 0xe1) { state.txFifo = []; state._reuse = false; cancelRetry(state); state._outByte = 0; }
                 else if (b === 0xe2) { state.rxFifo = []; state._outByte = 0; }
+                else if (b === 0xe3) { state._reuse = regularHead(state); state._outByte = 0; }
                 else state._outByte = 0;
                 return;
             }
@@ -188,7 +195,7 @@ export function registerNrf24() {
                 state._outByte = 0;
             } else if ((cmd & 0xe0) === 0x00) {         // R_REGISTER continues
                 state._outByte = readReg(state, cmd & 0x1f, state._byteIdx);
-            } else if (cmd === 0xa0) {                  // W_TX_PAYLOAD
+            } else if (payloadCommand(state, cmd)) {
                 if (state._multi.length < 32) state._multi.push(b);
                 state._outByte = 0;
             } else if (cmd === 0x61) {                  // R_RX_PAYLOAD continues
@@ -230,6 +237,13 @@ function status(state) {
 function readReg(state, reg, idx) {
     if (reg === REG.STATUS) return status(state);
     if (reg === REG.OBSERVE_TX) return (state._lost << 4) | state._retries;
+    if (reg === REG.RPD) {
+        const listening = state._ce && (state.regs[REG.CONFIG] & 3) === 3;
+        const carrier = listening && airOthers(state._member).some(({state: peer}) =>
+            peer._ce && (peer.regs[REG.CONFIG] & 3) === 2 && (peer.regs[REG.RF_SETUP] & 0x80));
+        if (carrier) state._rpd = true;
+        return Number(state._rpd);
+    }
     if (reg === REG.RX_ADDR_P0) return state.addrs.p0[idx] ?? 0;
     if (reg === REG.RX_ADDR_P0 + 1) return state.addrs.p1[idx] ?? 0;
     if (reg >= REG.RX_ADDR_P0 + 2 && reg <= REG.RX_ADDR_P0 + 5) {
@@ -238,7 +252,7 @@ function readReg(state, reg, idx) {
     if (reg === REG.TX_ADDR) return state.addrs.tx[idx] ?? 0;
     if (reg === REG.FIFO_STATUS) {
         return (state.rxFifo.length ? 0 : 0x01) | (state.rxFifo.length >= 3 ? 0x02 : 0)
-            | (state.txFifo.length ? 0 : 0x10) | (state.txFifo.length >= 3 ? 0x20 : 0);
+            | (state.txFifo.length ? 0 : 0x10) | (state.txFifo.length >= 3 ? 0x20 : 0) | (state._reuse ? 0x40 : 0);
     }
     return state.regs[reg] ?? 0;
 }
@@ -254,10 +268,10 @@ function writeReg(state, reg, idx, b) {
         state.addrs[`p${reg - REG.RX_ADDR_P0}`] = b; return;
     }
     if (reg === REG.TX_ADDR) { if (idx < 5) state.addrs.tx[idx] = b; return; }
-    if (idx !== 0 || reg === REG.OBSERVE_TX ||
+    if (idx !== 0 || reg === REG.OBSERVE_TX || reg === REG.RPD ||
         (reg > REG.FIFO_STATUS && reg !== REG.DYNPD && reg !== REG.FEATURE)) return;
     if (reg === REG.DYNPD) b &= 0x3f;
-    if (reg === REG.FEATURE) b &= 0x04; // EN_DPL
+    if (reg === REG.FEATURE) b &= 7;
     if (reg === REG.RF_CH) {
         state._lost = 0;
         if (state.regs[reg] !== b) cancelRetry(state);
@@ -279,7 +293,27 @@ function joinChannel(state) {
 function pipeAddr(state, pipe) {
     if (pipe === 0) return state.addrs.p0;
     if (pipe === 1) return state.addrs.p1;
-    return [...state.addrs.p1.slice(0, 4), state.addrs[`p${pipe}`]];
+    return [state.addrs[`p${pipe}`], ...state.addrs.p1.slice(1)];
+}
+
+function payloadCommand(state, command) {
+    if (command === 0xa0) return true;
+    if (command === 0xb0) return Boolean(state.regs[REG.FEATURE] & 1);
+    return command !== null && (command & 0xf8) === 0xa8 &&
+        (command & 7) < 6 && Boolean(state.regs[REG.FEATURE] & 2);
+}
+
+function regularHead(state) {
+    return state.txFifo.length > 0 && state.txFifo[0].ackPipe == null;
+}
+
+function addressWidth(state) {
+    return (state.regs[REG.SETUP_AW] & 3) + 2;
+}
+
+function crcWidth(state) {
+    const config = state.regs[REG.CONFIG];
+    return config & 8 || state.regs[REG.EN_AA] ? (config & 4 ? 2 : 1) : 0;
 }
 
 function dynamicPayload(state, pipe) {
@@ -291,11 +325,14 @@ function dynamicPayload(state, pipe) {
 function receive(state, pkt) {
     const cfg = state.regs[REG.CONFIG];
     if (!(cfg & 0x02) || !(cfg & 0x01) || !state._ce) return;   // not listening
+    state._rpd = true;
+    const width = addressWidth(state);
+    if (width !== pkt.to.length || (state.regs[REG.RF_SETUP] & 0x28) !== pkt.rate || crcWidth(state) !== pkt.crc) return;
     const en = state.regs[REG.EN_RXADDR];
     for (let pipe = 0; pipe < 6; pipe++) {
         if (!(en & (1 << pipe))) continue;
         const a = pipeAddr(state, pipe);
-        if (a.join(',') !== pkt.to.join(',')) continue;
+        if (a.slice(0, width).join(',') !== pkt.to.join(',')) continue;
         const dynamic = dynamicPayload(state, pipe);
         if (pkt.dynamic !== dynamic || (!dynamic && state.regs[REG.RX_PW_P0 + pipe] !== pkt.bytes.length)) return;
         if (!pkt.received.has(state) && state.rxFifo.length < 3) {
@@ -303,7 +340,13 @@ function receive(state, pkt) {
             state._stFlags = (state._stFlags || 0) | 0x40;      // RX_DR
             pkt.received.add(state);
         }
-        if (pkt.received.has(state) && (state.regs[REG.EN_AA] & (1 << pipe))) pkt.acknowledged = true;
+        if (!pkt.noAck && pkt.received.has(state) && (state.regs[REG.EN_AA] & (1 << pipe))) {
+            pkt.acknowledged = true;
+            if (dynamic && (state.regs[REG.FEATURE] & 2) && !pkt.reply) {
+                const payload = state.txFifo.find(entry => entry.ackPipe === pipe);
+                if (payload) pkt.reply = {state, payload};
+            }
+        }
         return;
     }
 }
@@ -317,15 +360,27 @@ function transmit(state, now) {
     const payload = state.txFifo[0];
     if (!receivedPayloads.has(payload)) receivedPayloads.set(payload, new WeakSet());
     const pkt = {
-        to: state.addrs.tx, bytes: payload.bytes, dynamic: dynamicPayload(state, 0),
+        to: state.addrs.tx.slice(0, addressWidth(state)), bytes: payload.bytes,
+        dynamic: dynamicPayload(state, 0), noAck: payload.noAck,
+        rate: state.regs[REG.RF_SETUP] & 0x28, crc: crcWidth(state),
         received: receivedPayloads.get(payload), acknowledged: false,
     };
     airSend(state._member, pkt);
-    const expectsAck = state.regs[REG.EN_AA] & 1;
-    if (!expectsAck || (pkt.acknowledged && state.addrs.p0.join(',') === pkt.to.join(','))) {
-        state.txFifo.shift();
+    const expectsAck = !payload.noAck && (state.regs[REG.EN_AA] & 1);
+    if (!expectsAck || (pkt.acknowledged && state.addrs.p0.slice(0, pkt.to.length).join(',') === pkt.to.join(','))) {
+        if (expectsAck && pkt.reply) {
+            const {state: peer, payload: reply} = pkt.reply;
+            peer.txFifo.splice(peer.txFifo.indexOf(reply), 1);
+            peer._stFlags = (peer._stFlags || 0) | 0x20;
+            if ((state.regs[REG.FEATURE] & 2) && state.rxFifo.length < 3) {
+                state.rxFifo.push({pipe: 0, bytes: reply.bytes});
+                state._stFlags = (state._stFlags || 0) | 0x40;
+            }
+        }
+        if (!state._reuse) state.txFifo.shift();
         state._stFlags = (state._stFlags || 0) | 0x20;
         cancelRetry(state);
+        if (state._ce) state._wakeNs = now + ACK_WAIT_NS;
     } else {
         state._wakeNs = now + (state._retries < state._retry.limit ? state._retry.delayNs : ACK_WAIT_NS);
     }
