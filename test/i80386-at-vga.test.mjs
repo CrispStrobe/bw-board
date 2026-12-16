@@ -39,6 +39,21 @@ test('opt-in 386 AT VGA profile exposes option ROM, VGA ports, and planar memory
   assert.equal(at.vgaMemory.planes[1][0x10], 0x62);
   assert.equal(at.cpu.read(0xa0010), 0x61);
   assert.equal(at.cpu.read(0xa0011), 0x62);
+  assert.deepEqual([...at.vgaMemory.latches.subarray(0, 2)], [0x61, 0x62]);
+});
+
+test('plain ROM and extended RAM reads leave VGA latches alone, including after A20 aliasing', () => {
+  const at = machine();
+  const optionRom = Uint8Array.of(0x55, 0xaa);
+  at.loadRom(optionRom, 0xc0000);
+  at.cpu.write(0x1c0000, 0x7d);
+  at.vgaMemory.latches.set([1, 2, 3, 4]);
+  assert.equal(at.cpu.fetch(0xc0000), 0x55);
+  assert.equal(at.cpu.fetch(0x1c0000), 0x7d);
+  at.setA20Enabled(false);
+  assert.equal(at.cpu.fetch(0x1c0000), 0x55);
+  assert.deepEqual([...at.vgaMemory.latches], [1, 2, 3, 4]);
+  assert.equal(at.cpu.fetch(0xca000), 0xff);
 });
 
 test('VGA profile advertises an EGA-class display and a valid CMOS checksum', () => {

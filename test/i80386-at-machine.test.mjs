@@ -78,6 +78,24 @@ test('VGA AT clone port 92h reads low and ORs fast A20 with the 8042 gate', () =
   assert.equal(machine._in386(0x92, 8), 0);
 });
 
+test('386 reads in extended RAM still dispatch to overlapping memory-mapped devices', () => {
+  const at = new ExperimentalI80386ATMachine({
+    ...PCAT80386_EXPERIMENTAL,
+    chips: [...PCAT80386_EXPERIMENTAL.chips,
+      {kind: 'ppi', name: 'extendedPpi', at: 0x100100, bus: 'mem'}],
+  });
+  const reads = [];
+  at.chips.extendedPpi.read = register => {
+    reads.push(register);
+    return 0x70 + register;
+  };
+  at.mem.set([0x11, 0x22, 0x33], 0x1000ff);
+  assert.equal(at.cpu.read(0x1000ff), 0x11);
+  assert.equal(at.cpu.fetch(0x100100), 0x70);
+  assert.equal(at.cpu.read(0x100101), 0x71);
+  assert.deepEqual(reads, [0, 1]);
+});
+
 test('experimental 386 physical dword reads preserve RAM and bus boundary semantics', () => {
   const machine = new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP);
   machine.mem.set([0x11, 0x22, 0x33, 0x44], 0x100000);

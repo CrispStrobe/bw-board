@@ -123,11 +123,24 @@ terminal commands.
 
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
+## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9d84c08`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-word-fetch.AlMfPg/board`.
+Scope: bounded negative native decode cache retry, self-modifying guest
+qualification, portable package and notes. The mapped word-fetch experiment
+passed parity checks and was discarded after a register-loop regression.
+
+## Portable 386 interpreter fetch — DONE, 2026-12-16
+
 Owner: Codex. Base: `726187f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-interpreter.DvnP7B/board`.
 Scope: bounded code-fetch optimization in the functional 386 CPU and AT
 machine, relevant bus qualification, package version and operator notes.
 The rollback storage experiment regressed a 16-bit register loop and was
-discarded.
+discarded. The direct mapped read change improved median throughput on the
+three authored VGA-profile loops. Final registers, RAM and cycle counts
+matched. Verification: 194 focused checks, including six Bochs BIOS boot
+choices, eight installed-package checks, and windowless WebKit passed.
+Hosted CI was skipped.
 
 ## Portable 386 execution counters — DONE, 2026-12-16
 
