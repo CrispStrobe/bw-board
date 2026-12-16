@@ -48,9 +48,34 @@
       </div>
       <canvas id="screen" width="640" height="400" tabindex="0"
         aria-label="386 display and keyboard" aria-describedby="keyboard-hint mouse-hint"></canvas>
-      <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.
-        <span id="mouse-hint" hidden>Move or click over the screen to use the guest mouse.</span>
-      </p>
+      <div>
+        <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.
+          <span id="mouse-hint" hidden>Move or click over the screen to use the guest mouse.</span>
+        </p>
+        <details id="typing-panel" hidden>
+          <summary>Type into guest</summary>
+          <form id="typing-form">
+            <fieldset id="typing-controls" disabled>
+              <div class="typing-row">
+                <label>Text <input id="typing-input" autocomplete="off" autocapitalize="off" spellcheck="false"
+                  aria-describedby="typing-hint"></label>
+                <button type="submit" value="enter">Type + Enter</button>
+                <button type="submit">Type</button>
+              </div>
+              <p id="typing-hint">Printable ASCII using US keyboard positions.</p>
+              <div class="typing-row" role="group" aria-label="Guest keys">
+                <button type="button" data-pc-key="Escape">Esc</button>
+                <button type="button" data-pc-key="Tab">Tab</button>
+                <button type="button" data-pc-key="Backspace">Backspace</button>
+                <button type="button" data-pc-key="ArrowLeft" aria-label="Left arrow">←</button>
+                <button type="button" data-pc-key="ArrowUp" aria-label="Up arrow">↑</button>
+                <button type="button" data-pc-key="ArrowDown" aria-label="Down arrow">↓</button>
+                <button type="button" data-pc-key="ArrowRight" aria-label="Right arrow">→</button>
+              </div>
+            </fieldset>
+          </form>
+        </details>
+      </div>
     </div>
     <details id="serial-panel" hidden>
       <summary>COM1</summary>

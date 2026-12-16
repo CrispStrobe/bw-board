@@ -75,8 +75,26 @@ final class Probe: NSObject, WKNavigationDelegate {
         screen.blur();
         await wait(() => serialText() === '>' + String.fromCharCode(0x1e, 0x9e, 0xe0, 0x48, 0xe0, 0xc8)
             .replace('', 'ž'), 'keyboard make, break and blur release');
+        get('typing-panel').open = true;
+        const typing = get('typing-input');
+        const enter = get('typing-form').querySelector('[value=enter]');
+        typing.value = 'é';
+        enter.click();
+        assert(get('error').textContent.includes('printable ASCII') && typing.value === 'é',
+            'unsupported text stays in the input');
+        typing.value = 'aC?';
+        enter.click();
+        const scanBytes = new TextDecoder('windows-1252');
+        const typed = scanBytes.decode(Uint8Array.of(
+            0x1e, 0x9e, 0x2a, 0x2e, 0xae, 0xaa, 0x2a, 0x35, 0xb5, 0xaa, 0x1c, 0x9c));
+        await wait(() => !typing.value && get('serial').textContent.includes(typed),
+            'guest received typed text and Enter as keyboard packets');
+        get('typing-controls').querySelector('[data-pc-key=ArrowLeft]').click();
+        const left = scanBytes.decode(Uint8Array.of(0xe0, 0x4b, 0xe0, 0xcb));
+        await wait(() => get('serial').textContent.includes(left), 'guest received on-screen left arrow');
         get('pause').click();
         await wait(() => !get('run').disabled && get('status').textContent === 'Paused', 'pause');
+        assert(get('typing-controls').disabled, 'paused guest disables the text keyboard');
         const sendLine = line => {
             get('serial-input').value = line;
             get('serial-send').click();
@@ -206,7 +224,7 @@ final class Probe: NSObject, WKNavigationDelegate {
         await wait(() => serialText() === 'a', 'floppy-first reaches guest CMOS');
         window.dispatchEvent(new Event('pagehide'));
         assert(terminated === 8, 'page leaves no live Worker');
-        return 'Passed: demo, console, keyboard, PS/2, disk export/reopen, both boot orders and Worker cleanup';
+        return 'Passed: demo, console, physical and text keyboard, PS/2, disk export/reopen, boot orders and Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

@@ -6,13 +6,17 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 touch and pasted keyboard input — CLAIMED, 2026-12-16
+## Standalone 386 touch and pasted keyboard input — DONE, 2026-12-16
 
 Owner: Codex. Base: `51176ae`. Scope: add optional typed text and
 navigation keys to the standalone player's screen, through its existing
 bounded PC keyboard input path. Own player assets, package metadata,
 tests and operator notes. The Worker protocol, device emulation,
 physical keyboard and machine presets stay in their existing lanes.
+Verification: 45 focused Node 22 checks, eight offline package checks and
+the windowless WebKit probe passed. The guest received the expected scan
+codes for typed text, shifted punctuation, Enter and arrow input. The test
+also covered unsupported text and paused controls. Hosted CI was skipped.
 
 ## Standalone 386 local launcher — DONE, 2026-12-16
 

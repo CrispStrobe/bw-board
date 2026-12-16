@@ -67,7 +67,9 @@ player, Worker API and CLI. Version 0.6 supports explicit raw ATA layouts. Suppo
 PC generations, native installers and registry publishing remain open.
 
 
-Version 0.9 adds `bw-pc-serve` to launch the installed browser player on a local port.
+Version 0.9 adds `bw-pc-serve` to launch the installed browser player on a
+local port. Version 0.10 adds optional ASCII text entry and navigation buttons
+through the guest's keyboard controller.
 
 ### BIOS layout check
 

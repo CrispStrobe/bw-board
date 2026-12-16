@@ -26,3 +26,49 @@ export function pcKeyBytes(code, released = false) {
     if (extended.has(code)) return [0xe0, extended.get(code) | mask];
     return make.has(code) ? [make.get(code) | mask] : null;
 }
+
+// A shifted character uses four bytes. Leave room for an optional Enter
+// in the session's 256-byte queue so a line is always admitted as a unit.
+export const maxPcTextLength = 63;
+
+const printable = new Map([
+    [' ', {code: 'Space', shift: false}]
+]);
+
+function mapPrintable(code, unshifted, shifted) {
+    printable.set(unshifted, {code, shift: false});
+    printable.set(shifted, {code, shift: true});
+}
+
+for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    mapPrintable(`Key${letter}`, letter.toLowerCase(), letter);
+}
+const shiftedDigits = '!@#$%^&*()';
+for (const [index, digit] of [...'1234567890'].entries()) {
+    mapPrintable(`Digit${digit}`, digit, shiftedDigits[index]);
+}
+for (const [code, unshifted, shifted] of [
+    ['Backquote', '`', '~'], ['Minus', '-', '_'], ['Equal', '=', '+'],
+    ['BracketLeft', '[', '{'], ['BracketRight', ']', '}'], ['Backslash', '\\', '|'],
+    ['Semicolon', ';', ':'], ['Quote', "'", '"'], ['Comma', ',', '<'],
+    ['Period', '.', '>'], ['Slash', '/', '?']
+]) mapPrintable(code, unshifted, shifted);
+
+export function pcKeyTap(code) {
+    const press = pcKeyBytes(code);
+    return press && [...press, ...pcKeyBytes(code, true)];
+}
+
+export function pcTextBytes(text, enter = false) {
+    if (text.length > maxPcTextLength) return null;
+    const bytes = [];
+    for (const char of text) {
+        const key = printable.get(char);
+        if (!key) return null;
+        if (key.shift) bytes.push(...pcKeyBytes('ShiftLeft'));
+        bytes.push(...pcKeyTap(key.code));
+        if (key.shift) bytes.push(...pcKeyBytes('ShiftLeft', true));
+    }
+    if (enter) bytes.push(...pcKeyTap('Enter'));
+    return bytes;
+}
