@@ -537,38 +537,44 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips, textMemory) {
     const ramSelects = Array.from({length: ramChips}, (_, chip) => ramSelect(chip));
     const textSelects = textMemory ? ENABLE.map((_, lane) => textSelect(lane)) : [];
     const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects, ...textSelects];
+    const SELECT_SHIFT = 4;
+    const ALL_LANES = (1 << ENABLE.length) - 1;
+    const inactiveSelects = (2 ** outputs.length - 1) & ~((1 << SELECT_SHIFT) - 1);
     function decode(word, mode, writeLevel, readLane) {
         const address = word === null ? -1 : word * 4;
         const memory = mode === 1;
         const write = writeLevel === 1;
         const ram = memory && address >= 0 && address < sramBytes;
         const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_PAGE_BYTES;
-        const ramBank = address >>> 17;
         const rom = memory && !write && (address >= 0xffff0000 ||
             (romLowAlias && address >= 0xf0000 && address < 0x100000));
         const post = address === 0x80 && mode === 0 && write &&
             readLane(0) === 0 && readLane(1) === 1 && readLane(2) === 1 && readLane(3) === 1;
-        const levels = {
-            rom_cs_n: Number(!rom),
-            ram_oe_n: Number(!(ram || text) || write),
-            ram_selected: Number(ram || text),
-            post_selected: Number(post)
-        };
-        for (let chip = 0; chip < ramSelects.length; chip++) {
-            levels[ramSelects[chip]] = Number(!ram || (chip >>> 2) !== ramBank || (write && readLane(chip & 3) !== 0));
+        let levels = inactiveSelects | Number(!rom) | (Number(!(ram || text) || write) << 1) |
+            (Number(ram || text) << 2) | (Number(post) << 3);
+        if (ram || text) {
+            let lanes = ALL_LANES;
+            if (write) {
+                lanes = 0;
+                for (let lane = 0; lane < ENABLE.length; lane++) {
+                    if (readLane(lane) === 0) lanes |= 1 << lane;
+                }
+            }
+            if (ram) levels &= ~(lanes << (SELECT_SHIFT + (address >>> 17) * ENABLE.length));
+            if (text) levels &= ~(lanes << (SELECT_SHIFT + ramChips));
         }
-        for (let lane = 0; lane < textSelects.length; lane++) {
-            levels[textSelects[lane]] = Number(!text || (write && readLane(lane) !== 0));
-        }
-        return levels;
+        return levels >>> 0;
     }
 
     return {
         id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
         evaluate(read) {
-            return decode(readBits(ADDRESS, read), read('m_io'), read('w_r'), lane => read(ENABLE[lane]));
+            const word = decode(readBits(ADDRESS, read), read('m_io'), read('w_r'), lane => read(ENABLE[lane]));
+            const levels = {};
+            for (let bit = 0; bit < outputs.length; bit++) levels[outputs[bit]] = (word >>> bit) & 1;
+            return levels;
         },
-        compileEvaluate({pin, vector}) {
+        compileEvaluateWord({pin, vector}) {
             const address = vector(ADDRESS);
             const mode = pin('m_io');
             const write = pin('w_r');

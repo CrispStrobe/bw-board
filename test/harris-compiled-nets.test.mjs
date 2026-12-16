@@ -79,6 +79,52 @@ test('compiled vector readers preserve bit 31 and reject nonbinary inputs', () =
     }
 });
 
+test('compiled output words preserve bit 31 and stage alongside named evaluators', () => {
+    const outputs = Array.from({length: 32}, (_, bit) => `o${bit}`);
+    const value = input => input === 1 ? 0x80000001 : 0;
+    const named = word => Object.fromEntries(outputs.map((pin, bit) => [pin, (word >>> bit) & 1]));
+    let invalid = false;
+    const options = {
+        enabled: true,
+        parts: [
+            {id: 'source', pins: ['p'], outputs: ['p']},
+            {id: 'decode', pins: ['p', ...outputs], outputs, evaluate: read => named(value(read('p'))),
+                compileEvaluateWord({pin}) {
+                    const read = pin('p');
+                    return () => invalid ? 2 ** 32 : value(read());
+                }},
+            {id: 'probe', pins: ['p', 'q'], outputs: ['q'], evaluate: read => ({q: read('p')})}
+        ],
+        wires: [
+            wire('source', 'decode'),
+            {from: 'decode', fromTerminal: 'o31', to: 'probe', toTerminal: 'p'}
+        ]
+    };
+    const reference = new DigitalCircuit(options);
+    const compiled = new CompiledDigitalCircuit({...options, compileEvaluators: true});
+    for (const level of [0, 1, 'Z', 1]) {
+        for (const circuit of [reference, compiled]) circuit.drive('source', {p: level});
+        assert.equal(compiled.settle(), reference.settle());
+        assert.deepEqual(compiled.snapshot, reference.snapshot);
+        assert.equal(compiled.read('probe', 'q'), Number(level === 1));
+    }
+
+    invalid = true;
+    const published = compiled.snapshot;
+    compiled.drive('source', {p: 0});
+    assert.throws(() => compiled.settle(), /invalid compiled output word/);
+    assert.deepEqual(compiled.snapshot, published);
+    assert.equal(compiled.drives.get('decode.o0'), 1);
+    assert.equal(compiled.drives.get('decode.o31'), 1);
+
+    invalid = false;
+    for (const circuit of [reference, compiled]) {
+        circuit.drive('source', {p: 'X'});
+        circuit.settle();
+    }
+    assert.deepEqual(compiled.snapshot, reference.snapshot);
+});
+
 test('compiled nonconvergence preserves published state and permits recovery',()=>{
     const [ref,fast]=pair({maxDeltas:4,parts:[{id:'in',pins:['p'],outputs:['p']},
         {id:'gate',pins:['p','q'],outputs:['q'],evaluate:r=>({q:r('p')===1?(r('q')===1?0:1):0})}],wires:[wire('in','gate')]});

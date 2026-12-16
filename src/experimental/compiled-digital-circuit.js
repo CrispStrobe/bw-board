@@ -58,7 +58,13 @@ export class CompiledDigitalCircuit {
         }
         this.#evaluators=[...this.parts].filter(([,part])=>part.evaluate).map(([id,part])=>{
             const read=pin=>decode[this.#levels[this.#lookup(id,pin).net]];
-            const evaluate=compileEvaluators&&part.compileEvaluate?part.compileEvaluate(Object.freeze({
+            // A word evaluator drives binary levels in declared output order.
+            const factory=compileEvaluators&&(part.compileEvaluateWord??part.compileEvaluate);
+            const wordOutput=Boolean(compileEvaluators&&part.compileEvaluateWord);
+            const outputDrivers=wordOutput?part.outputs.map(pin=>this.#lookup(id,pin).driver):null;
+            if(outputDrivers&&(outputDrivers.length>32||new Set(outputDrivers).size!==outputDrivers.length))
+                throw new RangeError('compiled output word requires up to 32 distinct pins');
+            const evaluate=factory?factory.call(part,Object.freeze({
                 pin:pin=>{const net=this.#lookup(id,pin).net;return ()=>decode[this.#levels[net]];},
                 vector:pins=>{
                     if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
@@ -69,7 +75,8 @@ export class CompiledDigitalCircuit {
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
-            return {id,part,roots:new Set(part.pins.map(pin=>this.#lookup(id,pin).net)),evaluate};
+            return {id,part,roots:new Set(part.pins.map(pin=>this.#lookup(id,pin).net)),evaluate,
+                outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0};
         });
         this.#netEvaluators=this.#roots.map(()=>[]);
         this.#watchers=this.#roots.map(()=>new Set());
@@ -202,7 +209,12 @@ export class CompiledDigitalCircuit {
             for(const i of scheduled)this.#scheduled[i]=0;
             for(const i of scheduled) {
                 const entry=this.#evaluators[i];
-                const {id,part}=entry,values=entry.evaluate(),updates=[];
+                const {id,part,outputDrivers,outputLimit}=entry,values=entry.evaluate();
+                if(outputDrivers) {
+                    staged.push({outputDrivers,outputLimit,word:values});
+                    continue;
+                }
+                const updates=[];
                 for(const pin of Object.keys(values))if(!part.outputs.includes(pin))throw new Error(`undeclared output ${id}.${pin}`);
                 for(const pin of part.outputs) {
                     const d=this.#lookup(id,pin).driver;
@@ -214,6 +226,19 @@ export class CompiledDigitalCircuit {
             // Match reference atomicity: validate each part's complete batch
             // before applying it; all evaluators read the same pre-drive state.
             for(const updates of staged) {
+                if(!Array.isArray(updates)) {
+                    const {outputDrivers,outputLimit,word}=updates;
+                    if(!Number.isInteger(word)||word<0||word>=outputLimit)
+                        throw new RangeError('invalid compiled output word');
+                    for(let i=0;i<outputDrivers.length;i++) {
+                        const driver=outputDrivers[i],value=(word>>>i)&1;
+                        const previous=this.#defined[driver]?this.#drivers[driver]:4;
+                        if(previous===value)continue;
+                        before.set(driver,previous);
+                        this.#apply(driver,value);
+                    }
+                    continue;
+                }
                 for(let i=1;i<updates.length;i+=2){const code=encode(updates[i]);if(code<0)throw new Error(`invalid logic level ${updates[i]}`);updates[i]=code;}
                 for(let i=0;i<updates.length;i+=2)this.#apply(updates[i],updates[i+1]);
             }
