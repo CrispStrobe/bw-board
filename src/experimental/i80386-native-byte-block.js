@@ -295,7 +295,7 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
               cpu._repeatContext?.cs !== cpu.cs ||
               cpu._repeatContext?.eip !== block.startEip || !cpu.ecx)
             : cpu._repeatContext) || cpu.busTrace ||
-          machine._cpuResetPending || cpu.cycles > 0xffffffff-64)
+          machine._cpuResetPending || cpu.cycles > Number.MAX_SAFE_INTEGER - maxInstructions)
         return {instructions:0,cycles:0,reason:'fallback'};
       if (machine._chipDebt >= machine._chipDeadline)
         return {instructions:0,cycles:0,reason:'chip-event'};
@@ -320,11 +320,14 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
         machine._lapicTimerInterval
           ? Math.ceil((machine._lapicTimerNext-machine.cycles)/charge) : 64);
       if (budget < 1) return {instructions:0,cycles:0,reason:'chip-event'};
-      native.setCpuState(cpu);
+      // Each completed instruction or REP iteration counts once. Keep the
+      // cumulative counter in JS so the ABI's uint32 word can wrap freely.
+      native.setCpuState(cpu, false);
       native.loadPreparedProgram(block.preparedProgram ??=
         native.prepareProgram(block.instructions));
       const result=native.run(0,block.instructions.length,budget);
-      native.copyStateToCpu(cpu);
+      native.copyStateToCpu(cpu, false);
+      cpu.cycles += result.completed;
       if (repeatString && result.completed && !cpu.ecx) cpu._repeatContext=null;
       if (result.completed && block.writeWindows.length && machine._nativeRamWriteObservers) {
         for (const window of block.writeWindows)

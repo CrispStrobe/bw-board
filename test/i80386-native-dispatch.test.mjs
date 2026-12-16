@@ -962,10 +962,63 @@ test('advanceToMs stops at the rounded cycle target and counts guest steps', asy
   assert.equal(dispatcher.advanceToMs(targetMs), 0);
 });
 
+for (const [description, initialCycles] of [
+  ['across the 32-bit cycle boundary', 2 ** 32 - 2],
+  ['well past the 32-bit cycle boundary', 2 ** 48 + 11],
+]) {
+  test('native cycle accounting stays exact ' + description, async () => {
+    const fast = fixture(), slow = fixture();
+    for (const machine of [fast, slow]) {
+      machine.cpu.cycles = initialCycles;
+      machine.cycles = initialCycles * machine.functionalInstructionCycles;
+    }
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    const targetCycles = fast.cycles + 13 * fast.functionalInstructionCycles;
+    const targetMs = targetCycles * 1000 / fast.clockHz;
+    assert.equal(dispatcher.advanceToMs(targetMs), 13);
+    assert.equal(slow.advanceToMs(targetMs), 13);
+    assert.equal(dispatcher.stats.instructions, 13);
+    assert.equal(fast.cpu.cycles, initialCycles + 13);
+    assert.equal(fast.cycles, targetCycles);
+    assert.deepEqual(state(fast), state(slow));
+
+    // A code edit forces one interpreter step. It inherits the full count,
+    // and the next decoded block uses the count after that fallback.
+    for (const machine of [fast, slow]) {
+      machine._write386(PHYSICAL, 0x40); // INC EAX.
+      machine.cpu.eip = CODE;
+    }
+    assert.equal(dispatcher.run(1), 1);
+    slow.step();
+    assert.equal(dispatcher.stats.instructions, 13);
+    assert.equal(fast.cpu.cycles, initialCycles + 14);
+    assert.deepEqual(state(fast), state(slow));
+    for (const machine of [fast, slow]) {
+      machine._write386(PHYSICAL, 0xb8);
+      machine.cpu.eip = CODE;
+    }
+    assert.equal(dispatcher.run(6), 6);
+    for (let i = 0; i < 6; i++) slow.step();
+    assert.equal(dispatcher.stats.instructions, 19);
+    assert.equal(fast.cpu.cycles, initialCycles + 20);
+    assert.deepEqual(state(fast), state(slow));
+  });
+}
+
+test('native dispatch defers a batch that would exceed the exact host cycle range', async () => {
+  const machine = fixture();
+  machine.cpu.cycles = Number.MAX_SAFE_INTEGER - 1;
+  const dispatcher = await createI80386NativeDispatcher(machine);
+  assert.equal(dispatcher.run(3), 1);
+  assert.equal(dispatcher.stats.instructions, 0);
+  assert.equal(machine.cpu.cycles, Number.MAX_SAFE_INTEGER);
+});
+
 test('dispatcher admits a primed REP STOSB and counts retired byte stores', async () => {
   const fast = fixture(), slow = fixture();
   const dispatcher = await createI80386NativeDispatcher(fast);
   for (const machine of [fast, slow]) {
+    machine.cpu.cycles = 2 ** 32 - 2;
     for (let i = 0; i < 4; i++)
       machine._write386(0x4000 + 0x130 * 4 + i, (0x130007 >>> (8 * i)) & 255);
     machine._write386(PHYSICAL, 0xf3);
@@ -980,6 +1033,7 @@ test('dispatcher admits a primed REP STOSB and counts retired byte stores', asyn
   assert.equal(dispatcher.run(5), 5);
   for (let i = 0; i < 5; i++) slow.step();
   assert.deepEqual(state(fast), state(slow));
+  assert.equal(fast.cpu.cycles, 2 ** 32 + 4);
   assert.equal(fast.cpu.ecx, slow.cpu.ecx);
   assert.equal(fast.cpu.edi, slow.cpu.edi);
   assert.deepEqual(Array.from(fast.mem.slice(0x130010, 0x130016)),

@@ -136,6 +136,11 @@ on the same memory invalidates residency. The dispatcher still validates
 code and RAM, updates CPU state and respects event deadlines on every
 batch.
 
+Version 0.35 keeps the cumulative CPU cycle counter in JavaScript and
+accounts for each retired instruction or REP iteration from the batch
+result. WASM acceleration continues across the previous 32-bit counter
+limit. Board cycles and event deadlines keep the same accounting.
+
 ### Experimental 32-bit WASM dispatch
 
 Choose **Execution → WASM blocks (experimental)** before booting a guest,
@@ -214,6 +219,14 @@ dispatch budget, 0.34 copied the prepared program 203 times across
 blocks around device deadlines account for the remaining copies.
 Final CPU state and cycle counts matched across nine 1.5-million-step
 timing pairs. Wall timings varied substantially under host load.
+
+With the CPU counter seeded at 2³² − 2, the 360,000-step paged
+MOV/CMP/JNZ loop ran entirely in the interpreter on 0.34. Version 0.35
+retired 359,512 of those steps in 11,248 WASM batches. Median wall time
+across seven paired runs fell from 2.36 s to 50.45 ms, with identical
+final CPU state and cycle counts. The same loop from a zero counter
+retired 359,512 WASM steps on both versions. These are synthetic
+measurements on a busy Apple Silicon host.
 
 ### Interpreter ROM and RAM read throughput
 
