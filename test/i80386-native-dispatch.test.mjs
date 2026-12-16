@@ -674,6 +674,15 @@ for (const [description, prefix, prefixSteps, read, entryRegisters, cold] of [
     [0x8d, 0x74, 0x93, 0x10], 1, [0x06], {ebx: CODE + 0x1000 - 20, edx: 1}],
   ['LEA and negative ADD on a cold page',
     [0x8d, 0x74, 0x93, 0x10, 0x83, 0xc6, 0xf0], 2, [0x06], {ebx: CODE + 0x1000 - 4, edx: 1}, true],
+  ['a masked page offset on a cold page',
+    [0x89, 0xfe, 0x81, 0xe6, 0xff, 0x0f, 0, 0, 0x81, 0xce, 0, 0x10, 0x12, 0x80],
+    3, [0x06], {edi: 0x23456000}, true],
+  ['a left shift with a masked count',
+    [0x89, 0xfe, 0xc1, 0xe6, 0x24], 2, [0x06], {edi: 0x08012100}],
+  ['a logical right shift of an unsigned register',
+    [0x89, 0xfe, 0xc1, 0xee, 0x1f], 2, [0x04, 0x33], {edi: 0x80000000, ebx: CODE + 0x0fff}],
+  ['a zero effective shift count',
+    [0x89, 0xfe, 0xc1, 0xee, 0x20], 2, [0x06], {edi: CODE + 0x1000}],
   ['an overflowing ADD',
     [0xbe, 0xf0, 0xff, 0xff, 0xff, 0x81, 0xc6, 0x10, 0x10, 0x12, 0x80], 2, [0x06], {}],
 ]) {
@@ -739,24 +748,12 @@ test('two loads following different MOV addresses share one guarded block', asyn
   assert.deepEqual(state(fast), state(slow));
 });
 
-test('an unmodelled address change leaves a cold read to its own block', () => {
-  for (const andRegister of [0xe6, 0xe7]) { // AND ESI/EDI,1.
-    const machine = fixture();
-    const code = [0x83, andRegister, 1, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
-    code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
-    machine.cpu.esi = CODE + 0x1000;
-    machine.cpu.edi = 0;
-    const miss = {};
-    assert.equal(decodeI80386NativeByteBlock(machine, 8, miss).instructions.length, 2);
-    assert.equal(miss.retryRead, undefined);
-  }
-});
-
-test('LEA following a memory load leaves the loaded address unknown at decode', () => {
+test('LEA and a shift following a memory load leave the loaded address unknown at decode', () => {
   const machine = fixture();
   const code = [
     0x8b, 0x35, 0x00, 0x10, 0x12, 0x80, // MOV ESI,[data].
     0x8d, 0x76, 4, // LEA ESI,[ESI+4].
+    0xc1, 0xe6, 2, // SHL ESI,2.
     0x8b, 0x06, // MOV EAX,[ESI].
   ];
   code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
@@ -767,7 +764,7 @@ test('LEA following a memory load leaves the loaded address unknown at decode', 
   machine.cpu.read = () => { throw new Error('address projection must not read guest memory'); };
   const miss = {};
   const block = decodeI80386NativeByteBlock(machine, 8, miss);
-  assert.equal(block.instructions.length, 2);
+  assert.equal(block.instructions.length, 3);
   assert.equal(block.readWindows.length, 1);
   assert.equal(miss.retryRead, undefined);
 });
