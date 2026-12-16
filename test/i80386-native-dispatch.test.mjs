@@ -376,6 +376,80 @@ test('a cold negative retries when ordinary execution fills its code translation
   assert.equal(dispatcher.stats.instructions, 65);
 });
 
+for (const [description, oldCode] of [
+  ['unsupported opcode', [0x40, 0xeb, 0xfd]], // INC EAX; JMP back.
+  ['single decoded instruction', [0xb8, 1, 0, 0, 0, 0xeb, 0xf9]], // MOV EAX,1; JMP back.
+]) {
+  test(`a cached ${description} becomes native after code is replaced in place`, async () => {
+    const fast = fixture(), slow = fixture();
+    const nativeCode = fast.mem.slice(PHYSICAL, PHYSICAL + 10);
+    const replace = bytes => {
+      for (const machine of [fast, slow])
+        bytes.forEach((byte, i) => machine.cpu._writeLinear(CODE + i, 1, byte));
+    };
+    replace(oldCode);
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    const advance = budget => {
+      const retired = dispatcher.run(budget);
+      for (let i = 0; i < retired; i++) slow.step();
+      assert.deepEqual(state(fast), state(slow));
+    };
+    for (let i = 0; i < 16; i++) advance(3);
+    assert.equal(dispatcher.stats.instructions, 0);
+    assert.equal(fast.cpu.eip, CODE);
+    const translation = fast.cpu._translations[(CODE >>> 12) & 511];
+    replace(nativeCode);
+    assert.equal(fast.cpu._translations[(CODE >>> 12) & 511], translation,
+      'ordinary code writes keep the live code translation');
+
+    advance(3);
+    assert.ok(dispatcher.stats.instructions > 0, 'replacement code becomes native at the original address');
+  });
+}
+
+test('native REP MOVSD invalidates misses on the destination code page', async () => {
+  const fast = fixture(), slow = fixture();
+  const copy = CODE + 0x1000;
+  const source = copy + 0x100;
+  const nativeCode = fast.mem.slice(PHYSICAL, PHYSICAL + 12);
+  for (const machine of [fast, slow]) {
+    const put = (address, bytes) =>
+      bytes.forEach((byte, i) => machine._write386(address + i, byte));
+    put(0x4000 + 0x11f * 4, [7, 0xf0, 0x11, 0]); // Destination page before CODE.
+    put(0x4000 + 0x121 * 4, [7, 0x10, 0x12, 0]); // Copy routine and source.
+    put(PHYSICAL + 0x1000, [0xf3, 0xa5]); // REP MOVSD.
+    put(PHYSICAL + 0x1104, nativeCode);
+    put(PHYSICAL, [0x40, 0xeb, 0xfd]); // Cached unsupported loop.
+    machine.cpu._translate(CODE, {write: true}); // Admit the dirty destination page.
+    machine.cpu.segmentCaches[0] = {...machine.cpu.segmentCaches[3]};
+  }
+
+  const dispatcher = await createI80386NativeDispatcher(fast);
+  assert.equal(dispatcher.run(3), 1);
+  slow.step();
+  assert.equal(dispatcher.stats.instructions, 0);
+
+  for (const machine of [fast, slow]) {
+    const {cpu} = machine;
+    cpu.eip = copy;
+    cpu.esi = source;
+    cpu.edi = CODE - 4;
+    cpu.ecx = 4;
+    machine.step(); // Prime REP on the previous page, without writing CODE.
+    assert.equal(cpu.edi, CODE);
+  }
+  assert.equal(dispatcher.run(3), 3);
+  assert.equal(dispatcher.stats.repMovIterations, 3);
+  for (let i = 0; i < 3; i++) slow.step();
+  assert.deepEqual(state(fast), state(slow));
+  assert.deepEqual(fast.mem.slice(PHYSICAL, PHYSICAL + 12), nativeCode);
+
+  fast.cpu.eip = slow.cpu.eip = CODE;
+  assert.equal(dispatcher.run(3), 3);
+  for (let i = 0; i < 3; i++) slow.step();
+  assert.deepEqual(state(fast), state(slow));
+});
+
 test('cold-negative retry rechecks execute-only CS admission and pending NMI', async () => {
   for (const pendingNmi of [false, true]) {
     const fast = fixture(), slow = fixture();

@@ -105,7 +105,10 @@ the CLI's JSON report. WASM step counts include batched REP iterations
 and reset when the player resets the guest. Version 0.25 reads mapped option ROM, BIOS
 and extended RAM pages directly after resolving A20 and reset aliases.
 Reads in the VGA aperture, MP tables and memory-mapped device windows
-keep their existing device decoding.
+keep their existing device decoding. Version 0.26 invalidates cached WASM
+decode misses after a guest writes to their mapped code page. A program
+that replaces code in place can use the new instructions in a WASM batch
+on its next visit.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -132,6 +135,14 @@ per mode on the same Mac. Each WASM run counted 499,247 accelerated steps.
 Final CPU registers matched across all six runs. This measurement includes
 the Worker round trips and applies to this fixture.
 
+
+A 400,000-step synthetic run that replaced an interpreted loop with
+WASM-eligible code increased its WASM coverage from about 266,250 to
+399,448 steps, with matching final registers. The median wall time
+was 71.4 ms before the cache fix and 9.6 ms after it. An unpatched
+interpreter-only control under the WASM dispatcher measured 148 ms
+and 158 ms with wide sample variation. Both comparisons used seven
+alternating samples through the in-process functional target.
 
 ### Interpreter ROM and RAM read throughput
 

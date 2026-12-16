@@ -1,9 +1,14 @@
-## Portable 386 native decode retry — ACTIVE, 2026-12-16
+## Portable 386 native decode retry — DONE, 2026-12-16
 
 Owner: Codex. Base: `9d84c08`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-word-fetch.AlMfPg/board`.
-Scope: bounded negative native decode cache retry, self-modifying guest
-qualification, portable package and notes. The mapped word-fetch experiment
-passed parity checks and was discarded after a register-loop regression.
+Scope: invalidate cached native decode misses for guest-written code pages,
+self-modifying guest qualification, portable package and notes. The mapped
+word-fetch experiment passed parity checks and was discarded after a
+register-loop regression.
+Verification: 238 focused Node checks and eight offline installed-package
+checks passed. The new tests distinguish both forms of warmed decode miss
+and cover interpreted and WASM RAM stores. Windowless WebKit passed the
+installed player probe. Hosted CI was skipped.
 
 ## Portable 386 interpreter fetch — DONE, 2026-12-16
 
