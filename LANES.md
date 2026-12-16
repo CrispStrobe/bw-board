@@ -1,3 +1,9 @@
+## Standalone 386 preserves large pointer motion — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9805b10`.
+Scope: split large pointer deltas into ordered PS/2 packets, retain retry
+and release semantics, and distinguish keyboard bytes in the live test.
+
 ## Standalone 386 pauses pending input frames — DONE, 2026-12-16
 
 Owner: Codex. Base: `7d2a257`.
