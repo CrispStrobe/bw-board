@@ -173,11 +173,15 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
-## Portable 386 native read through masks and shifts — ACTIVE, 2026-12-16
+## Portable 386 native read through masks and shifts — DONE, 2026-12-16
 
 Owner: Codex. Base: `102defb`.
 Scope: select guarded WASM read windows through register masks and shifts,
 test the dispatcher and update the portable player.
+Verification: 279 focused Node checks and eight offline installed-package
+checks passed. The Bochs boot-order check was rerun with its ROM fixtures
+present in the sparse checkout. Four new dispatcher cases reproduced
+fragmented batches on the previous implementation. Hosted CI was skipped.
 
 ## Portable 386 native read through address arithmetic — DONE, 2026-12-16
 

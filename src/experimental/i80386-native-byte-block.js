@@ -48,6 +48,18 @@ function offsetFromRegisters(registers, {base, index, scale, disp}) {
   return (baseValue + (indexValue << scale) + disp) >>> 0;
 }
 
+function immediateResult(op, value, immediate) {
+  if (value === undefined) return undefined;
+  switch (op) {
+    case 12: return (value + immediate) >>> 0; // ADD.
+    case 13: return (value | immediate) >>> 0; // OR.
+    case 14: return (value & immediate) >>> 0; // AND.
+    case 15: return (value << immediate) >>> 0; // SHL. JS and x86 both mask to five bits.
+    case 16: return value >>> immediate; // SHR.
+    default: return undefined;
+  }
+}
+
 function offsetAfterPrefix(cpu, instructions, ea) {
   // Project register values only. A load or an unmodelled write leaves its
   // destination unknown, and no guest memory or flags are touched here.
@@ -61,9 +73,7 @@ function offsetAfterPrefix(cpu, instructions, ea) {
     else if (op === 1) registers[dst] = registers[src]; // MOV reg,reg.
     else if (op === 11) registers[dst] = src; // MOV reg,imm32.
     else if (op === 9) registers[dst] = offsetFromRegisters(registers, instruction); // LEA.
-    else if (op === 12 && registers[dst] !== undefined)
-      registers[dst] = (registers[dst] + src) >>> 0; // ADD reg,imm.
-    else registers[dst] = undefined;
+    else registers[dst] = immediateResult(op, registers[dst], src);
   }
   return offsetFromRegisters(registers, ea);
 }
