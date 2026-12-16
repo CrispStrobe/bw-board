@@ -846,7 +846,20 @@ export function createI80386DXMemoryBoard({
     const circuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
     const bindInput = (part, pin) => compiled ? circuit.bind(part).pinReader(pin) :
         () => circuit.require(part, pin);
-    const bindOutput = (part, pin) => compiled ? circuit.bind(part).vectorDriver([pin]) :
+    // The compiled board exclusively owns these output groups. Other
+    // drivers can still change their shared nets while the group holds.
+    const bindBusOutput = (binding, pins) => {
+        if (!binding) return null;
+        const drive = binding.vectorDriver(pins);
+        let lastValue, lastRelease;
+        return (value, release = 0) => {
+            if (value === lastValue && release === lastRelease) return;
+            drive(value, release);
+            lastValue = value;
+            lastRelease = release;
+        };
+    };
+    const bindOutput = (part, pin) => compiled ? bindBusOutput(circuit.bind(part), [pin]) :
         value => circuit.drive(part, {[pin]: value});
     for (const input of eopInputs.values()) input.drive = bindOutput(input.part, 'out_n');
     for (const device of byteDevices) {
@@ -857,7 +870,7 @@ export function createI80386DXMemoryBoard({
         const {controller: id, part, ack, tc, request} = stream;
         stream.readRequest = bindInput(id, request);
         stream.driveRequest = bindOutput(part, 'dreq');
-        const drive = compiled ? circuit.bind(id).vectorDriver([ack, tc]) : null;
+        const drive = compiled ? bindBusOutput(circuit.bind(id), [ack, tc]) : null;
         const binding = compiled ? circuit.bind(part) : null;
         const changed = binding?.watch([ack, tc]);
         const read = binding?.read ?? (pin => circuit.read(part, pin));
@@ -872,19 +885,6 @@ export function createI80386DXMemoryBoard({
         () => settleBusMemories(circuit, chips);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
     if (pga && cpuPins) cpu.bindPackageInputs(cpuPins, cpuPins.pinReader);
-    // The compiled board exclusively owns these output groups. Other
-    // drivers can still change their shared nets while the group holds.
-    const bindBusOutput = (binding, pins) => {
-        if (!binding) return null;
-        const drive = binding.vectorDriver(pins);
-        let lastValue, lastRelease;
-        return (value, release = 0) => {
-            if (value === lastValue && release === lastRelease) return;
-            drive(value, release);
-            lastValue = value;
-            lastRelease = release;
-        };
-    };
     const driveAddress = bindBusOutput(cpuPins, ADDRESS.map(cpuTerminal));
     const cpuDataPins = DATA.map(cpuTerminal);
     const driveData = bindBusOutput(cpuPins, cpuDataPins);
@@ -922,7 +922,8 @@ export function createI80386DXMemoryBoard({
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
     const driveCascadeHold = cascade ? bindOutput('dma_secondary', 'hold_out') : null;
-    const cascadeGrantPins = compiled && cascade ? circuit.bind('dma_secondary').vectorDriver(['dack4_n', 'word_grant']) : null;
+    const cascadeGrantPins = compiled && cascade ?
+        bindBusOutput(circuit.bind('dma_secondary'), ['dack4_n', 'word_grant']) : null;
     const driveCascadeGrant = cascadeGrantPins ? (ack, word) => cascadeGrantPins(ack | (word << 1)) :
         (ack, word) => circuit.drive('dma_secondary', {dack4_n: ack, word_grant: word});
     const driveFloppyIRQ = floppyIRQ ? bindOutput('fdc', 'irq6') : null;

@@ -106,6 +106,19 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.stepPhase({reset: true}), /FLOATING: pit\.clk0/);
     });
 
+    test(`${backend}: contention appears when the held PIT output first changes`, () => {
+        const board = createBoard(backend, programCounter(0x14, 4), {
+            pic: true,
+            editWires: wires => [...wires, {
+                from: 'inputs', fromTerminal: 'gnd', to: 'pic', toTerminal: 'ir0'
+            }]
+        });
+        board.stepPhase({reset: true});
+        clockToTransfer(board, 'code-read', 0xf0103);
+        assert.equal(board.snapshot().pit.out, 0);
+        assert.throws(() => board.runPhases(240), /CONTENTION: pic\.ir0/);
+    });
+
     test(`${backend}: selecting another counter faults before it changes the wired output`, () => {
         const board = createBoard(backend, write(control, 0x54));
         board.stepPhase({reset: true});
