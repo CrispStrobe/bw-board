@@ -261,6 +261,16 @@ export class CompiledDigitalCircuit {
             `${info.key} (${state.drivers.map(d=>`${d.pin}=${d.value}`).join(', ')||'no driver'})`);
     }
     require(part,pin){return this.#require(this.#lookup(part,pin));}
+    #watchNets(nets) {
+        const watcher={changed:true};
+        for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
+        return ()=>{const changed=watcher.changed;watcher.changed=false;return changed;};
+    }
+    watchPins(terminals) {
+        const nets=new Set();
+        for(const [part,pin] of terminals)nets.add(this.#lookup(part,pin).net);
+        return this.#watchNets(nets);
+    }
     bind(part) {
         if(this.#bound.has(part))return this.#bound.get(part);
         const bindings=this.#bindings.get(part);if(!bindings)throw new Error(`unknown part ${part}`);
@@ -300,11 +310,7 @@ export class CompiledDigitalCircuit {
                     return word>>>0;
                 };
             },
-            watch:pins=>{
-                const nets=new Set(pins.map(pin=>lookup(pin).net)),watcher={changed:true};
-                for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
-                return ()=>{const changed=watcher.changed;watcher.changed=false;return changed;};
-            },
+            watch:pins=>this.#watchNets(new Set(pins.map(pin=>lookup(pin).net))),
             tracker:()=>{
                 const watcher={changed:true};let dependencies=new Set(),reading=null;
                 const read=pin=>{

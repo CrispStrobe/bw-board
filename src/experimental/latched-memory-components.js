@@ -198,9 +198,29 @@ export class DigitalBusMemoryAdapter {
         pending: this.state._pending ? {...this.state._pending} : null}; }
 }
 
+export function createScheduledBusMemorySettlement(circuit, memories) {
+    const bindings = memories.map(memory => memory.scheduledBinding(circuit.bind(memory.id)));
+    const pins = memories.flatMap(memory => memory.model.terminals.map(pin => [memory.id, pin]));
+    const inputsChanged = circuit.watchPins(pins);
+    const models = [...new Set(memories.map(memory => memory.model))];
+    let stable = false;
+    return () => {
+        circuit.settle();
+        const changed = inputsChanged();
+        if (stable && !changed && models.every(model => model.eventDrivenUpdate === model.update)) return;
+        stable = false;
+        settleResolvedBusMemories(circuit, memories, 8, bindings);
+        stable = true;
+    };
+}
+
 export function settleBusMemories(circuit, memories, maxPasses = 8, bindings = null) {
     if (!Number.isSafeInteger(maxPasses) || maxPasses < 1) throw new RangeError('maxPasses');
     circuit.settle();
+    settleResolvedBusMemories(circuit, memories, maxPasses, bindings);
+}
+
+function settleResolvedBusMemories(circuit, memories, maxPasses, bindings) {
     for (let pass = 0; pass < maxPasses; pass++) {
         const previews = memories.map((memory, i) => {
             if(bindings?.[i].needsUpdate&&!bindings[i].needsUpdate())return null;

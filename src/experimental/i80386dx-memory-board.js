@@ -25,7 +25,7 @@ import {
     assembleWiredVideo, assembleWiredVideoData, WIRED_TEXT_BASE, WIRED_TEXT_PAGE_BYTES, WIRED_VIDEO_ENTRY
 } from './i80386dx-video-rom.js';
 import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from './i80386dx-pga.js';
-import {DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
+import {createScheduledBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from './latched-memory-components.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const CHIP_ADDRESS = bitPins('a', 14);
@@ -868,8 +868,8 @@ export function createI80386DXMemoryBoard({
         };
     }
     const chips = [...memories.values()];
-    const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
-    const settleMemory = () => settleBusMemories(circuit, chips, 8, memoryPins);
+    const settleMemory = compiled ? createScheduledBusMemorySettlement(circuit, chips) :
+        () => settleBusMemories(circuit, chips);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
     if (pga && cpuPins) cpu.bindPackageInputs(cpuPins);
     // The compiled board exclusively owns these output groups. Other

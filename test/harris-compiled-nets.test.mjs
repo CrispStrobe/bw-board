@@ -5,7 +5,7 @@ import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circu
 import {createHarrisMemoryBoard} from '../src/experimental/harris-80c286-memory-board.js';
 import {registerBusMemory} from '../src/devices/bus-memory.js';
 import {getDevice} from '../src/devices.js';
-import {DigitalBusMemoryAdapter,settleBusMemories} from '../src/experimental/latched-memory-components.js';
+import {createScheduledBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from '../src/experimental/latched-memory-components.js';
 registerBusMemory();
 const wire=(from,to)=>({from,fromTerminal:'p',to,toTerminal:'p'});
 const pair=options=>[new DigitalCircuit({enabled:true,...options}),new CompiledDigitalCircuit({enabled:true,...options})];
@@ -267,6 +267,59 @@ for (const writeJournal of [false, true]) test(`scheduled memory preserves write
     assert.equal(memory.inspect().bytes[1],3);
     assert.equal(packedPreviews,beforeOverride);
     assert.throws(()=>drive({vcc:'Z'}),{code:'FLOATING'}); // idle power still checked
+});
+
+test('a stable memory group skips polling and wakes for writes, overrides and power faults', () => {
+    const model = {...getDevice('62256')};
+    const memory = new DigitalBusMemoryAdapter({enabled: true, id: 'ram', kind: '62256', model, writeJournal: true});
+    const pins = memory.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [memory.part(), {id: 'source', pins, outputs: pins}, {id: 'other', pins: ['p'], outputs: ['p']}],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'ram', toTerminal: pin}))
+    });
+    let polls = 0;
+    const scheduledBinding = memory.scheduledBinding.bind(memory);
+    memory.scheduledBinding = binding => {
+        const scheduled = scheduledBinding(binding);
+        return {...scheduled, needsUpdate() {
+            polls++;
+            return scheduled.needsUpdate();
+        }};
+    };
+    const settle = createScheduledBusMemorySettlement(net, [memory]);
+    const drive = values => {
+        net.drive('source', values);
+        settle();
+    };
+    drive(Object.fromEntries(pins.map(pin => [pin, ['vcc', 'csb', 'oeb', 'web', 'd0'].includes(pin) ? 1 : 0])));
+    const initialPolls = polls;
+    net.drive('other', {p: 1});
+    settle();
+    settle();
+    assert.equal(polls, initialPolls);
+
+    drive({csb: 0, web: 0, a0: 1});
+    assert.equal(memory.inspect().writes, 0);
+    drive({d1: 1});
+    drive({web: 1});
+    assert.equal(memory.inspect().writes, 1);
+    assert.equal(memory.inspect().bytes[1], 3);
+
+    const dataPins = memory.part().outputs;
+    drive({...Object.fromEntries(dataPins.map(pin => [pin, 'Z'])), oeb: 0});
+    assert.equal(net.bind('ram').vectorReader(dataPins)(), 3);
+    settle();
+    const readPolls = polls;
+    let customUpdates = 0;
+    model.update = (...args) => {
+        customUpdates++;
+        return model.eventDrivenUpdate(...args);
+    };
+    settle();
+    assert.ok(polls > readPolls);
+    assert.ok(customUpdates > 0, 'an overridden model still updates with steady pins');
+    assert.throws(() => drive({vcc: 'Z'}), /FLOATING: ram\.vcc/);
 });
 
 test('reverse evaluator scheduling preserves part order, deduplicates and recovers after a throw',()=>{
