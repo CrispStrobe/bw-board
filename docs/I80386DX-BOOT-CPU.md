@@ -1516,6 +1516,18 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled solver keeps indexed worklists for pending net and driver
+changes. It publishes changes on wires without combinational loads
+directly, and the 386DX board resamples DMA handshake pins when their
+published state changes. Driver diagnostics and watchers still reflect
+the settled state.
+
+On the first 150,000 phases of the original FreeDOS 1.4 floppy with
+640 KiB of SRAM and the compiled PGA model, host CPU time fell from
+8.86 to 7.17 seconds. The runner reported identical guest and device
+state. Elapsed time rose from 16.83 to 24.44 seconds on the shared Mac,
+so this paired run establishes a reduction in CPU cost only.
+
 The compiled 386DX board binds the CPU and DMA bus-control pins once.
 Each phase drives the byte enables, cycle type, ADS#, LOCK#, and the
 CPU's HLDA as a bit vector. The CPU releases its other control pins

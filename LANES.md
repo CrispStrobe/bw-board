@@ -1,3 +1,12 @@
+## Wired 386DX net settlement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `30e8bbf9`. Branch: `perf/wired-386dx-net-settle`.
+Scope: indexed compiled net and driver worklists, direct publication for
+nets without combinational work, and change-driven DMA handshake sampling.
+The first 150,000 phases of the original FreeDOS floppy reported identical
+guest and device state and used 7.17 seconds of host CPU time, down from
+8.86 seconds.
+
 ## Wired 386DX control pin updates — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `be1a8940`. Branch: `perf/wired-386dx-bus-control`.
@@ -173,6 +182,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Portable 386 native read through masks and shifts — DONE, 2026-12-16
 
 Owner: Codex. Base: `102defb`.
