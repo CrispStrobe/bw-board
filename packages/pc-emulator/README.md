@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.13.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.14.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -48,7 +48,10 @@ floppy I/O and keeps the drive as it is. The boot form still uses its
 selected files. Select **Write-protect floppy** before booting or mounting
 to make the guest see a read-only floppy for that mount. The CLI equivalent
 is `--floppy-read-only` with `--floppy`. The original file stays on the host
-and **Save floppy** can still export the mounted image. After a busy-drive refusal, resume to let
+and **Save floppy** can still export the mounted image. Use **New FAT12 floppy** with a
+capacity of 360, 1200 or 1440 KiB to create an empty DOS data disk in drive A:
+during a session. The CLI option `--blank-floppy 1440` creates the same kind
+of disk. Use `--save-floppy FILE` to export it after running the guest. After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial
 panel shows recent COM1 output. Enter an ASCII line and select **Send

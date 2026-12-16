@@ -39,12 +39,17 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 blank floppy creation — ACTIVE, 2026-12-16
+## Standalone 386 blank floppy creation — DONE, 2026-12-16
 
 Owner: Codex. Base: `4d83342`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-blank.3jabA4/board`.
 Scope: create empty FAT12 floppies for the portable 386 player and CLI,
 reuse the existing floppy mount path, and verify filesystem and guest I/O.
 Own the related package metadata, documentation and tests.
+Verification: 104 focused Node checks, six Bochs BIOS boot cases, eight
+offline installed-package checks and windowless WebKit passed. macOS
+checked all three empty filesystems, the guest read the new disk's FAT
+and Bochs BIOS booted the hard disk after trying a blank floppy.
+Hosted CI was skipped.
 
 ## Standalone 386 floppy write protection — DONE, 2026-12-16
 

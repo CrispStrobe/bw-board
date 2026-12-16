@@ -2,6 +2,7 @@
 import { ExperimentalI80386ATMachine, PCAT80386_EXPERIMENTAL,
   PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA, PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP } from './experimental/i80386-at-machine.js';
 import ExperimentalATA16 from './experimental/ata16.js';
+import { getI80386FloppyGeometry } from './i80386-blank-floppy.js';
 import { parseDosboxConfig } from './dosbox-config.js';
 
 function updateCmosChecksum(cmos) {
@@ -225,11 +226,7 @@ export function createI80386Adapter(opts = {}) {
   function attachFloppyImage(bytes, writeProtected = opts.floppyWriteProtected ?? false) {
     if (typeof writeProtected !== 'boolean') throw new TypeError('Floppy write protection requires a boolean');
     const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    const geometry = {
-      368640: {cylinders: 40, heads: 2, sectors: 9, bytesPerSector: 512},
-      1228800: {cylinders: 80, heads: 2, sectors: 15, bytesPerSector: 512},
-      1474560: {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512},
-    }[image.length];
+    const geometry = getI80386FloppyGeometry(image.length);
     if (!geometry) throw new Error('386 AT floppy image must be 360 KiB, 1200 KiB or 1440 KiB');
     const fdc = floppyController();
     fdc.insert(0, new Uint8Array(image), geometry);

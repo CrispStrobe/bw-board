@@ -32,6 +32,7 @@ src/funscii-font.js
 src/hercules-card.js
 src/i80386-adapter.js
 src/i80386-ata-layout.js
+src/i80386-blank-floppy.js
 src/i80386-debug.js
 src/i80386-demo-rom.js
 src/i80386-disasm.js

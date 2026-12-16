@@ -76,7 +76,10 @@ floppy I/O. Version 0.12 adds ejection through the player and Worker
 API. Reset clears unfinished floppy controller commands and transfers
 while retaining the drive's current media. Version 0.13 adds per-mount guest
 write protection to the browser and Worker. Use `--floppy-read-only` with
-`--floppy` in the headless runner.
+`--floppy` in the headless runner. Version 0.14 creates empty FAT12
+floppies at 360, 1200 and 1440 KiB in the player or with `--blank-floppy KIB`
+in the CLI.
+[Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### BIOS layout check
 

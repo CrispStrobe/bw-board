@@ -37,7 +37,8 @@ test('Bochs BIOS tries the selected disk first and falls back when it cannot boo
         [['--boot-order', 'floppy-first', '--floppy', path('floppy.img'), '--hdd', path('hard.img')], 'F'],
         [['--boot-order', 'disk-first', '--floppy', path('floppy.img'), '--hdd', path('hard.img')], 'D'],
         [['--boot-order', 'disk-first', '--floppy', path('floppy.img'), '--hdd', path('unbootable.img')], 'F'],
-        [['--boot-order', 'floppy-first', '--hdd', path('hard.img')], 'D']
+        [['--boot-order', 'floppy-first', '--hdd', path('hard.img')], 'D'],
+        [['--blank-floppy', '1440', '--hdd', path('hard.img')], 'D']
     ]) {
         const result = spawnSync(process.execPath, [...base, ...options], {encoding: 'utf8', timeout: 35000});
         assert.ifError(result.error);
