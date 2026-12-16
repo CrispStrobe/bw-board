@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-// Write sector 1 using PIO and report ST1's not-writable bit on COM1.
-export function floppyWriteRom() {
+// Write one sector using PIO and report ST1's not-writable bit on COM1.
+export function floppyWriteRom({head = 0, sector = 1} = {}) {
     const bios = new Uint8Array(0x10000);
     const out = byte => [0xb0, byte, 0xee];
     bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
     bios.set([
         0xfa, 0xba, 0xf2, 0x03, ...out(0x14), // Motor on, out of reset, DMA gate off.
         0xba, 0xf5, 0x03, ...[0x03, 0xdf, 0x03].flatMap(out), // SPECIFY: non-DMA.
-        ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // WRITE DATA: C0/H0/R1, EOT=1.
+        ...[0x45, head << 2, 0, head, sector, 2, sector, 0x2a, 0xff].flatMap(out), // WRITE DATA: one sector on cylinder 0.
         0x4a, 0xec, 0x42, 0xa8, 0x40, 0x75, 0x08, // MSR DIO set means immediate refusal.
         0xb9, 0x00, 0x02, 0xb0, 0x5a, 0xee, 0xe2, 0xfd, // Otherwise write 512 5Ah bytes.
         0xec, 0xec, 0x24, 0x02, 0x04, 0x30, // Read ST0 and ST1, report '0' or '2'.

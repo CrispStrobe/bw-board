@@ -6,6 +6,7 @@ import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386Target} from '../src/i80386-target.js';
 import {PCAT80386_EXPERIMENTAL} from '../src/experimental/i80386-at-machine.js';
 import {floppyWriteRom} from './fixtures/i80386-floppy-write-rom.mjs';
+import {createI80386FloppyFromFiles, readI80386FloppyFiles} from '../src/i80386-blank-floppy.js';
 
 function program() {
     const rom = new Uint8Array(0x10000);
@@ -238,6 +239,23 @@ test('guest floppy writes honor per-mount protection and keep it through reset',
     await assert.rejects(pc.replaceFloppy(written, {writeProtected: 'false'}), /requires a boolean/);
     await pc.reset();
     assert.deepEqual(await runGuestWrite('2'), floppy);
+});
+
+test('extracts file bytes written by the guest to the mounted floppy', async t => {
+    const floppy = await createI80386FloppyFromFiles(360,
+        [{name: 'output.txt', bytes: new Uint8Array(32)}], async file => file);
+    const pc = await createI80386Worker({
+        media: {bios: floppyWriteRom({head: 1, sector: 4}), floppy} // LBA 12, cluster 2.
+    }, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+    await pc.resume();
+    const update = await pc.advance(10000000, {video: false});
+    assert.equal(update.registers.halted, true);
+    assert.equal(new TextDecoder().decode(update.serial), '0');
+    await pc.pause();
+    const files = readI80386FloppyFiles(await pc.captureFloppy());
+    assert.deepEqual(files, [{name: 'OUTPUT.TXT', bytes: new Uint8Array(32).fill(0x5a)}]);
+    assert.deepEqual(readI80386FloppyFiles(floppy)[0].bytes, new Uint8Array(32));
 });
 
 test('worker validates a batch before injecting and returns the accepted keyboard prefix', async t => {

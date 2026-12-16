@@ -140,6 +140,48 @@ test('headless 386 mounts a newly formatted floppy and the guest reads its FAT',
     }
 });
 
+test('the 386 guest can read an imported DOS directory entry and file content', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-files-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const path = name => join(dir, name);
+    const source = 'PRINT 42\r\n';
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    const out = byte => [0xb0, byte, 0xee];
+    const readSector = (sector, count) => {
+        const tail = 512 - count;
+        return [
+            ...[0x46, 4, 0, 1, sector, 2, sector, 0x1b, 0xff].flatMap(out), // Read C0/H1.
+            0xb9, count, 0, 0xec, 0xba, 0xf8, 0x03, 0xee, 0xba, 0xf5, 0x03, 0xe2, 0xf6,
+            0xb9, tail & 0xff, tail >> 8, 0xec, 0xe2, 0xfd, // Drain unread data.
+            0xb9, 0x07, 0x00, 0xec, 0xe2, 0xfd // Drain the result FIFO.
+        ];
+    };
+    bios.set([
+        0xfa, 0xba, 0xf2, 0x03, ...out(0x14),
+        0xba, 0xf5, 0x03, ...[0x03, 0xdf, 0x03].flatMap(out),
+        ...readSector(2, 11), // LBA 19, first root directory sector.
+        ...readSector(16, source.length), // LBA 33, file data at cluster 2.
+        0xf4
+    ], 0x100);
+    await writeFile(path('bios.bin'), bios);
+    await writeFile(path('hello.bas'), source);
+    await writeFile(path('empty.txt'), '');
+    const base = ['--bios', path('bios.bin'), '--guest-ms', '10'];
+    const success = run([...base, '--blank-floppy', '1440', '--floppy-file', path('hello.bas'),
+        '--floppy-file', path('empty.txt'), '--save-floppy', path('files.img')]);
+    assert.ifError(success.error);
+    assert.equal(success.status, 0, success.stderr.toString());
+    assert.equal(success.stdout.toString('ascii'), 'HELLO   BAS' + source);
+    const exported = await readFile(path('files.img'));
+    assert.equal(exported.toString('ascii', 19 * 512 + 32, 19 * 512 + 43), 'EMPTY   TXT');
+    assert.equal(exported.readUInt32LE(19 * 512 + 60), 0);
+    const refused = run([...base, '--floppy-file', path('hello.bas')]);
+    assert.ifError(refused.error);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr.toString(), /--floppy-file requires --blank-floppy/);
+});
+
 test('headless 386 reopens a raw ATA copy with the same explicit layout', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'bw-pc-layout-'));
     t.after(() => rm(dir, {recursive: true, force: true}));

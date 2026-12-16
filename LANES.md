@@ -46,11 +46,27 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 FAT12 file import — ACTIVE, 2026-12-16
+## Standalone 386 FAT12 file download — DONE, 2026-12-16
+
+Owner: Codex. Base: `9344811`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-floppy-out.ldutKN/board`.
+Scope: browse and download root files from a mounted FAT12 floppy in
+the standalone player. Own the reader, browser controls, tests and notes.
+Verification: 110 focused Node checks and eight offline installed-package
+checks passed. The reader extracted bytes written by the guest and recovered
+a file byte-for-byte from a disk formatted independently by macOS. Tests
+covered fragmented and invalid chains. Windowless WebKit checked file
+downloads and run-state restoration. Hosted CI was skipped.
+
+## Standalone 386 FAT12 file import — DONE, 2026-12-16
 
 Owner: Codex. Base: `4ecd5bb`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-filedisk.R6j5IM/board`.
 Scope: add host files to a newly generated FAT12 floppy in the portable
 386 player and CLI, with operator notes and guest/filesystem tests.
+Verification: 107 focused Node checks and eight offline installed-package
+checks passed. The guest read the imported DOS directory entry and file
+bytes. macOS validated a populated image with a multi-cluster file and
+an empty file. Windowless WebKit checked successful import and refusal
+without replacing the mounted floppy. Hosted CI was skipped.
 
 ## Standalone 386 blank floppy creation — DONE, 2026-12-16
 
