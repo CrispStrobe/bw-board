@@ -30,6 +30,12 @@ function controls() {
     element('pause').disabled = busy || !running;
     element('reset').disabled = busy;
     element('save').disabled = busy || !owner?.floppy;
+    serialPanel.hidden = !owner?.session;
+    const queued = Boolean(owner?.serialInput);
+    element('serial-send').disabled = busy || queued;
+    element('serial-discard').disabled = !queued;
+    const serialStatus = queued ? (running ? 'Sending…' : 'Queued while paused') : '';
+    if (element('serial-status').textContent !== serialStatus) element('serial-status').textContent = serialStatus;
     const state = booting ? 'Starting…' : running ? 'Running' : owner ? 'Paused' :
         startedOnce ? 'Ready to boot' : 'Choose a BIOS ROM';
     if (element('status').textContent !== state) element('status').textContent = state;
@@ -49,10 +55,7 @@ function update(active, state) {
     if (owner !== active) return;
     if (Object.hasOwn(state, 'frame')) applyFrame(state.frame);
     if (state.serial?.length || state.droppedSerialBytes) {
-        if (serialPanel.hidden) {
-            serialPanel.hidden = false;
-            serialPanel.open = true;
-        }
+        if (!active.serial) serialPanel.open = true;
         active.serial = (active.serial + decoder.decode(state.serial) +
             (state.droppedSerialBytes ? `\n[${state.droppedSerialBytes} serial bytes dropped]\n` : '')).slice(-8192);
         element('serial').textContent = active.serial.replace(/\r\n?/g, '\n');
@@ -75,14 +78,22 @@ function schedule(active) {
     if (owner !== active || active.raf !== null || active.busy ||
         active.session.state().intent !== 'running') return;
     active.raf = requestAnimationFrame(async () => {
-        active.raf = null;
-        if (owner !== active || active.busy) return;
         try {
+            if (owner !== active || active.busy) return;
             flushReleases(active);
-            await active.session.pump(undefined, {registers: false});
+            const pending = active.serialInput;
+            if (pending && await active.session.sendSerial(pending.bytes[pending.offset])) {
+                pending.offset++;
+                if (active.serialInput === pending && pending.offset === pending.bytes.length) active.serialInput = null;
+            }
+            if (owner === active && !active.busy) await active.session.pump(undefined, {registers: false});
         } catch (failure) {
-            if (owner === active) error(failure.message);
+            if (owner === active) {
+                active.serialInput = null;
+                error(failure.message);
+            }
         } finally {
+            active.raf = null;
             if (owner === active) {
                 controls();
                 schedule(active);
@@ -122,7 +133,8 @@ form.addEventListener('submit', async event => {
     const active = {controller: new AbortController(), busy: false, held: new Set(), releases: [], serial: '', raf: null};
     owner = active;
     startedOnce = true;
-    serialPanel.hidden = true;
+    serialPanel.open = false;
+    element('serial-input').value = '';
     element('serial').textContent = '';
     applyFrame(null);
     error();
@@ -189,7 +201,8 @@ action('reset', async active => {
     active.held.clear();
     active.releases.length = 0;
     active.serial = '';
-    serialPanel.hidden = true;
+    active.serialInput = null;
+    element('serial-input').value = '';
     element('serial').textContent = '';
     applyFrame(null);
     await active.session.reset();
@@ -211,6 +224,26 @@ action('save', async active => {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+element('serial-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (element('serial-send').disabled) return;
+    const input = element('serial-input');
+    if (!/^[ -~]{0,128}$/.test(input.value)) {
+        error('Enter up to 128 printable ASCII characters');
+        return;
+    }
+    error();
+    owner.serialInput = {bytes: new TextEncoder().encode(input.value + '\r'), offset: 0};
+    input.value = '';
+    controls();
+});
+
+element('serial-discard').addEventListener('click', () => {
+    if (!owner?.serialInput) return;
+    owner.serialInput = null;
+    controls();
 });
 
 screen.addEventListener('pointerdown', () => screen.focus());

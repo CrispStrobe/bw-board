@@ -1,3 +1,16 @@
+## Standalone 386 COM1 input — DONE, 2026-12-16
+
+Owner: Codex. Base: `5eb4ee43`. Scope: add bounded, retryable COM1
+line input to the independent browser player with pause, discard and
+reset handling. Own its static files, package metadata, operator notes
+and installed WebKit probe. Include the functional Worker's COM1 admission
+check, the UART capacity query and a focused regression. Hardware overrun
+behavior, CPU execution and the Worker message format stay unchanged.
+Verification: 16 focused Node 22 checks, three offline package checks and the
+windowless WebKit player probe passed. The guest held COM1 unread until a
+keyboard event, then received the queued line intact. Pause, discard and reset
+also passed. Hosted CI was skipped.
+
 ## Standalone functional 386 browser player — DONE, 2026-12-15
 
 Owner: Codex. Base: `21717f13`. Scope: add a static browser player

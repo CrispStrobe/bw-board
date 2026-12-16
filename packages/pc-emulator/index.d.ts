@@ -53,6 +53,7 @@ export interface PcWorker {
     snapshot(options?: {video?: boolean}): Promise<PcState>;
     stepInstruction(options?: {video?: boolean}): Promise<PcState>;
     keyIn(byte: number): Promise<boolean>;
+    /** Returns false if COM1 cannot accept the byte. Retry after the guest advances. */
     sendSerial(byte: number): Promise<boolean>;
     mouseIn(event: PcMouseInput): Promise<boolean>;
     readMemory(address: number, length: number): Promise<Uint8Array | Unsupported>;

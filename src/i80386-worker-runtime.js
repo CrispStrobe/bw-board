@@ -101,7 +101,9 @@ export function attachI80386Worker(port) {
             if (!isByte(args.byte)) {
                 throw new RangeError('386 input requires a byte');
             }
-            return command === 'key' ? target.keyIn(args.byte) : target.sendSerial(args.byte);
+            if (command === 'key') return target.keyIn(args.byte);
+            if (adapter.machine.chips.uart1?.canAcceptRx?.() === false) return false;
+            return target.sendSerial(args.byte);
         case 'mouse':
             if (!validInput(args)) throw new RangeError('386 mouse input requires integer motion and a button mask');
             return deliverInput(args);

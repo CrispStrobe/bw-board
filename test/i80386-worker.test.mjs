@@ -92,6 +92,7 @@ test('worker loads BIOS and floppy media, receives keyboard input and publishes 
     captured[0] = 0;
     assert.equal((await pc.captureFloppy())[0], 0x55);
     assert.equal(await pc.sendSerial(65), true);
+    assert.equal(await pc.sendSerial(66), false, "full COM1 must keep the original byte");
     assert.equal(await pc.keyIn(0x1e), true);
     await pc.resume();
     const result = await pc.advance(1000000, {video: false});
@@ -100,6 +101,7 @@ test('worker loads BIOS and floppy media, receives keyboard input and publishes 
     assert.deepEqual([...await pc.readMemory(0x502, 1)], [0x1e]);
     assert.ok(!Object.hasOwn(result, 'frame'));
     assert.ok(!Object.hasOwn(await pc.snapshot(), 'serial'));
+    assert.equal(await pc.sendSerial(66), true, "draining COM1 makes room for a retry");
     await assert.rejects(createI80386Worker({
         media: {bios, floppy: new Uint8Array(1)}
     }, {worker: createNodeI80386Worker()}), /floppy image must be/);

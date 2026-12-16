@@ -84,6 +84,9 @@ export class NS16C550 {
     get irqAsserted() { return this._irq; }
     get canReceiveByte() { return this.rxFifo.length < (this._fifoEnabled ? 16 : 1); }
 
+    /** Whether a host can inject a byte without overrunning the UART. */
+    canAcceptRx() { return this.rxFifo.length < (this._fifoEnabled ? 16 : 1); }
+
     /**
      * Machine-side: a byte arrives on SIN. The two overrun behaviors are
      * DIFFERENT per the datasheet and both matter to firmware: in 16450

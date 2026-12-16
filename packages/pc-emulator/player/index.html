@@ -40,8 +40,14 @@
     </div>
     <p id="error" role="alert" hidden></p>
     <details id="serial-panel" hidden>
-      <summary>COM1 output</summary>
+      <summary>COM1</summary>
       <pre id="serial"></pre>
+      <form id="serial-form">
+        <label>Send ASCII <input id="serial-input" maxlength="128" autocomplete="off" spellcheck="false"></label>
+        <button id="serial-send" type="submit" disabled>Send line</button>
+        <button id="serial-discard" type="button" disabled>Discard queued input</button>
+        <span id="serial-status" role="status"></span>
+      </form>
     </details>
   </main>
 </body>

@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.2.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.3.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -31,7 +31,11 @@ Open `http://127.0.0.1:8000/player/`, choose the local BIOS and optional
 VGA ROM, floppy or ATA disk, then select **Boot**. Focus the display to
 type into the PC. **Shift+Esc** releases keyboard focus. **Save floppy**
 pauses the PC and downloads a copy once the drive is idle. The serial
-panel shows recent COM1 output when the guest writes to it.
+panel shows recent COM1 output. Enter an ASCII line and select **Send
+line** to send up to 128 characters followed by carriage return. The player
+retries when the receive buffer is full. Pause retains pending bytes, and
+**Discard queued input** drops bytes still waiting to be sent. Reset and
+boot start with an empty input queue.
 
 On macOS, run the installed browser player probe from the bw-board checkout
 while the installed package is being served:
@@ -69,6 +73,6 @@ with module Worker support can use the package's root export. Preserve the
 relative `src` and `wasm` directories when serving the files. Both entry
 points use the same commands and result types.
 
-Version 0.2 qualifies the functional 386 interface. The package supplies no
+Version 0.3 qualifies the functional 386 interface. The package supplies no
 guest media. See the [headless runner guide](https://github.com/CrispStrobe/bw-board/blob/master/docs/PORTABLE-386-PC-RUNNER.md)
 for CLI input timing, display and floppy capture.
