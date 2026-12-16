@@ -218,7 +218,12 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) 
             const projected = admission ? operandOffset(cpu, admission) :
               offsetAfterPrefix(cpu, instructions, ea);
             const offset = projected ?? operandOffset(cpu, ea);
-            const window=prevalidateI80386ReadWindow(machine,offset,segment);
+            // An admitted window covers the entire linear page for its
+            // segment. Keep a single validation guard for those reads.
+            const linearPage = (offset & ~0xfff) >>> 0;
+            const cachedWindow = readWindows.find(guard =>
+              guard.segment === segment && guard.linearPage === linearPage);
+            const window = cachedWindow ?? prevalidateI80386ReadWindow(machine, offset, segment);
             if (!window) {
               if (miss && projected !== undefined) {
                 const readOffset = admission ? current => operandOffset(current, admission) :
@@ -227,7 +232,7 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) 
               }
               break;
             }
-            readWindows.push(window);
+            if (!cachedWindow) readWindows.push(window);
             ir={op:op === 0xf6 ? 22 : op === 0x0b ? 19 : 8,
               dst:reg,src:immediate,width:op === 0xf6 ? 8 : 32,...ea,
               disp:(disp+window.delta)>>>0,lo:window.lo,hi:window.hi};
