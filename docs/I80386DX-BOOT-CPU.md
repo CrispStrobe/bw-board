@@ -777,6 +777,11 @@ the boot stage and phase budget when comparing runs. The compiled PGA
 checks package power, CLK2 and fixed inputs on the initial phase and
 when the solver publishes a change on those nets. The CPU still
 samples its active bus and interrupt inputs as the phases advance.
+Compiled memory adapters also read address and data pins as words
+from the settled circuit. The registered memory model handles the
+same bus turnaround and trailing-edge write commits as the reference
+board. Floating, unknown and conflicting pin levels still raise
+circuit faults before peer memory writes can commit.
 The default
 budget is 24,000 phases. An explicit budget must leave room to count
 the reset phase within JavaScript's safe integer range.

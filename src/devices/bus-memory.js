@@ -93,6 +93,59 @@ const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
  * @param {boolean} eeprom  honour params.readOnly.
  */
 function parallelMemory(selPin, terminals, fill, eeprom) {
+    function advance(part, state, vcc, cycle, addr, sampleByte, deferWrite) {
+        // Cycle turnaround: release the bus for one solve pass before
+        // sampling or driving it, or the chip reads back its own
+        // stale output as if the CPU had put it there. Leaving a write
+        // cycle is also where the pending byte lands — a real SRAM
+        // latches on the trailing edge of the pulse.
+        if (cycle !== state._cycle) {
+            const leavingWrite = state._cycle === 'write';
+            state._cycle = cycle;
+            state.addr = addr;
+            state._out = -1;
+            if (leavingWrite && state._armed && state._pending) {
+                const { a, byte } = state._pending;
+                if (!(eeprom && part?.params?.readOnly)) {
+                    if(deferWrite)deferWrite(a,byte);
+                    else state.mem[a] = byte;
+                }
+            }
+            state._pending = null;
+            if (cycle !== 'write') state._armed = true;
+            if (Object.keys(state.drives).length === 0) return true;
+            state.drives = {};
+            return true;
+        }
+
+        if (cycle === 'idle') {
+            state.addr = addr;
+            state._armed = true;
+            if (state._out === -1) return false;
+            state._out = -1;
+            state.drives = {};
+            return true;
+        }
+
+        if (cycle === 'write') {
+            state.addr = addr;
+            state._pending = { a: addr, byte: sampleByte() };
+            return false;   // a write changes storage, not any drive
+        }
+
+        // read
+        const byte = state.mem[addr];
+        if (addr === state.addr && byte === state._out) return false;
+        state.addr = addr;
+        state._out = byte;
+        for (let i = 0; i < DATA_BITS; i++) {
+            state.drives[DATA[i]] = {
+                vTh: ((byte >> i) & 1) ? vcc : 0, rTh: R_OUT,
+            };
+        }
+        return true;
+    }
+
     const model = {
         terminals,
 
@@ -130,60 +183,13 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
                 if (read(ADDR[i]) > th) addr |= 1 << i;
             }
 
-            // Cycle turnaround: release the bus for one solve pass before
-            // sampling or driving it, or the chip reads back its own
-            // stale output as if the CPU had put it there. Leaving a write
-            // cycle is also where the pending byte lands — a real SRAM
-            // latches on the trailing edge of the pulse.
-            if (cycle !== state._cycle) {
-                const leavingWrite = state._cycle === 'write';
-                state._cycle = cycle;
-                state.addr = addr;
-                state._out = -1;
-                if (leavingWrite && state._armed && state._pending) {
-                    const { a, byte } = state._pending;
-                    if (!(eeprom && part?.params?.readOnly)) {
-                        if(deferWrite)deferWrite(a,byte);
-                        else state.mem[a] = byte;
-                    }
-                }
-                state._pending = null;
-                if (cycle !== 'write') state._armed = true;
-                if (Object.keys(state.drives).length === 0) return true;
-                state.drives = {};
-                return true;
-            }
-
-            if (cycle === 'idle') {
-                state.addr = addr;
-                state._armed = true;
-                if (state._out === -1) return false;
-                state._out = -1;
-                state.drives = {};
-                return true;
-            }
-
-            if (cycle === 'write') {
-                state.addr = addr;
+            return advance(part, state, vcc, cycle, addr, () => {
                 let byte = 0;
                 for (let i = 0; i < DATA_BITS; i++) {
                     if (read(DATA[i]) > th) byte |= 1 << i;
                 }
-                state._pending = { a: addr, byte };
-                return false;   // a write changes storage, not any drive
-            }
-
-            // read
-            const byte = state.mem[addr];
-            if (addr === state.addr && byte === state._out) return false;
-            state.addr = addr;
-            state._out = byte;
-            for (let i = 0; i < DATA_BITS; i++) {
-                state.drives[DATA[i]] = {
-                    vTh: ((byte >> i) & 1) ? vcc : 0, rTh: R_OUT,
-                };
-            }
-            return true;
+                return byte;
+            }, deferWrite);
         },
     };
     // Explicit contract for ideal-digital adapters: update advances only when
@@ -198,6 +204,15 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
         const writes=[];
         const changed=update(part,state,read,undefined,(address,byte)=>writes.push([address,byte]));
         return {changed,commit:()=>{for(const [address,byte] of writes)state.mem[address]=byte;}};
+    };
+    // The compiled digital bridge validates the physical pins before staging
+    // a cycle. It uses the same turnaround and write-edge rules as update().
+    model.previewDigital = (part, state, cycle, address, byte) => {
+        let pending;
+        const changed = advance(part, state, 5, cycle, address, () => byte, (a, data) => {
+            pending = {a, data};
+        });
+        return {changed, commit: () => { if (pending) state.mem[pending.a] = pending.data; }};
     };
     return model;
 }

@@ -1,3 +1,11 @@
+## Wired 386DX memory input sampling — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `b5425d72`. Branch: `perf/wired-386dx-memory-inputs`.
+Scope: sample compiled memory address and data nets as words and use
+the existing registered model for cycle transitions and write edges.
+A 100,000-phase FreeDOS cold-boot slice matched guest, DMA and serial
+state and used 6.83 seconds of host CPU time, down from 7.88 seconds.
+
 ## Wired 386DX PGA validation during cold boot — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `710d3f0a`. Branch: `fix/wired-386dx-freedos-cold-qualification`.

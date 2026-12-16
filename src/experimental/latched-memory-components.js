@@ -127,14 +127,18 @@ export class DigitalBusMemoryAdapter {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
         const controls=binding.watch(['vcc','gnd','oeb','web',this.select]);
         const all=binding.watch(this.model.terminals);
+        const packed = this.writeJournal && this.model.transactionalUpdate === this.model.update &&
+            typeof this.model.previewDigital === 'function';
+        const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
+        const readData = packed ? binding.vectorReader?.(MEMORY_DATA_PINS) : undefined;
         let again=true;
-        return {...binding,needsUpdate:()=>{
+        return {...binding,readAddress,readData,needsUpdate:()=>{
             const controlChange=controls(),anyChange=all();
             return this.model.eventDrivenUpdate!==this.model.update || again ||
                 (this.state._cycle==='idle'?controlChange:anyChange);
         },didUpdate:changed=>{again=changed;}};
     }
-    preview(read) {
+    preview(read, binding) {
         if (requireLevel(read, 'vcc') !== 1 || requireLevel(read, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
         const oe = requireLevel(read, 'oeb');
         const we = requireLevel(read, 'web');
@@ -143,21 +147,30 @@ export class DigitalBusMemoryAdapter {
         const sel = oe === 1 && we === 1 ? 1 : requireLevel(read, this.select);
         const active = sel === 0;
         if(!active&&this.state._cycle==='idle')return IDLE_MEMORY_PREVIEW;
-        const values = {vcc: 5, gnd: 0, oeb: oe * 5, web: we * 5, [this.select]: sel * 5};
-        for (const p of MEMORY_ADDRESS_PINS) values[p] = active ? requireLevel(read, p) * 5 : 0;
-        for (const p of MEMORY_DATA_PINS) values[p] = active && we === 0 ? requireLevel(read, p) * 5 : 0;
         const cycle = !active ? 'idle' : we === 0 ? 'write' : oe === 0 ? 'read' : 'idle';
+        const journal = this.writeJournal && this.model.transactionalUpdate === this.model.update;
+        const packed = journal && binding?.readAddress && binding.readData && typeof this.model.previewDigital === 'function';
+        let values, address, byte;
+        if (packed) {
+            address = active ? binding.readAddress() : 0;
+            byte = active && we === 0 ? binding.readData() : 0;
+        } else {
+            values = {vcc: 5, gnd: 0, oeb: oe * 5, web: we * 5, [this.select]: sel * 5};
+            for (const p of MEMORY_ADDRESS_PINS) values[p] = active ? requireLevel(read, p) * 5 : 0;
+            for (const p of MEMORY_DATA_PINS) values[p] = active && we === 0 ? requireLevel(read, p) * 5 : 0;
+        }
         const leavingWrite = this.state._cycle === 'write' && cycle !== 'write';
         const protectedROM = this.kind === '28c256' && this.device.params.readOnly;
         const willWrite = leavingWrite && this.state._armed && this.state._pending && !protectedROM;
-        const transactional = this.writeJournal && leavingWrite && this.model.transactionalUpdate === this.model.update && typeof this.model.previewUpdate === 'function';
+        const transactional = packed || (journal && leavingWrite && typeof this.model.previewUpdate === 'function');
         const next = {...this.state, drives: {...this.state.drives},
             _pending: this.state._pending ? {...this.state._pending} : null,
             // The reused model can modify storage ONLY on this transition.
             // Known registered models journal the byte; custom models retain
             // the defensive copy so a failed peer-bank preflight cannot write.
             mem: leavingWrite && !transactional ? this.state.mem.slice() : this.state.mem};
-        const staged = transactional ? this.model.previewUpdate(this.device,next,p=>values[p]) : null;
+        const staged = packed ? this.model.previewDigital(this.device, next, cycle, address, byte) :
+            transactional ? this.model.previewUpdate(this.device, next, pin => values[pin]) : null;
         const changed = staged ? staged.changed : this.model.update(this.device, next, p => values[p]);
         const drives = Object.fromEntries(MEMORY_DATA_PINS.map(p => [p,
             next.drives[p] ? Number(next.drives[p].vTh > 2.5) : 'Z']));
@@ -173,7 +186,8 @@ export function settleBusMemories(circuit, memories, maxPasses = 8, bindings = n
         circuit.settle();
         const previews = memories.map((memory, i) => {
             if(bindings?.[i].needsUpdate&&!bindings[i].needsUpdate())return null;
-            return memory.preview(bindings ? bindings[i].require : p => circuit.require(memory.id, p));
+            const binding = bindings?.[i];
+            return memory.preview(binding ? binding.require : pin => circuit.require(memory.id, pin), binding);
         });
         for (let i = 0; i < memories.length; i++) {
             if(!previews[i])continue;

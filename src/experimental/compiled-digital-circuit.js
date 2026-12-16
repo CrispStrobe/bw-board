@@ -227,6 +227,19 @@ export class CompiledDigitalCircuit {
                     for(let i=0;i<drivers.length;i++)this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
                 };
             },
+            vectorReader:pins=>{
+                if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
+                const infos=pins.map(lookup);
+                return ()=>{
+                    let word=0;
+                    for(let i=0;i<infos.length;i++) {
+                        const info=infos[i],value=this.#publishedLevels[info.net];
+                        if(value>1)this.#require(info);
+                        word|=value<<i;
+                    }
+                    return word>>>0;
+                };
+            },
             watch:pins=>{
                 const nets=new Set(pins.map(pin=>lookup(pin).net)),watcher={changed:true};
                 for(const net of nets)this.#watchers[net].add(watcher);

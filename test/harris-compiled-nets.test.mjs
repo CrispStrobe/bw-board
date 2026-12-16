@@ -121,22 +121,54 @@ test('compiled watchers report only published logic/conflict changes and validat
     assert.throws(()=>createHarrisMemoryBoard({enabled:true,memoryScheduling:true}),/compiled/);
 });
 
-test('scheduled memory skips stable idle, settles write edges, and invalidates custom update replacement',()=>{
+test('compiled vector reads preserve bit order and reject unresolved physical pins', () => {
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [{id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']},
+            {id: 'peer', pins: ['p'], outputs: ['p']}],
+        wires: [wire('source', 'peer')]
+    });
+    const read = net.bind('source').vectorReader(['q', 'p']);
+    assert.throws(() => net.bind('source').vectorReader(['absent']), /unknown terminal/);
+    net.drive('source', {p: 1, q: 0});
+    net.settle();
+    assert.equal(read(), 2);
+    net.drive('source', {q: 1});
+    assert.equal(read(), 2, 'the reader uses published levels');
+    net.settle();
+    assert.equal(read(), 3);
+    net.drive('peer', {p: 0});
+    net.settle();
+    assert.throws(read, {code: 'CONTENTION'});
+    net.drive('source', {p: 'Z', q: 'Z'});
+    net.settle();
+    assert.throws(read, {code: 'FLOATING'});
+});
+
+for (const writeJournal of [false, true]) test(`scheduled memory preserves write edges and update overrides (journal=${writeJournal})`, () => {
     const model={...getDevice('62256')};
-    const memory=new DigitalBusMemoryAdapter({enabled:true,id:'ram',kind:'62256',model});
+    const memory=new DigitalBusMemoryAdapter({enabled:true,id:'ram',kind:'62256',model,writeJournal});
     const pins=memory.part().pins;
     const net=new CompiledDigitalCircuit({enabled:true,parts:[memory.part(),{id:'source',pins,outputs:pins}],
         wires:pins.map(pin=>({from:'source',fromTerminal:pin,to:'ram',toTerminal:pin}))});
     const binding=memory.scheduledBinding(net.bind('ram'));
-    let previews=0;const preview=memory.preview.bind(memory);memory.preview=read=>{previews++;return preview(read);};
+    let previews=0;const preview=memory.preview.bind(memory);memory.preview=(...args)=>{previews++;return preview(...args);};
+    let packedPreviews = 0;
+    const packed = model.previewDigital;
+    model.previewDigital = (...args) => { packedPreviews++; return packed(...args); };
     const drive=values=>{net.drive('source',values);settleBusMemories(net,[memory],8,[binding]);};
     drive(Object.fromEntries(pins.map(p=>[p,['vcc','csb','oeb','web','d0'].includes(p)?1:0])));
     const initial=previews;drive({});drive({a0:1});assert.equal(previews,initial);
     drive({csb:0,web:0});drive({});assert.equal(memory.inspect().writes,0);
     drive({web:1});assert.equal(memory.inspect().writes,1);assert.equal(memory.inspect().bytes[1],1);
     const done=previews;drive({});assert.equal(previews,done);
+    assert.equal(packedPreviews > 0, writeJournal);
+    const beforeOverride = packedPreviews;
     model.update=(...args)=>model.eventDrivenUpdate(...args);
     drive({});assert.equal(previews,done+1);
+    drive({web:0,d1:1});drive({});drive({web:1});
+    assert.equal(memory.inspect().bytes[1],3);
+    assert.equal(packedPreviews,beforeOverride);
     assert.throws(()=>drive({vcc:'Z'}),{code:'FLOATING'}); // idle power still checked
 });
 
