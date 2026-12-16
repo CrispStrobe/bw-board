@@ -121,6 +121,48 @@ test('compiled watchers report only published logic/conflict changes and validat
     assert.throws(()=>createHarrisMemoryBoard({enabled:true,memoryScheduling:true}),/compiled/);
 });
 
+test('compiled settlement publishes driver changes without rescheduling unrelated gates', () => {
+    let calls = 0;
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            ...['a', 'b', 'input'].map(id => ({id, pins: ['p'], outputs: ['p']})),
+            {id: 'gate', pins: ['p', 'q'], outputs: ['q'], evaluate: read => {
+                calls++;
+                return {q: read('p')};
+            }}
+        ],
+        wires: [wire('a', 'b'), wire('input', 'gate')]
+    });
+    const watch = net.bind('a').watch(['p']);
+    assert.equal(watch(), true);
+    const initialCalls = calls;
+
+    net.drive('a', {p: 1});
+    net.resolve();
+    assert.equal(net.read('a', 'p'), 'Z');
+    assert.equal(net.settle(), 0);
+    assert.equal(watch(), true);
+    net.drive('a', {p: 'Z'});
+    net.drive('b', {p: 1});
+    assert.equal(net.settle(), 0);
+    assert.equal(watch(), false);
+    assert.deepEqual(net.inspect('a', 'p').drivers, [{pin: 'b.p', value: 1}]);
+
+    net.drive('a', {p: 0});
+    assert.equal(net.resolve().get(net.root('a.p')).conflict, true);
+    net.drive('a', {p: 'Z'});
+    assert.equal(net.settle(), 0);
+    assert.equal(watch(), false, 'a transient conflict was never published');
+    assert.deepEqual(net.inspect('a', 'p').drivers, [{pin: 'b.p', value: 1}]);
+    assert.equal(calls, initialCalls);
+
+    net.drive('input', {p: 0});
+    assert.equal(net.settle(), 1);
+    assert.equal(net.read('gate', 'q'), 0);
+    assert.ok(calls > initialCalls);
+});
+
 test('compiled vector reads preserve bit order and reject unresolved physical pins', () => {
     const net = new CompiledDigitalCircuit({
         enabled: true,

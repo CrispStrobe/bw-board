@@ -845,10 +845,14 @@ export function createI80386DXMemoryBoard({
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc} = stream;
         const drive = compiled ? circuit.bind(id).vectorDriver([ack, tc]) : null;
-        const read = compiled ? circuit.bind(part).read : pin => circuit.read(part, pin);
+        const binding = compiled ? circuit.bind(part) : null;
+        const changed = binding?.watch([ack, tc]);
+        const read = binding?.read ?? (pin => circuit.read(part, pin));
         stream.driveHandshake = drive ? (ackLevel, tcLevel) => drive(ackLevel | (tcLevel << 1)) :
             (ackLevel, tcLevel) => circuit.drive(id, {[ack]: ackLevel, [tc]: tcLevel});
-        stream.sampleHandshake = () => ({[ack]: read(ack), [tc]: read(tc)});
+        stream.sampleHandshake = () => {
+            if (!changed || changed()) stream.handshake = {[ack]: read(ack), [tc]: read(tc)};
+        };
     }
     const chips = [...memories.values()];
     const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
@@ -968,7 +972,7 @@ export function createI80386DXMemoryBoard({
             stream.driveHandshake(Number(!active), Number(active && acknowledge && stream.model.terminalUnit));
         }
         circuit.settle();
-        for (const stream of streams.values()) stream.handshake = stream.sampleHandshake();
+        for (const stream of streams.values()) stream.sampleHandshake();
         if (!selected) return;
 
         const {part, controller, ack, handshake} = selected;

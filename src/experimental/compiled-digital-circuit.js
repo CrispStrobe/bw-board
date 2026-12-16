@@ -5,6 +5,8 @@
 import {DigitalCircuit,CircuitFault} from './digital-circuit.js';
 const decode=[0,1,'X','Z'];
 const encode=v=>v===0?0:v===1?1:v==='X'?2:v==='Z'?3:-1;
+const RESOLVE_PENDING = 1;
+const PUBLISH_PENDING = 2;
 const keyOf=(part,pin)=>`${part}.${String(pin).toLowerCase()}`;
 
 export class CompiledDigitalCircuit {
@@ -12,7 +14,8 @@ export class CompiledDigitalCircuit {
     #driverNames; #driverNets; #netDrivers;
     #drivers; #defined; #publishedDrivers;
     #levels; #conflicts; #publishedLevels; #publishedConflicts;
-    #dirty=new Set(); #evalDirty=new Set(); #snapshotDirty=new Set(); #driverDirty=new Set();
+    #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[]; #driverDirty=[];
+    #netPending; #driverPending;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #driveLayouts; #layouts=new Map();
     constructor(options = {}) {
@@ -31,6 +34,8 @@ export class CompiledDigitalCircuit {
         this.#netDrivers=this.#roots.map(()=>[]);
         this.#drivers=new Uint8Array(this.#driverNames.length);this.#drivers.fill(3);
         this.#defined=new Uint8Array(this.#driverNames.length);
+        this.#netPending=new Uint8Array(this.#roots.length);
+        this.#driverPending=new Uint8Array(this.#driverNames.length);
         for(let d=0;d<this.#driverNames.length;d++) {
             const name=this.#driverNames[d],n=this.#rootIndices.get(this.parent.get(name));
             this.#driverNets[d]=n;this.#netDrivers[n].push(d);
@@ -82,7 +87,15 @@ export class CompiledDigitalCircuit {
     #apply(driver,value) {
         if(!this.#defined[driver]||this.#drivers[driver]!==value) {
             this.#defined[driver]=1;this.#drivers[driver]=value;
-            this.#dirty.add(this.#driverNets[driver]);this.#driverDirty.add(driver);
+            const net=this.#driverNets[driver];
+            if(!(this.#netPending[net]&RESOLVE_PENDING)) {
+                this.#netPending[net]|=RESOLVE_PENDING;
+                this.#dirty.push(net);
+            }
+            if(!this.#driverPending[driver]) {
+                this.#driverPending[driver]=1;
+                this.#driverDirty.push(driver);
+            }
         }
     }
     #drive(part,bindings,values) {
@@ -136,10 +149,12 @@ export class CompiledDigitalCircuit {
             let mask=0;
             for(const d of this.#netDrivers[n])if(this.#drivers[d]!==3)mask|=1<<this.#drivers[d];
             const conflict=Number((mask&3)===3),value=!mask?3:conflict||(mask&4)?2:(mask&1)?0:1;
-            if(this.#levels[n]!==value)this.#evalDirty.add(n);
-            this.#levels[n]=value;this.#conflicts[n]=conflict;this.#snapshotDirty.add(n);
+            if(this.#levels[n]!==value&&this.#netEvaluators[n].length)this.#evalDirty.add(n);
+            this.#levels[n]=value;this.#conflicts[n]=conflict;
+            if(!(this.#netPending[n]&PUBLISH_PENDING))this.#snapshotDirty.push(n);
+            this.#netPending[n]=PUBLISH_PENDING;
         }
-        this.#dirty.clear();
+        this.#dirty.length=0;
     }
     #state(n,published) {
         const levels=published?this.#publishedLevels:this.#levels,conflicts=published?this.#publishedConflicts:this.#conflicts;
@@ -151,18 +166,37 @@ export class CompiledDigitalCircuit {
     get snapshot(){return new Map(this.#roots.map((root,n)=>[root,this.#state(n,true)]));}
     get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#defined[d]?[[name,decode[this.#drivers[d]]]]:[]));}
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
+    #publish() {
+        for(const n of this.#snapshotDirty) {
+            if(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n])
+                for(const watcher of this.#watchers[n])watcher.changed=true;
+            this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
+            this.#netPending[n]&=~PUBLISH_PENDING;
+        }
+        for(const d of this.#driverDirty) {
+            this.#publishedDrivers[d]=this.#drivers[d];
+            this.#driverPending[d]=0;
+        }
+        this.#snapshotDirty.length=0;this.#driverDirty.length=0;
+    }
     settle() {
         if(this.resolve!==CompiledDigitalCircuit.prototype.resolve)throw new CircuitFault('UNSUPPORTED_COMPILED_OVERRIDE','select reference backend for custom resolution');
-        if(!this.#dirty.size&&!this.#evalDirty.size&&!this.#snapshotDirty.size)return 0;
+        if(!this.#dirty.length&&!this.#evalDirty.size&&!this.#snapshotDirty.length)return 0;
         for(let delta=0;delta<this.maxDeltas;delta++) {
             this.#resolveDirty();
-            const changed=this.#evalDirty;this.#evalDirty=new Set();
+            // Some drives change only wires sampled by the board. Publish
+            // those without allocating an evaluator batch.
+            if(!this.#evalDirty.size) {
+                this.#publish();
+                return delta;
+            }
             const staged=[],before=new Map(),scheduled=[];
             // Reverse connectivity visits only affected pure evaluators. Keep
             // original part order so evaluation/fault ordering stays identical.
-            for(const net of changed)for(const i of this.#netEvaluators[net])if(!this.#scheduled[i]) {
+            for(const net of this.#evalDirty)for(const i of this.#netEvaluators[net])if(!this.#scheduled[i]) {
                 this.#scheduled[i]=1;scheduled.push(i);
             }
+            this.#evalDirty.clear();
             scheduled.sort((a,b)=>a-b);
             // Clear before invoking user evaluators, including throwing ones.
             for(const i of scheduled)this.#scheduled[i]=0;
@@ -185,13 +219,8 @@ export class CompiledDigitalCircuit {
             }
             let stable=true;for(const [d,value] of before)if((this.#defined[d]?this.#drivers[d]:4)!==value){stable=false;break;}
             if(stable) {
-                for(const n of this.#snapshotDirty){
-                    if(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n])
-                        for(const watcher of this.#watchers[n])watcher.changed=true;
-                    this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
-                }
-                for(const d of this.#driverDirty)this.#publishedDrivers[d]=this.#drivers[d];
-                this.#snapshotDirty.clear();this.#driverDirty.clear();return delta;
+                this.#publish();
+                return delta;
             }
         }
         throw new CircuitFault('NON_CONVERGENT',`digital network did not settle in ${this.maxDeltas} deltas`);
