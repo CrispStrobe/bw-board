@@ -1,3 +1,11 @@
+## Wired 386DX BIOS string output — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `69b9f34c`. Branch: `fix/wired-386dx-bios-write-string`.
+Scope: INT 10h AH=13h on text page zero with uniform and inline
+attributes, cursor control, and UTF-8 output on COM1.
+Guest tests cover source offset wrapping, screen wrapping and scrolling,
+and Unicode prompt matching through the floppy CLI.
+
 ## Wired 386DX BIOS text window scrolling — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `7092bb19`. Branch: `fix/wired-386dx-bios-window-scroll`.
@@ -59,6 +67,13 @@ Scope: match styled BIOS serial prompts in the raw floppy CLI.
 An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
+
+## Standalone 386 replacement boot rollback — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `7534ad0`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-boot-rollback.8dMMnA/board`.
+Scope: keep the current standalone player session until its replacement
+initializes and resumes, with safe rollback and Worker cleanup. Own the
+player, operator notes, package metadata and WebKit verification.
 
 ## Standalone 386 unsaved ATA writes — DONE, 2026-12-16
 

@@ -1627,6 +1627,15 @@ with the same attribute into one ANSI color run. The teletype also
 renders CP437 glyph bytes from 7Fh through FFh and passes through
 its terminal control bytes.
 [BIOS character-only write](https://fd.lod.bz/rbil/interrup/video/100a.html).
+
+INT 10h AH=13h writes strings from ES:BP to page zero. It accepts a
+single attribute in BL or an attribute byte after each character.
+The guest can retain the original cursor or move it to the end of
+the string. Bell, backspace, carriage return and line feed act as
+controls. Printable cells update both video SRAM and the UTF-8
+terminal mirror. A line feed or wrap at the bottom scrolls the
+display and exposes a row with the default text attribute.
+[BIOS string write](https://fd.lod.bz/rbil/interrup/video/1013.html).
 [BIOS cursor query](https://fd.lod.bz/rbil/interrup/video/1003.html).
 [BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
 [CP437 character mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT).

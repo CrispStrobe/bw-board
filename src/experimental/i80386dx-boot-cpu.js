@@ -868,6 +868,7 @@ const FORMS = new Map([
     [0x0156, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1, writeBack: true}], // ADD [BP+disp8], DX
     [0x0104, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // ADD [SI], AX
     [0x010c, {length: 2, kind: 'memory-read', width: 2, indexRegister: 'si', writeBack: true}], // ADD [SI], CX
+    [0xf7c5, {length: 4}], // TEST BP, imm16
     [0xf7c6, {length: 4}], // TEST SI, imm16
     // FreeCOM resource header, stream offsets and table lookup.
     [0xf685, {length: 5, kind: 'memory-read', width: 1, indexRegister: 'di', indexDisplacement: 2}], // TEST byte [DI+disp16], imm8
@@ -1403,8 +1404,9 @@ export class I80386DXBootCPU {
             const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
             const writeCell = (functionNumber === 0x09 || functionNumber === 0x0a) && (bx >>> 8) === 0;
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
+            const writeString = functionNumber === 0x13 && (ax & 0xff) <= 3 && (bx >>> 8) === 0 && withinText;
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
-                cursor || readCursor || scrollWindow || readCell || writeCell || defaultFont);
+                cursor || readCursor || scrollWindow || readCell || writeCell || writeString || defaultFont);
             const keyboard = vector === 0x16 &&
                 (functionNumber <= 0x02 || functionNumber === 0x05 || (functionNumber >= 0x10 && functionNumber <= 0x12));
             const serial = vector === 0x14 && functionNumber <= 0x03;

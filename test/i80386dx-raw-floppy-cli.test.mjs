@@ -478,3 +478,34 @@ test('raw floppy CLI matches UTF-8 markers from styled CP437 cells', context => 
     const output = Buffer.from(report.serial, 'latin1').toString('utf8');
     assert.match(output, /é\x1b8\x1b7\x1b\[0;37;40m←\x1b8⌂/);
 });
+
+test('raw floppy CLI matches a Unicode prompt written by BIOS string output', context => {
+    const boot = assembleRaw(`
+        xor ax,ax
+        mov es,ax
+        mov bp,offset prompt
+        mov ax,1302h
+        xor bx,bx
+        mov cx,2
+        xor dx,dx
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'Y'
+        jne done
+        mov ax,0e7fh
+        int 10h
+    done:
+        hlt
+    prompt:
+        db 82h,1eh,1bh,2fh
+    `, 0x7c00);
+    const {status, report} = runImage(context, raw => raw.set(boot),
+        '--serial-after=é←', '--serial-input=Y', '--serial-until=⌂', '--serial-match=plain');
+
+    assert.equal(status, 0);
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    const output = Buffer.from(report.serial, 'latin1').toString('utf8');
+    assert.match(output, /é\x1b\[0;97;42m←\x1b8⌂/);
+});

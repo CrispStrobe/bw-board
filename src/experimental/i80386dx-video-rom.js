@@ -48,6 +48,10 @@ export function assembleWiredVideo(com1Base) {
         jne check_cursor_shape
         jmp teletype
     check_cursor_shape:
+        cmp ah,13h
+        jne check_font
+        jmp write_string
+    check_font:
         cmp ax,1104h
         jne check_shape_function
         ; The terminal uses the default glyphs for this fixed text mode.
@@ -178,6 +182,142 @@ export function assembleWiredVideo(com1Base) {
         mov [${WIRED_CURSOR_POSITION}],dx
         pop dx
         jmp return_video
+
+    write_string:
+        or cx,cx
+        jnz prepare_string
+        test al,1
+        jnz set_string_cursor
+        jmp return_video
+    set_string_cursor:
+        push ax
+        push cx
+        push dx
+        jmp set_cursor
+
+    prepare_string:
+        push ax
+        push bx
+        push cx
+        push dx
+        push es
+        push si
+        push di
+        push bp
+        push ds
+        push es
+        pop ds
+        mov si,bp
+        mov bp,ax
+        call text_segment
+        cld
+        call save_terminal
+        call position_string
+        call read_string_cell
+        jmp string_attributes
+    next_string_cell:
+        call read_string_cell
+        cmp bl,bh
+        je handle_string_cell
+    string_attributes:
+        mov bh,bl
+        push ax
+        call text_attributes
+        pop ax
+    handle_string_cell:
+        cmp al,7
+        je string_bell
+        cmp al,8
+        je string_backspace
+        cmp al,10
+        je string_line_feed
+        cmp al,13
+        je string_carriage_return
+        mov ah,bl
+        mov es:[di],ax
+        call write_glyph
+        inc di
+        inc di
+        inc dl
+        cmp dl,${TEXT_COLUMNS}
+        jb string_cell_done
+        mov dl,0
+    string_line_feed:
+        cmp dh,${TEXT_ROWS - 1}
+        jb advance_string_row
+        call scroll_string_page
+        jmp reposition_string
+    advance_string_row:
+        inc dh
+        jmp reposition_string
+    string_carriage_return:
+        mov dl,0
+        jmp reposition_string
+    string_backspace:
+        cmp dl,0
+        je string_cell_done
+        dec dl
+    reposition_string:
+        call position_string
+        jmp string_cell_done
+    string_bell:
+        call serial_byte
+    string_cell_done:
+        dec cx
+        jz finish_string
+        jmp next_string_cell
+    finish_string:
+        call restore_terminal
+        pop ds
+        test bp,1
+        jz restore_string_registers
+        mov [${WIRED_CURSOR_POSITION}],dx
+        call mirror_string_cursor
+    restore_string_registers:
+        pop bp
+        pop di
+        pop si
+        pop es
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        jmp return_video
+
+    read_string_cell:
+        lodsb
+        test bp,2
+        jz read_string_done
+        mov ah,al
+        lodsb
+        mov bl,al
+        mov al,ah
+    read_string_done:
+        ret
+
+    position_string:
+        call text_offset
+    mirror_string_cursor:
+        push cx
+        mov cx,dx
+        call cursor
+        pop cx
+        ret
+
+    scroll_string_page:
+        push bx
+        mov bx,0707h
+        mov al,1
+        call scroll_text_page
+        call text_attributes
+        call csi
+        mov al,1
+        call decimal
+        mov al,'S'
+        call serial_byte
+        pop bx
+        call text_attributes
+        ret
 
     write_cells:
         or cx,cx
