@@ -212,7 +212,7 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
         const changed = advance(part, state, 5, cycle, address, () => byte, (a, data) => {
             pending = {a, data};
         });
-        return {changed, commit: () => { if (pending) state.mem[pending.a] = pending.data; }};
+        return {changed, output: state._out, commit: () => { if (pending) state.mem[pending.a] = pending.data; }};
     };
     return model;
 }

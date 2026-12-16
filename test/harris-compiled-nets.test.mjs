@@ -187,3 +187,44 @@ test('reverse evaluator scheduling preserves part order, deduplicates and recove
         assert.deepEqual(calls,['first','first','second']);
     }
 });
+
+test('packed memory output drives zero as data and releases every pin on deselection', () => {
+    const memory = new DigitalBusMemoryAdapter({
+        enabled: true, id: 'rom', kind: '28c256', model: getDevice('28c256'),
+        contents: Uint8Array.of(0, 0xa6), readOnly: true, writeJournal: true
+    });
+    const pins = memory.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [memory.part(), {id: 'source', pins, outputs: pins}],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'rom', toTerminal: pin}))
+    });
+    const binding = net.bind('rom');
+    const outputs = [];
+    const scheduled = memory.scheduledBinding({
+        ...binding,
+        vectorDriver(pins) {
+            const drive = binding.vectorDriver(pins);
+            return (byte, highImpedance = 0) => {
+                outputs.push([byte, highImpedance]);
+                drive(byte, highImpedance);
+            };
+        }
+    });
+    const readData = binding.vectorReader(memory.part().outputs);
+    const drive = values => {
+        net.drive('source', values);
+        settleBusMemories(net, [memory], 8, [scheduled]);
+    };
+    drive(Object.fromEntries(pins.map(pin => [
+        pin, pin.startsWith('d') ? 'Z' : ['vcc', 'ceb', 'oeb', 'web'].includes(pin) ? 1 : 0
+    ])));
+    drive({ceb: 0, oeb: 0});
+    assert.equal(readData(), 0);
+    assert.deepEqual(outputs.at(-1), [0, 0]);
+    drive({a0: 1});
+    assert.equal(readData(), 0xa6);
+    assert.deepEqual(outputs.at(-1), [0xa6, 0]);
+    drive({ceb: 1});
+    assert.deepEqual(outputs.at(-1), [0, 0xff]);
+    assert.throws(readData, {code: 'FLOATING'});
+});

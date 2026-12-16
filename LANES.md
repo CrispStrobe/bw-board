@@ -1,3 +1,11 @@
+## Wired 386DX memory output updates — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `22258632`. Branch: `perf/wired-386dx-memory-outputs`.
+Scope: drive compiled memory output bytes and high-impedance release
+through the existing vector driver and remove repeated net settlement.
+A 100,000-phase FreeDOS slice matched guest, DMA and serial state and
+used 7.20 seconds of host CPU time, down from 7.86 seconds.
+
 ## Wired 386DX memory input sampling — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `b5425d72`. Branch: `perf/wired-386dx-memory-inputs`.

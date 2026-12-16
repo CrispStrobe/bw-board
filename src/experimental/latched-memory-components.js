@@ -131,8 +131,13 @@ export class DigitalBusMemoryAdapter {
             typeof this.model.previewDigital === 'function';
         const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
         const readData = packed ? binding.vectorReader?.(MEMORY_DATA_PINS) : undefined;
+        const drivePins = packed ? binding.vectorDriver?.(MEMORY_DATA_PINS) : undefined;
+        const driveData = drivePins && (byte => {
+            if (byte < 0) drivePins(0, 0xff);
+            else drivePins(byte);
+        });
         let again=true;
-        return {...binding,readAddress,readData,needsUpdate:()=>{
+        return {...binding,readAddress,readData,driveData,needsUpdate:()=>{
             const controlChange=controls(),anyChange=all();
             return this.model.eventDrivenUpdate!==this.model.update || again ||
                 (this.state._cycle==='idle'?controlChange:anyChange);
@@ -172,9 +177,17 @@ export class DigitalBusMemoryAdapter {
         const staged = packed ? this.model.previewDigital(this.device, next, cycle, address, byte) :
             transactional ? this.model.previewUpdate(this.device, next, pin => values[pin]) : null;
         const changed = staged ? staged.changed : this.model.update(this.device, next, p => values[p]);
+        const commit = () => {
+            staged?.commit();
+            this.state = next;
+            if (willWrite) this.writes++;
+        };
+        if (packed && binding.driveData && staged.output !== undefined) {
+            return {changed, output: staged.output, commit};
+        }
         const drives = Object.fromEntries(MEMORY_DATA_PINS.map(p => [p,
             next.drives[p] ? Number(next.drives[p].vTh > 2.5) : 'Z']));
-        return {changed, drives, commit: () => { staged?.commit(); this.state = next; if (willWrite) this.writes++; }};
+        return {changed, drives, commit};
     }
     inspect() { return {bytes: this.state.mem.slice(), writes: this.writes, cycle: this.state._cycle,
         pending: this.state._pending ? {...this.state._pending} : null}; }
@@ -182,20 +195,23 @@ export class DigitalBusMemoryAdapter {
 
 export function settleBusMemories(circuit, memories, maxPasses = 8, bindings = null) {
     if (!Number.isSafeInteger(maxPasses) || maxPasses < 1) throw new RangeError('maxPasses');
+    circuit.settle();
     for (let pass = 0; pass < maxPasses; pass++) {
-        circuit.settle();
         const previews = memories.map((memory, i) => {
             if(bindings?.[i].needsUpdate&&!bindings[i].needsUpdate())return null;
             const binding = bindings?.[i];
             return memory.preview(binding ? binding.require : pin => circuit.require(memory.id, pin), binding);
         });
         for (let i = 0; i < memories.length; i++) {
-            if(!previews[i])continue;
-            previews[i].commit();
-            bindings?.[i].didUpdate?.(previews[i].changed);
-            if(previews[i].drives) {
-                if(bindings)bindings[i].drive(previews[i].drives);
-                else circuit.drive(memories[i].id, previews[i].drives);
+            const preview = previews[i];
+            if (!preview) continue;
+            const binding = bindings?.[i];
+            preview.commit();
+            binding?.didUpdate?.(preview.changed);
+            if (preview.output !== undefined) binding.driveData(preview.output);
+            else if (preview.drives) {
+                if (binding) binding.drive(preview.drives);
+                else circuit.drive(memories[i].id, preview.drives);
             }
         }
         circuit.settle();
