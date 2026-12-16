@@ -664,10 +664,80 @@ test('growing a partial block at cache capacity keeps the unrelated entry', asyn
   assert.equal(dispatcher.stats.decoded, 3);
 });
 
-test('a prefix that writes the base or index leaves the later read to its own block', () => {
-  for (const prefixOpcode of [0xbe, 0xbf]) { // MOV ESI/EDI,1000h.
+for (const [description, prefix, read, entryRegisters, cold] of [
+  ['an immediate address on a cold page', [0xbe, 0x00, 0x10, 0x12, 0x80], [0x06], {}, true],
+  ['a register copy', [0x89, 0xfe], [0x06], {edi: CODE + 0x1000}],
+  ['chained register copies', [0x89, 0xd7, 0x89, 0xfe], [0x06], {edx: CODE + 0x1000}],
+  ['a scaled index with a constant base',
+    [0xbe, 0, 0, 0x12, 0x80, 0xbf, 0, 8, 0, 0], [0x04, 0x7e], {}],
+]) {
+  test(description + ' admits the data page established by preceding MOVs', async () => {
+    const fast = fixture(), slow = fixture();
+    const data = CODE + 0x1000;
+    const prefixSteps = prefix.length === 4 || prefix.length === 10 ? 2 : 1;
+    for (const machine of [fast, slow]) {
+      const put = (address, bytes) =>
+        bytes.forEach((byte, i) => machine._write386(address + i, byte));
+      const code = [...prefix, 0x8b, ...read, 0x83, 0xf8, 2, 0x75];
+      code.push(-(code.length + 1) & 255);
+      put(PHYSICAL, code);
+      put(0x4484, [7, 0x10, 0x12, 0]);
+      put(PHYSICAL + 0x1000, [1, 0, 0, 0]);
+      machine.cpu._translate(CODE);
+      if (!cold) machine.cpu._translate(data);
+      Object.assign(machine.cpu, entryRegisters);
+    }
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    const advance = (budget, expected) => {
+      assert.equal(dispatcher.run(budget), expected);
+      for (let i = 0; i < expected; i++) slow.step();
+      assert.deepEqual(state(fast), state(slow));
+    };
+    if (cold) {
+      advance(6, prefixSteps);
+      advance(1, 1);
+      advance(2, 2);
+      fast.cpu.esi = slow.cpu.esi = 0;
+    }
+    const nativeBefore = dispatcher.stats.instructions;
+    advance(prefixSteps + 3, prefixSteps + 3);
+    assert.equal(dispatcher.stats.instructions - nativeBefore, prefixSteps + 3);
+    assert.equal(fast.cpu.eax, 1);
+    assert.equal(fast.cpu.eip, CODE);
+  });
+}
+
+test('two loads following different MOV addresses share one guarded block', async () => {
+  const fast = fixture(), slow = fixture();
+  for (const machine of [fast, slow]) {
+    const put = (address, bytes) =>
+      bytes.forEach((byte, i) => machine._write386(address + i, byte));
+    put(PHYSICAL, [
+      0xbe, 0x00, 0x10, 0x12, 0x80, 0x8b, 0x06, // MOV ESI,data1; MOV EAX,[ESI].
+      0xbe, 0x00, 0x20, 0x12, 0x80, 0x8b, 0x1e, // MOV ESI,data2; MOV EBX,[ESI].
+      0x83, 0xf8, 2, 0x75, 0xed, // CMP EAX,2; JNZ back.
+    ]);
+    put(0x4484, [7, 0x10, 0x12, 0]);
+    put(0x4488, [7, 0x20, 0x12, 0]);
+    put(PHYSICAL + 0x1000, [1]);
+    put(PHYSICAL + 0x2000, [3]);
+    for (const address of [CODE, CODE + 0x1000, CODE + 0x2000])
+      machine.cpu._translate(address);
+    machine.cpu.esi = CODE + 0x2000;
+  }
+  const dispatcher = await createI80386NativeDispatcher(fast);
+  assert.equal(dispatcher.run(12), 12);
+  for (let i = 0; i < 12; i++) slow.step();
+  assert.equal(dispatcher.stats.blockCalls, 1);
+  assert.equal(fast.cpu.eax, 1);
+  assert.equal(fast.cpu.ebx, 3);
+  assert.deepEqual(state(fast), state(slow));
+});
+
+test('an arithmetic dependency leaves a cold read to its own block', () => {
+  for (const addRegister of [0xc6, 0xc7]) { // ADD ESI/EDI,1.
     const machine = fixture();
-    const code = [prefixOpcode, 0, 0x10, 0, 0, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
+    const code = [0x83, addRegister, 1, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
     code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
     machine.cpu.esi = CODE + 0x1000;
     machine.cpu.edi = 0;

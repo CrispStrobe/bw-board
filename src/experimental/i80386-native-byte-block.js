@@ -12,11 +12,29 @@ const REGISTER_PRESERVING_OPS = new Set([0, 2, 3, 10, 18, 22]); // NOP, CMP and 
 // MOV, LEA, register ALU and shifts write only their explicit destination.
 const REGISTER_DESTINATION_OPS = new Set([1, 8, 9, 11, 12, 13, 14, 15, 16, 19]);
 
-function preservesOperandAddress(instructions, {base, index}) {
-  return instructions.every(({op, dst}) => REGISTER_PRESERVING_OPS.has(op) ||
-    (REGISTER_DESTINATION_OPS.has(op) && dst !== base && dst !== index));
+function registerAtEntry(instructions, register) {
+  if (register === 8) return {register, constant: 0};
+  for (let at = instructions.length - 1; at >= 0; at--) {
+    const {op, dst, src, width} = instructions[at];
+    if (REGISTER_PRESERVING_OPS.has(op)) continue;
+    if (!REGISTER_DESTINATION_OPS.has(op)) return null;
+    if (dst !== register) continue;
+    if (width !== 32) return null;
+    if (op === 11) return {register: 8, constant: src}; // MOV reg,imm32.
+    if (op !== 1) return null;
+    register = src; // MOV reg,reg. Follow the source before the copy.
+  }
+  return {register, constant: 0};
 }
 
+function operandAtEntry(instructions, ea) {
+  if (!instructions.length || (ea.base === 8 && ea.index === 8)) return ea;
+  const base = registerAtEntry(instructions, ea.base);
+  const index = registerAtEntry(instructions, ea.index);
+  if (!base || !index) return null;
+  return {base: base.register, index: index.register, scale: ea.scale,
+    disp: (ea.disp + base.constant + (index.constant << ea.scale)) >>> 0};
+}
 
 function operandOffset(cpu, {base, index, scale, disp}) {
   return ((base < 8 ? cpu[REG[base]] : 0) +
@@ -155,13 +173,15 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) 
           if (op === 0x8d) ir={op:9,dst:reg,width:32,...ea};
           else {
             const immediate = op === 0xf6 ? take() : 0;
-            const offset = operandOffset(cpu, ea);
+            // Select a RAM window using values known at block entry. The
+            // packed instruction retains the original address and checks it
+            // against that window after the preceding instructions execute.
+            const admission = operandAtEntry(instructions, ea);
+            const offset = operandOffset(cpu, admission ?? ea);
             const window=prevalidateI80386ReadWindow(machine,offset,segment);
             if (!window) {
-              // The entry registers describe a later operand only when no
-              // preceding instruction changes its base or index.
-              if (miss && preservesOperandAddress(instructions, ea))
-                miss.retryRead = watchReadAdmission(machine, cpu, ea, segment, offset);
+              if (miss && admission)
+                miss.retryRead = watchReadAdmission(machine, cpu, admission, segment, offset);
               break;
             }
             readWindows.push(window);

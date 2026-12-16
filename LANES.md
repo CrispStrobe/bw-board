@@ -166,6 +166,16 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
+## Portable 386 native read through MOV prefixes — DONE, 2026-12-16
+
+Owner: Codex. Base: `a68b08c`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-mov-window.JUIGZQ/board`.
+Scope: admit 386 native loads after preceding register MOVs while retaining
+runtime address checks, focused tests, portable package and notes.
+Verification: 272 focused Node checks and eight offline installed-package
+checks passed. New controls cover a cold immediate address, register
+copies, scaled indexes, alternating pages and interpreter parity. Hosted
+CI was skipped.
+
 ## Portable 386 native block read recovery — DONE, 2026-12-16
 
 Owner: Codex. Base: `e2e2d5f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-block-tail.KNio8d/board`.
