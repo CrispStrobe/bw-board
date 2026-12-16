@@ -1516,6 +1516,24 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The 386DX memory decoder packs its binary outputs into one word in
+declared pin order. The compiled solver stages the word alongside named
+outputs and applies changed driver levels during the same settlement
+delta. The reference solver receives named levels derived from the same
+select and byte-enable logic.
+
+Two pairs ran the first 150,000 phases of the original FreeDOS 1.4
+floppy with 640 KiB of SRAM and the compiled PGA model. Each run
+reported the same guest and device state at the cutoff.
+
+| Order | Host CPU before | Host CPU after | Elapsed before | Elapsed after |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline first | 7.21 s | 4.46 s | 27.06 s | 4.31 s |
+| Revised first | 5.44 s | 4.36 s | 5.59 s | 4.37 s |
+
+Host load varied between the first pair of runs. The reverse-order
+pair showed a 20% reduction in host CPU time.
+
 The 386DX board binds frequently sampled control and peripheral pins
 to the compiled solver once, including READY#, the PIT clock and the
 DMA request pins. It keeps stable CPU and DMA output words driven

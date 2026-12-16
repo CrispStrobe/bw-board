@@ -1,3 +1,11 @@
+## Wired 386DX packed memory decoder — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `13d998e3`. Branch: `perf/wired-386dx-decoder`.
+Scope: stage the memory decoder's binary outputs at their compiled
+driver indices. The FreeDOS startup replay matched guest and device
+state. The reverse-order 150,000-phase pair reduced host CPU time
+from 5.44 seconds to 4.36 seconds.
+
 ## Wired 386DX fixed pin access — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `cd7820f8`. Branch: `perf/wired-386dx-bound-pins`.
@@ -190,6 +198,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Portable 386 repeated read-window validation — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `ea86a44`.
