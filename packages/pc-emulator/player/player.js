@@ -12,6 +12,7 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
+const newFloppyFiles = element('new-floppy-files');
 const swapFloppyProtect = element('swap-floppy-protect');
 const swapFloppyFile = element('swap-floppy-file');
 const typingInput = element('typing-input');
@@ -42,6 +43,7 @@ function controls() {
     swapFloppyProtect.disabled = busy;
     element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
     element('eject-floppy').disabled = busy || !owner?.floppy;
+    newFloppyFiles.disabled = busy;
     element('blank-floppy-size').disabled = busy;
     element('create-floppy').disabled = busy;
     const floppy = owner?.floppy;
@@ -133,6 +135,7 @@ function schedule(active) {
 function close() {
     const previous = owner;
     owner = undefined;
+    newFloppyFiles.value = '';
     swapFloppyFile.value = '';
     swapFloppyProtect.checked = false;
     element('floppy-panel').open = false;
@@ -142,9 +145,10 @@ function close() {
     previous.session?.close();
 }
 
-async function readImage(file, maximum) {
-    if (!file.size || file.size > maximum) {
-        throw new Error(`${file.name} must be a non-empty image of at most ${maximum} bytes`);
+async function readLocalFile(file, maximum, allowEmpty = false) {
+    if ((!allowEmpty && !file.size) || file.size > maximum) {
+        const description = allowEmpty ? 'a file' : 'a non-empty image';
+        throw new Error(`${file.name} must be ${description} of at most ${maximum} bytes`);
     }
     return new Uint8Array(await file.arrayBuffer());
 }
@@ -155,7 +159,7 @@ async function readMedia() {
         const input = form.elements.namedItem(slot);
         const file = input.disabled ? undefined : input.files[0];
         if (!file) continue;
-        media[slot] = await readImage(file, maximum);
+        media[slot] = await readLocalFile(file, maximum);
     }
     if (!media.bios) throw new Error('Choose a BIOS ROM to boot');
     return media;
@@ -304,6 +308,7 @@ async function changeFloppy(active, bytes, floppy = null) {
             swapFloppyFile.value = '';
             swapFloppyProtect.checked = false;
         }
+        return true;
     } finally {
         if (owner === active && wasRunning) await session.resume();
     }
@@ -314,14 +319,20 @@ action('mount-floppy', async active => {
     const file = swapFloppyFile.files[0];
     if (!file) return;
     const writeProtected = swapFloppyProtect.checked;
-    const bytes = await readImage(file, mediaLimits.floppy);
+    const bytes = await readLocalFile(file, mediaLimits.floppy);
     await changeFloppy(active, bytes, {name: file.name, writeProtected});
 });
 action('create-floppy', async active => {
     const size = Number(element('blank-floppy-size').value);
     const writeProtected = swapFloppyProtect.checked;
-    const {createI80386BlankFloppy} = await import('../src/i80386-blank-floppy.js');
-    await changeFloppy(active, createI80386BlankFloppy(size), {name: `blank-${size}.img`, writeProtected});
+    const files = Array.from(newFloppyFiles.files);
+    const {createI80386FloppyFromFiles} = await import('../src/i80386-blank-floppy.js');
+    const bytes = await createI80386FloppyFromFiles(size, files, async (file, maximum) => ({
+        name: file.name,
+        bytes: await readLocalFile(file, maximum, true)
+    }));
+    const name = `${files.length ? 'files' : 'blank'}-${size}.img`;
+    if (await changeFloppy(active, bytes, {name, writeProtected})) newFloppyFiles.value = '';
 });
 action('eject-floppy', active => changeFloppy(active));
 

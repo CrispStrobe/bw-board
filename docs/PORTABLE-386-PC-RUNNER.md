@@ -78,7 +78,10 @@ while retaining the drive's current media. Version 0.13 adds per-mount guest
 write protection to the browser and Worker. Use `--floppy-read-only` with
 `--floppy` in the headless runner. Version 0.14 creates empty FAT12
 floppies at 360, 1200 and 1440 KiB in the player or with `--blank-floppy KIB`
-in the CLI.
+in the CLI. Version 0.15 adds optional files to the new floppy before
+mounting. Use **Files for new floppy** or repeat `--floppy-file FILE`
+with `--blank-floppy`. Files keep their bytes and use DOS short names
+in the root directory.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### BIOS layout check

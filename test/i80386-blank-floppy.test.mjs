@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createI80386BlankFloppy, getI80386FloppyGeometry} from '../src/i80386-blank-floppy.js';
+import {createI80386BlankFloppy, createI80386FloppyFromFiles, getI80386FloppyGeometry} from '../src/i80386-blank-floppy.js';
 
 const formats = [
     {size: 360, tracks: 40, sectors: 9, cluster: 2, root: 112, fat: 2, media: 0xfd, freeClusters: 354},
@@ -44,4 +44,54 @@ test('blank floppy rejects unknown sizes and never shares mutable image bytes', 
     const first = createI80386BlankFloppy(360);
     first[512] = 0xff;
     assert.equal(createI80386BlankFloppy(360)[512], 0xfd);
+});
+
+const fromFiles = (size, files) => createI80386FloppyFromFiles(size, files, async file => file);
+
+test('file import writes DOS short names, empty files, and both FAT12 cluster-chain copies', async () => {
+    const program = Uint8Array.from({length: 2301}, (_, index) => index % 251);
+    const image = await fromFiles(360, [
+        {name: 'readme', bytes: new Uint8Array(0)},
+        {name: 'demo.bas', bytes: program},
+        {name: 'after.bin', bytes: Uint8Array.of(0x5a)}
+    ]);
+    const view = new DataView(image.buffer);
+    const decoder = new TextDecoder();
+    const root = 5 * 512;
+    assert.equal(decoder.decode(image.subarray(root, root + 11)), 'README     ');
+    assert.equal(view.getUint16(root + 26, true), 0);
+    assert.equal(view.getUint32(root + 28, true), 0);
+    assert.equal(decoder.decode(image.subarray(root + 32, root + 43)), 'DEMO    BAS');
+    assert.equal(view.getUint16(root + 58, true), 2);
+    assert.equal(view.getUint32(root + 60, true), program.length);
+    assert.equal(view.getUint16(root + 90, true), 5);
+    assert.equal(view.getUint32(root + 92, true), 1);
+    assert.equal(image[root + 96], 0);
+    for (const fat of [512, 1536]) {
+        // Cluster entries 2–5 encode 3, 4, end of chain, end of chain.
+        assert.deepEqual([...image.subarray(fat + 3, fat + 9)], [0x03, 0x40, 0, 0xff, 0xff, 0xff]);
+    }
+    const data = 12 * 512;
+    assert.deepEqual(image.slice(data, data + program.length), program);
+    assert.ok(image.subarray(data + program.length, data + 3072).every(byte => byte === 0));
+    assert.equal(image[data + 3072], 0x5a);
+});
+
+test('file import rejects naming collisions, reserved devices, and exhausted root or data areas', async () => {
+    const empty = name => ({name, bytes: new Uint8Array(0)});
+    await assert.rejects(fromFiles(360, [empty('hello.bas'), empty('HELLO.BAS')]), /Duplicate DOS filename/);
+    await assert.rejects(fromFiles(360, [empty('too-long-name.bas')]), /DOS 8.3 filename/);
+    await assert.rejects(fromFiles(360, [empty('sub/foo.bas')]), /DOS 8.3 filename/);
+    await assert.rejects(fromFiles(360, [empty('NUL.TXT')]), /reserved DOS device/);
+    await assert.rejects(fromFiles(360, Array.from({length: 113}, (_, index) => empty(`F${index}`))), /only 112 files/);
+    const full = {name: 'FULL.BIN', bytes: new Uint8Array(354 * 1024)};
+    const one = {name: 'LAST.BIN', bytes: Uint8Array.of(1)};
+    await assert.rejects(fromFiles(360, [full, one]), /does not fit on the floppy/);
+    const limits = [];
+    const images = await createI80386FloppyFromFiles(360, [one, empty('EMPTY')], async (file, maximum) => {
+        limits.push(maximum);
+        return file;
+    });
+    assert.ok(images.length > 0);
+    assert.deepEqual(limits, [354 * 1024, 353 * 1024], 'the next read accounts for the padded cluster');
 });

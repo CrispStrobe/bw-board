@@ -199,6 +199,29 @@ final class Probe: NSObject, WKNavigationDelegate {
         const fresh = new Uint8Array(await captured.arrayBuffer());
         assert(fresh.length === 368640 && fresh[510] === 0x55 && fresh[511] === 0xaa &&
             fresh[512] === 0xfd && fresh[513] === 0xff, 'export has the blank FAT12 filesystem');
+        const hostFileList = new DataTransfer();
+        hostFileList.items.add(new File(['PRINT 42'], 'hello.bas'));
+        hostFileList.items.add(new File([], 'empty.txt'));
+        get('new-floppy-files').files = hostFileList.files;
+        get('create-floppy').click();
+        await wait(() => get('floppy-status').textContent.includes('files-360.img') &&
+            !get('run').disabled, 'mount a floppy containing host files');
+        assert(!get('new-floppy-files').files.length, 'successful import clears file selection');
+        download = undefined;
+        get('save').click();
+        await wait(() => download, 'export floppy with imported files');
+        const imported = new Uint8Array(await captured.arrayBuffer());
+        const decode = new TextDecoder();
+        assert(decode.decode(imported.subarray(5 * 512, 5 * 512 + 11)) === 'HELLO   BAS' &&
+            decode.decode(imported.subarray(12 * 512, 12 * 512 + 8)) === 'PRINT 42', 'download contains the DOS name and original bytes');
+        const invalidFiles = new DataTransfer();
+        invalidFiles.items.add(new File(['bad'], 'long file name.txt'));
+        get('new-floppy-files').files = invalidFiles.files;
+        get('create-floppy').click();
+        await wait(() => get('error').textContent.includes('DOS 8.3') && !get('run').disabled,
+            'invalid host name leaves the previously mounted disk intact');
+        assert(get('floppy-status').textContent.includes('files-360.img') &&
+            get('new-floppy-files').files.length === 1, 'refusal keeps the current mount and input');
         assert(!get('swap-floppy-protect').checked, 'next mount defaults to writable');
         get('boot-floppy-protect').checked = false;
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');

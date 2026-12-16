@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 import {constants} from 'node:fs';
 import {open, writeFile} from 'node:fs/promises';
+import {basename} from 'node:path';
 import {parseArgs} from 'node:util';
-import {createI80386BlankFloppy} from '../src/i80386-blank-floppy.js';
+import {createI80386FloppyFromFiles} from '../src/i80386-blank-floppy.js';
 import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
@@ -17,7 +18,8 @@ Media
   --profile at|freedos-vga    Functional 386 profile (default at)
   --vga-rom FILE             VGA option ROM for freedos-vga
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
-  --blank-floppy KIB         Create and mount a blank FAT12 floppy (360, 1200 or 1440)
+  --blank-floppy KIB         Create and mount a FAT12 floppy (360, 1200 or 1440)
+  --floppy-file FILE         Add a file to the new floppy using its DOS 8.3 name (repeatable)
   --floppy-read-only         Mount the floppy with guest write protection
   --hdd FILE                 Raw ATA disk (default layout 4x17)
   --ata-layout HEADSxSECTORS  Explicit raw disk layout, such as 16x63
@@ -43,7 +45,8 @@ const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024,
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
     'blank-floppy', 'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
-    'floppy-read-only': {type: 'boolean'}, key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
+    'floppy-read-only': {type: 'boolean'}, 'floppy-file': {type: 'string', multiple: true},
+    key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
 function duration(value, name, maximum) {
     const number = Number(value);
@@ -63,12 +66,13 @@ function schedule(entries, kind, budget) {
     });
 }
 
-async function readMedia(file, limit) {
+async function readLocalFile(file, limit, allowEmpty = false) {
     const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
         const stat = await handle.stat();
-        if (!stat.isFile() || stat.size === 0 || stat.size > limit) {
-            throw new Error(`${file} must be a non-empty local file of at most ${limit} bytes`);
+        if (!stat.isFile() || (!allowEmpty && stat.size === 0) || stat.size > limit) {
+            const description = allowEmpty ? 'a local file' : 'a non-empty local file';
+            throw new Error(`${file} must be ${description} of at most ${limit} bytes`);
         }
         const bytes = new Uint8Array(stat.size);
         let offset = 0;
@@ -114,6 +118,8 @@ async function run(values) {
     if (profile !== 'at' && profile !== 'freedos-vga') throw new Error('--profile must be at or freedos-vga');
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
     const blankFloppy = values['blank-floppy'];
+    const floppyFiles = values['floppy-file'] ?? [];
+    if (floppyFiles.length && blankFloppy === undefined) throw new Error('--floppy-file requires --blank-floppy');
     if (blankFloppy !== undefined && values.floppy !== undefined) {
         throw new Error('Choose either --blank-floppy or --floppy');
     }
@@ -131,10 +137,13 @@ async function run(values) {
     const media = values.demo ? {bios: createI80386DemoRom()} : {};
     if (blankFloppy !== undefined) {
         if (!/^(360|1200|1440)$/.test(blankFloppy)) throw new RangeError('Blank floppy size must be 360, 1200 or 1440 KiB');
-        media.floppy = createI80386BlankFloppy(Number(blankFloppy));
+        media.floppy = await createI80386FloppyFromFiles(Number(blankFloppy), floppyFiles, async (path, maximum) => ({
+            name: basename(path),
+            bytes: await readLocalFile(path, maximum, true)
+        }));
     }
     for (const [slot, limit] of Object.entries(mediaLimits)) {
-        if (values[slot] !== undefined) media[slot] = await readMedia(values[slot], limit);
+        if (values[slot] !== undefined) media[slot] = await readLocalFile(values[slot], limit);
     }
 
     const ataGeometry = values['ata-layout'] === undefined ? undefined : parseAtaLayout(values['ata-layout'], media.hdd.length);
