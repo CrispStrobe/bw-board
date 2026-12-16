@@ -1,8 +1,13 @@
-## Portable 386 execution counters — ACTIVE, 2026-12-16
+## Portable 386 execution counters — DONE, 2026-12-16
 
 Owner: Codex. Base: `da4e005`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-execution.xenlWi/board`.
 Scope: functional PC Worker execution counters, portable player display,
 CLI report, package metadata and qualification.
+Verification: 150 focused Node checks and eight offline installed-package
+checks passed. The protected-mode fixture ran in both real Workers with
+matching CPU registers. Windowless WebKit checked zero WASM work for a
+16-bit guest, actual WASM work for a protected-mode guest and panel cleanup
+after closing the guest. Hosted CI was skipped.
 
 ## Portable 386 WASM boot and ATA export — DONE, 2026-12-16
 

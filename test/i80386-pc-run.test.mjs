@@ -7,9 +7,39 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {floppyWriteRom} from './fixtures/i80386-floppy-write-rom.mjs';
+import {protectedLoopRom} from './fixtures/i80386-protected-loop-rom.mjs';
 
 const cli = fileURLToPath(new URL('../scripts/pc-run.mjs', import.meta.url));
 const run = args => spawnSync(process.execPath, [cli, ...args], {timeout: 20000});
+
+test('headless reports compare configured execution and actual WASM work', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-execution-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const bios = join(dir, 'loop.bin');
+    await writeFile(bios, protectedLoopRom());
+    const reports = [];
+    for (const [mode, flags] of [['interpreter', []], ['wasm', ['--native-blocks']]]) {
+        const path = join(dir, mode + '.json');
+        const result = run(['--bios', bios, '--guest-ms', '2', '--report', path, ...flags]);
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr.toString());
+        assert.equal(result.stdout.length, 0);
+        const report = JSON.parse(await readFile(path, 'utf8'));
+        assert.equal(report.execution.backend, mode);
+        assert.ok(report.execution.runWallMs > 0);
+        assert.ok(BigInt(report.execution.guestElapsedNs) >= 2_000_000n);
+        assert.equal(report.execution.realtimeFactor,
+            Number(report.execution.guestElapsedNs) / (report.execution.runWallMs * 1e6));
+        reports.push(report);
+    }
+    const [interpreter, wasm] = reports;
+    assert.equal(interpreter.execution.wasmSteps, 0);
+    assert.equal(interpreter.execution.wasmBatches, 0);
+    assert.ok(wasm.execution.wasmSteps > wasm.execution.wasmBatches);
+    assert.ok(wasm.execution.wasmBatches > 0);
+    assert.equal(wasm.timeNs, interpreter.timeNs);
+    assert.deepEqual(wasm.registers, interpreter.registers);
+});
 
 test('headless 386 schedules real keyboard and UART input, saves the framebuffer and copies the floppy', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'bw-pc-run-'));

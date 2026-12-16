@@ -121,8 +121,14 @@ test('the installed demo boots without media and reports real guest I/O', async 
     await pc.resume();
     assert.equal(Buffer.from((await pc.advance(10_000_000)).serial).toString(), '386 demo ready\r\n');
     const stdout = execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
-        '--demo', '--guest-ms', '8', '--serial-in', '4:88'], {timeout: 20000});
+        '--demo', '--guest-ms', '8', '--serial-in', '4:88', '--native-blocks',
+        '--report', 'demo-execution.json'], {timeout: 20000});
     assert.equal(stdout.toString(), '386 demo ready\r\nX');
+    const {execution} = JSON.parse(readFileSync('demo-execution.json', 'utf8'));
+    assert.equal(execution.backend, 'wasm');
+    assert.equal(execution.wasmSteps, 0);
+    assert.equal(execution.wasmBatches, 0);
+    assert.ok(execution.realtimeFactor > 0);
 });
 
 

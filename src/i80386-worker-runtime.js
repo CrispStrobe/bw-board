@@ -16,12 +16,19 @@ export function attachI80386Worker(port) {
     let busy = false, haltReason = null;
     const serial = [];
     let droppedSerialBytes = 0;
+    let wasmStepsAtReset = 0, wasmBatchesAtReset = 0;
 
     function snapshot(video, registers = true) {
         const ata = adapter.machine.ata;
+        const nativeStats = adapter.nativeDispatcher?.stats;
         const state = {
             status: target.state(),
             timeNs: adapter.timeNs(),
+            execution: {
+                backend: nativeStats ? 'wasm' : 'interpreter',
+                wasmSteps: (nativeStats?.instructions ?? 0) - wasmStepsAtReset,
+                wasmBatches: (nativeStats?.blockCalls ?? 0) - wasmBatchesAtReset
+            },
             floppyWriteRevision: adapter.floppyWriteRevision(),
             ataMasterWriteRevision: ata?.masterWriteRevision ?? 0,
             ataWritePending: ata?.writePending ?? false,
@@ -79,6 +86,8 @@ export function attachI80386Worker(port) {
         case 'reset':
             target.halt();
             adapter.machine.reset();
+            wasmStepsAtReset = adapter.nativeDispatcher?.stats.instructions ?? 0;
+            wasmBatchesAtReset = adapter.nativeDispatcher?.stats.blockCalls ?? 0;
             haltReason = null;
             sentFrame = undefined;
             serial.length = 0;

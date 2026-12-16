@@ -39,6 +39,8 @@ export type PcFrame = {
 export interface PcState {
     status: 'running' | 'halted';
     timeNs: bigint;
+    /** Backend and WASM work since boot or the last Worker reset. Steps include batched REP iterations. */
+    execution: {backend: 'interpreter' | 'wasm'; wasmSteps: number; wasmBatches: number};
     /** Committed sector writes to the current drive A: image since mounting it. */
     floppyWriteRevision?: number;
     /** Committed sector writes to the currently attached ATA master image. */
