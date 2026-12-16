@@ -1,3 +1,11 @@
+## Standalone 386 built-in demo — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `2391dc3`. Scope: add an original, media-free
+CGA demo boot for the standalone 386 player and CLI, with real guest
+screen, keyboard and COM1 behavior. Own its ROM source, package
+UI/CLI, documentation and tests. Existing local-media launches,
+device emulation and managed machine presets stay in their lanes.
+
 ## Standalone 386 raw ATA geometry — DONE, 2026-12-16
 
 Owner: Codex. Base: `7ef13da`. Scope: admit explicit heads and sectors
