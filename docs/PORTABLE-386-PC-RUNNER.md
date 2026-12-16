@@ -69,7 +69,10 @@ PC generations, native installers and registry publishing remain open.
 
 Version 0.9 adds `bw-pc-serve` to launch the installed browser player on a
 local port. Version 0.10 adds optional ASCII text entry and navigation buttons
-through the guest's keyboard controller.
+through the guest's keyboard controller. Version 0.11 adds live floppy
+replacement in drive A: through the browser player and Worker API. The
+Worker requires a paused target and refuses to replace media during
+floppy I/O.
 
 ### BIOS layout check
 

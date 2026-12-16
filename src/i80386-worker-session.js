@@ -160,6 +160,7 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         sendMouse: event => submit(() => pc.mouseIn(event)),
         readMemory: (address, length) => submit(() => pc.readMemory(address, length)),
         snapshotAtaMaster: () => submit(() => pc.snapshotAtaMaster()),
+        replaceFloppy: bytes => submit(() => pc.replaceFloppy(bytes)),
         captureFloppy: () => submit(() => pc.captureFloppy()),
         setBreakpoint: spec => submit(() => pc.setBreakpoint(spec)),
         clearBreakpoint: id => submit(() => pc.clearBreakpoint(id)),

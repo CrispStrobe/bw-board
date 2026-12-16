@@ -1,8 +1,13 @@
-## Standalone 386 live floppy swap — ACTIVE, 2026-12-16
+## Standalone 386 live floppy swap — DONE, 2026-12-16
 
 Owner: Codex. Base: `f739d89`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-swap.pF4219/board`.
 Scope: idle floppy replacement in the 386 Worker and portable player, with
 package metadata, operator notes and tests.
+Verification: 46 focused Node checks and eight offline installed-package
+checks passed across the run and targeted retries. Windowless WebKit checked
+the installed player. A guest read the replacement sector and the disk-change
+bit, and replacement was refused while it still owned the controller.
+Hosted CI was skipped.
 
 ## Standalone 386 touch and pasted keyboard input — DONE, 2026-12-16
 

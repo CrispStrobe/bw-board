@@ -216,6 +216,28 @@ export function createI80386Adapter(opts = {}) {
     machine.loadRom(bios);
     machine.loadRom(vgaRom, 0xc0000);
   } else if (opts.rom) machine.loadRom(opts.rom, opts.romAt);
+  function attachFloppyImage(bytes) {
+    const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const geometry = {
+      368640: {cylinders: 40, heads: 2, sectors: 9, bytesPerSector: 512},
+      1228800: {cylinders: 80, heads: 2, sectors: 15, bytesPerSector: 512},
+      1474560: {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512},
+    }[image.length];
+    if (!geometry) throw new Error('386 AT floppy image must be 360 KiB, 1200 KiB or 1440 KiB');
+    const fdc = machine.chips.fdc1;
+    if (typeof fdc?.insert !== 'function') throw new Error('386 AT profile has no floppy controller');
+    fdc.insert(0, new Uint8Array(image), geometry);
+    if (opts.profile === 'freedos-vga') {
+      setFloppyDriveType(machine.chips.rtc1, geometry.sectors === 18 ? 4 : 2);
+    }
+  }
+
+  function requireIdleFloppy(fdc) {
+    if (fdc.phase !== 'command' || fdc.cmdBuf.length || fdc.exec || (fdc.driveBusy & 1)) {
+      throw new Error('The floppy drive is busy. Resume the guest to finish disk activity, then try again.');
+    }
+  }
+
   return {
     machine, clockHz: config.clockHz, attachBoard, advanceNs, timeNs, stats,
     ...(xv6 ? {
@@ -266,20 +288,12 @@ export function createI80386Adapter(opts = {}) {
       if (image.length !== expected) throw new Error(`ATA image is ${image.length} bytes; expected ${expected}`);
       machine.ata.image = new Uint8Array(image); machine.ata.reset();
     },
-    attachFloppyImage(bytes) {
-      const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-      const geometry = {
-        368640: {cylinders: 40, heads: 2, sectors: 9, bytesPerSector: 512},
-        1228800: {cylinders: 80, heads: 2, sectors: 15, bytesPerSector: 512},
-        1474560: {cylinders: 80, heads: 2, sectors: 18, bytesPerSector: 512},
-      }[image.length];
-      if (!geometry) throw new Error('386 AT floppy image must be 360 KiB, 1200 KiB or 1440 KiB');
+    attachFloppyImage,
+    replaceFloppy(bytes) {
       const fdc = machine.chips.fdc1;
       if (typeof fdc?.insert !== 'function') throw new Error('386 AT profile has no floppy controller');
-      fdc.insert(0, new Uint8Array(image), geometry);
-      if (opts.profile === 'freedos-vga') {
-        setFloppyDriveType(machine.chips.rtc1, geometry.sectors === 18 ? 4 : 2);
-      }
+      requireIdleFloppy(fdc);
+      attachFloppyImage(bytes);
     },
     captureFloppy() {
       const fdc = machine.chips.fdc1;
