@@ -1,3 +1,11 @@
+## Wired 386DX shared I/O selection and peripheral data — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `5163eca3`. Branch: `perf/wired-386dx-io-select`.
+Scope: share I/O selection for devices on identical physical nets and
+drive compiled peripheral data by word and release mask. Two interleaved
+524,288-phase FreeDOS pairs matched guest state, serial and SRAM. Host
+CPU time fell by 5.5–8.7%.
+
 ## Wired 386DX steady control outputs — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `9b2ed089`. Branch: `perf/wired-386dx-output-latches`.

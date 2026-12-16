@@ -1522,6 +1522,24 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+Byte-wide peripherals on identical physical select nets share one
+I/O address decode. Devices with edited select wiring still decode
+from their own pins. Compiled peripheral and DMA outputs use bound
+data vectors, including the release mask for unused lanes.
+
+An interleaved paired benchmark alternated slices of 16,384 phases.
+Each board ran 524,288 phases of the original FreeDOS 1.4 floppy with
+640 KiB of SRAM and the compiled PGA model. Both pairs matched the
+guest and device snapshots, serial output, SRAM contents and write
+counts. Each run transferred 16,896 bytes through DMA.
+
+| First slice | Host CPU before | Host CPU after |
+| --- | ---: | ---: |
+| Baseline | 13.46 s | 12.29 s |
+| Revised | 11.94 s | 11.27 s |
+
+Host CPU time fell by 5.5–8.7%. Elapsed times varied with Mac load.
+
 The compiled 386DX board keeps unchanged control outputs driven.
 This includes the PIT clock and output, IRQ lines, and the 8237
 request, grant and terminal-count lines. The solver still observes
