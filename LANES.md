@@ -206,6 +206,11 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+## Standalone 386 pointer input queued during refusal — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `de22e51`.
+Scope: keep queued pointer events after an older sample is refused by the
+guest and exercise the ordering through the installed PC player.
 
 ## Portable 386 long-running WASM cycle accounting — DONE, 2026-12-16
 
