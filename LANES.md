@@ -190,6 +190,11 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+## Portable 386 repeated read-window validation — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `ea86a44`.
+Scope: share identical RAM read guards within a decoded WASM block while
+preserving per-instruction bounds and independent segment and page checks.
 
 ## Standalone 386 windowless WebKit probe diagnostics — DONE, 2026-12-16
 
