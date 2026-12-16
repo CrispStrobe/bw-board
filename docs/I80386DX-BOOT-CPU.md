@@ -1522,6 +1522,24 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled PGA board binds logical signal reads to physical pin
+readers once. Package power, CLK2 and fixed inputs still use the
+settled-pin checks. The compiled solver stores each net's drivers
+in a contiguous range in diagnostic order and binds word reads to
+their net indices.
+
+The original FreeDOS 1.4 floppy with 640 KiB of SRAM and the compiled
+PGA model reported identical guest and device state within each pair.
+
+| Phases | Order | Host CPU before | Host CPU after | Elapsed before | Elapsed after |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 300,000 | Baseline first | 8.01 s | 7.47 s | 12.18 s | 16.73 s |
+| 524,288 | Revised first | 15.00 s | 11.86 s | 56.22 s | 19.89 s |
+| 524,288 | Baseline first | 13.64 s | 13.01 s | 35.53 s | 61.63 s |
+
+Both 524,288-phase runs transferred 16,896 bytes through DMA on
+each revision. Elapsed time varied with host contention.
+
 The compiled 386DX board settles the wires before checking its memory
 banks. It skips the bank pass when the relevant settled pins hold
 steady. Address and data changes alone can leave a fully inactive

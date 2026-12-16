@@ -1,3 +1,11 @@
+## Wired 386DX PGA input bindings and indexed net drivers — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `14d61d67`. Branch: `perf/wired-386dx-pga-inputs`.
+Scope: prebind physical PGA signal readers and use contiguous driver
+indices in the compiled solver. The repeated 524,288-phase FreeDOS
+slice matched all reported state and reduced host CPU time from
+13.64 seconds to 13.01 seconds. All 134 focused tests passed.
+
 ## Wired 386DX stable memory pins — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `8bb4418b`. Branch: `perf/wired-memory-stable-pins`.
@@ -222,6 +230,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Standalone 386 pauses pending input frames — DONE, 2026-12-16
 
 Owner: Codex. Base: `7d2a257`.
