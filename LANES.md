@@ -1,3 +1,9 @@
+## Portable 386 execution counters — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `da4e005`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-execution.xenlWi/board`.
+Scope: functional PC Worker execution counters, portable player display,
+CLI report, package metadata and qualification.
+
 ## Portable 386 WASM boot and ATA export — DONE, 2026-12-16
 
 Owner: Codex. Base: `61dc7fd`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-ata-native.Yevuuv/board`.
