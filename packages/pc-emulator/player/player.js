@@ -61,6 +61,8 @@ function controls() {
     element('boot').disabled = Boolean(booting || owner?.busy);
     element('media-fields').disabled = element('boot').disabled;
     element('demo').disabled = element('boot').disabled;
+    element('cancel-boot').hidden = !booting;
+    element('cancel-boot').disabled = !booting || pendingBoot.rollingBack;
     element('run').disabled = busy || running;
     element('pause').disabled = busy || !running;
     element('reset').disabled = busy;
@@ -96,7 +98,8 @@ function controls() {
     element('serial-discard').disabled = busy || !queued;
     const serialStatus = queued ? (running ? 'Sending…' : 'Queued while paused') : '';
     if (element('serial-status').textContent !== serialStatus) element('serial-status').textContent = serialStatus;
-    const state = booting ? 'Starting…' : running ? (owner.demo ? 'Demo running' : 'Running') : owner ? 'Paused' :
+    const bootStatus = pendingBoot?.rollingBack ? 'Ending startup…' : 'Starting…';
+    const state = booting ? bootStatus : running ? (owner.demo ? 'Demo running' : 'Running') : owner ? 'Paused' :
         startedOnce ? 'Ready to boot' : 'Choose a BIOS ROM or run the demo';
     if (element('status').textContent !== state) element('status').textContent = state;
 }
@@ -199,7 +202,7 @@ function clearGuestDisplay() {
 
 function close() {
     const previous = owner;
-    const candidate = pendingBoot;
+    const candidate = pendingBoot?.guest;
     owner = undefined;
     pendingBoot = undefined;
     disposeGuest(candidate);
@@ -207,21 +210,64 @@ function close() {
     clearGuestDisplay();
 }
 
-async function readLocalFile(file, maximum, allowEmpty = false) {
+function readAbortableBuffer(file, signal) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        const abortRead = () => reader.abort();
+        signal.addEventListener('abort', abortRead, {once: true});
+        reader.addEventListener('loadend', () => {
+            signal.removeEventListener('abort', abortRead);
+            if (signal.aborted) reject(signal.reason);
+            else if (reader.error) reject(reader.error);
+            else resolve(reader.result);
+        }, {once: true});
+        try {
+            reader.readAsArrayBuffer(file);
+        } catch (failure) {
+            signal.removeEventListener('abort', abortRead);
+            reject(failure);
+        }
+    });
+}
+
+async function readLocalFile(file, maximum, {allowEmpty = false, signal} = {}) {
     if ((!allowEmpty && !file.size) || file.size > maximum) {
         const description = allowEmpty ? 'a file' : 'a non-empty image';
         throw new Error(`${file.name} must be ${description} of at most ${maximum} bytes`);
     }
-    return new Uint8Array(await file.arrayBuffer());
+    const buffer = signal ? await readAbortableBuffer(file, signal) : await file.arrayBuffer();
+    return new Uint8Array(buffer);
 }
 
-async function readMedia(files) {
+async function readMedia(files, signal) {
     const media = {};
     for (const [slot, file] of Object.entries(files)) {
-        media[slot] = await readLocalFile(file, mediaLimits[slot]);
+        media[slot] = await readLocalFile(file, mediaLimits[slot], {signal});
     }
     if (!media.bios) throw new Error('Choose a BIOS ROM to boot');
     return media;
+}
+
+async function rollbackBoot(attempt, message = '') {
+    if (pendingBoot !== attempt || attempt.rollingBack) return;
+    attempt.rollingBack = true;
+    disposeGuest(attempt.guest);
+    controls();
+    const previous = owner;
+    if (attempt.wasRunning) {
+        try {
+            await previous.session.resume();
+        } catch (failure) {
+            message = [message, `The previous PC could not resume: ${failure.message}`].filter(Boolean).join(' ');
+        }
+    }
+    if (pendingBoot !== attempt) return;
+    pendingBoot = undefined;
+    if (previous) previous.busy = false;
+    error(message);
+    controls();
+    if (previous?.session) schedule(previous);
 }
 
 async function boot(demo = false) {
@@ -244,7 +290,9 @@ async function boot(demo = false) {
         pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0,
         ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
     };
-    pendingBoot = active;
+    const attempt = {guest: active, wasRunning, rollingBack: false};
+    const isCurrentBoot = () => pendingBoot === attempt && !attempt.rollingBack;
+    pendingBoot = attempt;
     startedOnce = true;
     if (previous) previous.busy = true;
     error();
@@ -256,19 +304,19 @@ async function boot(demo = false) {
             releaseAll(previous);
             previous.pointer.release(true);
             await previous.session.pause();
-            if (pendingBoot !== active) return;
+            if (!isCurrentBoot()) return;
             requireFloppyDiscardAllowed(previous);
             requireAtaDiscardAllowed(previous);
         }
-        const media = demo ? {bios: createI80386DemoRom()} : await readMedia(files);
-        if (pendingBoot !== active) return;
+        const media = demo ? {bios: createI80386DemoRom()} : await readMedia(files, active.controller.signal);
+        if (!isCurrentBoot()) return;
         const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
         const pc = await createI80386Worker({
             profile: vgaProfile ? 'freedos-vga' : undefined,
             bootOrder,
             media, ataGeometry, floppyWriteProtected: writeProtected
         }, {signal: active.controller.signal});
-        if (pendingBoot !== active) {
+        if (!isCurrentBoot()) {
             pc.close();
             return;
         }
@@ -277,34 +325,19 @@ async function boot(demo = false) {
         active.ataGeometry = ataGeometry;
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
         initial = await active.session.resume();
-        if (pendingBoot !== active) return;
+        if (!isCurrentBoot()) return;
         if (!initial) throw new Error('The new PC closed while starting.');
     } catch (failure) {
-        if (pendingBoot !== active) return;
-        disposeGuest(active);
-        let message = failure.message;
-        if (wasRunning) {
-            try {
-                await previous.session.resume();
-            } catch (resumeFailure) {
-                message += ` The previous PC could not resume: ${resumeFailure.message}`;
-            }
-        }
-        if (pendingBoot !== active) return;
-        error(message);
+        await rollbackBoot(attempt, failure.message);
+        return;
     }
 
     pendingBoot = undefined;
-    if (initial) {
-        owner = active;
-        disposeGuest(previous);
-        clearGuestDisplay();
-        update(active, initial);
-    } else {
-        if (previous) previous.busy = false;
-        controls();
-    }
-    if (owner?.session) schedule(owner);
+    owner = active;
+    disposeGuest(previous);
+    clearGuestDisplay();
+    update(active, initial);
+    schedule(active);
 }
 
 form.addEventListener('submit', event => {
@@ -312,6 +345,9 @@ form.addEventListener('submit', event => {
     void boot();
 });
 element('demo').addEventListener('click', () => void boot(true));
+element('cancel-boot').addEventListener('click', () => {
+    if (pendingBoot) void rollbackBoot(pendingBoot);
+});
 
 function configureProfile() {
     const show = profile.value === 'freedos-vga';
@@ -470,7 +506,7 @@ action('create-floppy', async active => {
     const {createI80386FloppyFromFiles} = await import('../src/i80386-blank-floppy.js');
     const bytes = await createI80386FloppyFromFiles(size, files, async (file, maximum) => ({
         name: file.name,
-        bytes: await readLocalFile(file, maximum, true)
+        bytes: await readLocalFile(file, maximum, {allowEmpty: true})
     }));
     const name = `${files.length ? 'files' : 'blank'}-${size}.img`;
     if (await changeFloppy(active, bytes, {name, writeProtected})) newFloppyFiles.value = '';

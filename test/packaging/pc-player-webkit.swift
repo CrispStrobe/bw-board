@@ -50,6 +50,8 @@ final class Probe: NSObject, WKNavigationDelegate {
         let refuseNextResume = false;
         let holdNextInit = false;
         let heldInit = false;
+        let holdNextResume = false;
+        let heldResume = false;
         Worker.prototype.postMessage = function (message, ...rest) {
             if (refuseNextResume && message.command === 'resume') {
                 refuseNextResume = false;
@@ -63,9 +65,25 @@ final class Probe: NSObject, WKNavigationDelegate {
                 heldInit = true;
                 return;
             }
+            if (holdNextResume && message.command === 'resume') {
+                holdNextResume = false;
+                heldResume = true;
+                return;
+            }
             return post.call(this, message, ...rest);
         };
+        let abortedReads = 0;
+        const abortReader = FileReader.prototype.abort;
+        FileReader.prototype.abort = function () { abortedReads++; return abortReader.call(this); };
         await wait(() => !get('boot').disabled, 'player scripts ready');
+        setFile('bios', bios);
+        get('boot').click();
+        assert(!get('cancel-boot').hidden, 'cancel is available during the initial media read');
+        get('cancel-boot').click();
+        await wait(() => !get('boot').disabled && get('cancel-boot').hidden, 'cancel initial media loading');
+        assert(abortedReads === 1 && terminated === 0 && get('error').hidden,
+            'cancel aborts the local file read before starting a Worker');
+        get('media').elements.namedItem('bios').value = '';
         assert(!get('media').elements.namedItem('bios').files.length, 'demo starts without selected media');
         get('demo').click();
         await wait(() => serialText() === '386 demo ready\n' && get('status').textContent === 'Demo running',
@@ -88,20 +106,36 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('serial-send').click();
         await wait(() => serialText() === '386 demo ready\nAfter\n', 'preserved guest still answers COM1');
 
+        holdNextInit = true;
+        get('demo').click();
+        await wait(() => heldInit && !get('cancel-boot').disabled, 'replacement is waiting for Worker init');
+        get('cancel-boot').click();
+        await wait(() => get('cancel-boot').hidden && get('status').textContent === 'Demo running',
+            'cancel during init restores the running demo');
+        assert(terminated === 2 && serialText() === '386 demo ready\nAfter\n' && get('error').hidden,
+            'only the candidate Worker was retired during init cancellation');
+
         get('pause').click();
         await wait(() => get('status').textContent === 'Paused', 'pause the demo before a second failed replacement');
         setFile('floppy', floppy);
         get('boot-floppy-protect').checked = true;
+        holdNextResume = true;
+        get('boot').click();
+        await wait(() => heldResume && !get('cancel-boot').disabled, 'replacement is waiting for Worker resume');
+        get('cancel-boot').click();
+        await wait(() => get('cancel-boot').hidden && !get('run').disabled, 'cancel after candidate initialization');
+        assert(terminated === 3 && serialText() === '386 demo ready\nAfter\n' &&
+            get('status').textContent === 'Paused', 'cancel during resume preserves the paused guest');
         refuseNextResume = true;
         get('boot').click();
         await wait(() => get('error').textContent.includes('Test failure while starting the new PC') &&
             !get('run').disabled, 'replacement resume failure preserves the paused guest');
-        assert(terminated === 2 && serialText() === '386 demo ready\nAfter\n' &&
+        assert(terminated === 4 && serialText() === '386 demo ready\nAfter\n' &&
             get('status').textContent === 'Paused', 'paused guest and console survived replacement failure');
 
         get('boot').click();
         await wait(() => serialText() === '>', 'guest sensed the boot floppy is write-protected');
-        assert(terminated === 3, 'successful replacement retires the previous Worker once');
+        assert(terminated === 5, 'successful replacement retires the previous Worker once');
         assert(get('floppy-status').textContent.includes('(write-protected)'), 'initial protected mount status');
         const screen = get('screen');
         const pixels = screen.getContext('2d').getImageData(0, 0, 8, 16).data;
@@ -457,6 +491,7 @@ final class Probe: NSObject, WKNavigationDelegate {
             !get('pause').disabled && get('floppy-write-guard').hidden, 'explicit discard ejects the dirty floppy');
         assert(terminated === beforeGuard + 1, 'eject does not restart the guest');
         const beforeCancel = terminated;
+        heldInit = false;
         holdNextInit = true;
         get('demo').click();
         await wait(() => heldInit && get('boot').disabled, 'candidate Worker waits for boot');
@@ -464,8 +499,8 @@ final class Probe: NSObject, WKNavigationDelegate {
         window.dispatchEvent(new Event('pagehide'));
         await wait(() => !get('boot').disabled && terminated === beforeCancel + 2,
             'closing the page retires both the existing and the starting Worker');
-        assert(terminated === 12 && get('serial').textContent === '', 'page leaves no live Worker or late console update');
-        return 'Passed: demo, console, input, disk export, guarded media, replacement rollback and Worker cleanup';
+        assert(terminated === 14 && get('serial').textContent === '', 'page leaves no live Worker or late console update');
+        return 'Passed: demo, console, input, disk export, guarded media, cancelled boot, replacement rollback and Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

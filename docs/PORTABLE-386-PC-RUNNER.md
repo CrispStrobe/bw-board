@@ -89,7 +89,8 @@ download the latest revision or allow it to be discarded. Version 0.18
 also protects pending and unsaved ATA writes when starting a new guest
 in the browser player. Version 0.19 keeps the current guest available until a
 replacement Worker starts successfully. A failed setup restores the existing
-guest's run or pause state and keeps its media.
+guest's run or pause state and keeps its media. Version 0.20 adds
+**Cancel boot** during local media reads and Worker startup.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### BIOS layout check
