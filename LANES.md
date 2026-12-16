@@ -1,3 +1,11 @@
+## Wired 386DX steady control outputs — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9b2ed089`. Branch: `perf/wired-386dx-output-latches`.
+Scope: retain unchanged compiled control output levels and DMA handshake
+words. Two interleaved 524,288-phase FreeDOS pairs matched guest state,
+serial output and all SRAM bytes and write counts. Host CPU time fell
+by about 7% in both orders.
+
 ## Wired 386DX PGA input bindings and indexed net drivers — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `14d61d67`. Branch: `perf/wired-386dx-pga-inputs`.
@@ -230,6 +238,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Standalone 386 preserves large pointer motion — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `9805b10`.

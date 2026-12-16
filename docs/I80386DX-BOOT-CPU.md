@@ -1522,6 +1522,23 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled 386DX board keeps unchanged control outputs driven.
+This includes the PIT clock and output, IRQ lines, and the 8237
+request, grant and terminal-count lines. The solver still observes
+every physical net change, including contention from another driver.
+
+A paired benchmark alternated slices of 16,384 phases on fresh
+baseline and revised boards in one process. It ran the original
+FreeDOS 1.4 floppy with 640 KiB of SRAM and the compiled PGA model
+through 524,288 phases per board. Both orders matched the guest
+and device snapshots, serial output, SRAM contents and write counts.
+Each run transferred 16,896 bytes through DMA.
+
+| First slice | Host CPU before | Host CPU after |
+| --- | ---: | ---: |
+| Baseline | 11.62 s | 10.81 s |
+| Revised | 13.87 s | 12.86 s |
+
 The compiled PGA board binds logical signal reads to physical pin
 readers once. Package power, CLK2 and fixed inputs still use the
 settled-pin checks. The compiled solver stores each net's drivers
