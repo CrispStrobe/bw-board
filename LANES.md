@@ -1,3 +1,9 @@
+## Portable 386 mapped word fetch — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9d84c08`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-word-fetch.AlMfPg/board`.
+Scope: direct 16-bit instruction fetch for side-effect-free mapped pages
+of the functional 386, fetch fault and observer tests, package and notes.
+
 ## Portable 386 interpreter fetch — DONE, 2026-12-16
 
 Owner: Codex. Base: `726187f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-interpreter.DvnP7B/board`.
