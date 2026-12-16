@@ -16,7 +16,9 @@ The `at` profile is the default and has a CGA display. The `freedos-vga`
 profile adds the VGA configuration and permits a VGA option ROM. BIOS and
 disk files stay on the host. A raw hard disk must match the default 4-head,
 17-sector geometry. The floppy copy reflects guest writes and opens a new
-file. Existing output paths and source media are protected from overwrite.
+file. Use `--save-hdd FILE` to pause and copy the idle ATA master after
+execution. An in-progress transfer fails the export. Existing output paths
+and source media are protected from overwrite.
 
 Use `--key 2000:0x1c --key 2020:0x9c` to send Enter press and release
 scancodes after boot. Use `--serial-in 500:65` to send a byte to COM1. Input
@@ -52,5 +54,6 @@ Version 0.2 adds a static player at `player/` in the installed package. It
 runs the same Worker with local BIOS and disk files, a canvas display, keyboard
 input, COM1 output and floppy export. Version 0.3 adds ASCII line input
 to COM1 and retries full-buffer refusals from the Worker. Version 0.4 adds
-PS/2 pointer input for VGA guests. Support for other
+PS/2 pointer input for VGA guests. Version 0.5 adds ATA master export to the
+player, Worker API and CLI. Support for other
 PC generations, native installers and registry publishing remain open.

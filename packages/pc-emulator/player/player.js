@@ -31,6 +31,7 @@ function controls() {
     element('pause').disabled = busy || !running;
     element('reset').disabled = busy;
     element('save').disabled = busy || !owner?.floppy;
+    element('save-hdd').disabled = busy || !owner?.hdd;
     serialPanel.hidden = !owner?.session;
     element('mouse-hint').hidden = !owner?.session?.inputCapabilities.mouse;
     const queued = Boolean(owner?.serialInput);
@@ -155,6 +156,7 @@ form.addEventListener('submit', async event => {
             return;
         }
         active.floppy = Boolean(media.floppy);
+        active.hdd = Boolean(media.hdd);
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
         await active.session.resume();
         if (owner === active) schedule(active);
@@ -218,21 +220,32 @@ action('reset', async active => {
         if (owner === active) await active.session.resume();
     }
 });
-action('save', async active => {
+async function saveDisk(active, capture, filename) {
     releaseAll(active);
     active.pointer.release(true);
     await active.session.pause();
-    const bytes = await active.session.captureFloppy();
+    if (owner !== active) return;
+    const bytes = await capture(active.session);
     if (owner !== active) return;
     const url = URL.createObjectURL(new Blob([bytes], {type: 'application/octet-stream'}));
     const a = document.createElement('a');
     a.href = url;
-    a.download = '386-floppy.img';
+    a.download = filename;
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}
+
+action('save', active => saveDisk(active, session => session.captureFloppy(), '386-floppy.img'));
+action('save-hdd', active => saveDisk(active, async session => {
+    const snapshot = await session.snapshotAtaMaster();
+    if (snapshot?.refused) {
+        const {code, reason} = snapshot.refused;
+        throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
+    }
+    return snapshot?.bytes;
+}, '386-hard-disk.img'));
 
 element('serial-form').addEventListener('submit', event => {
     event.preventDefault();

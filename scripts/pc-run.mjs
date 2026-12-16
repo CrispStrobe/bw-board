@@ -25,6 +25,7 @@ Output
   stdout                     Guest COM1 bytes
   --screen FILE              Final video frame as binary PPM
   --save-floppy FILE         Copy the resulting floppy
+  --save-hdd FILE            Copy the idle ATA master disk
   --report FILE              JSON with final counters, registers and stop reason
 
 Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
@@ -32,7 +33,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
-    'screen', 'save-floppy', 'report'].map(name => [name, {type: 'string'}]));
+    'screen', 'save-floppy', 'save-hdd', 'report'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'},
     key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
@@ -101,6 +102,7 @@ async function run(values) {
     if (profile !== 'at' && profile !== 'freedos-vga') throw new Error('--profile must be at or freedos-vga');
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
     if (values['save-floppy'] && !values.floppy) throw new Error('--save-floppy requires --floppy');
+    if (values['save-hdd'] && !values.hdd) throw new Error('--save-hdd requires --hdd');
     const guestMs = duration(values['guest-ms'] ?? '1000', 'guest-ms', 60000);
     const wallMs = duration(values['wall-ms'] ?? '120000', 'wall-ms', 300000);
     const inputs = [
@@ -142,6 +144,12 @@ async function run(values) {
         droppedSerialBytes += await emitSerial(final);
         if (values.screen) await writeFile(values.screen, ppm(final.frame), {flag: 'wx'});
         if (values['save-floppy']) await writeFile(values['save-floppy'], await pc.captureFloppy(), {flag: 'wx'});
+        if (values['save-hdd']) {
+            if (final.status !== 'halted') droppedSerialBytes += await emitSerial(await pc.pause());
+            const snapshot = await pc.snapshotAtaMaster();
+            if (snapshot.refused) throw new Error(snapshot.refused.reason);
+            await writeFile(values['save-hdd'], snapshot.bytes, {flag: 'wx'});
+        }
         if (values.report) {
             const report = {
                 schema: 'bw.pc-run.v1', profile, timeNs: final.timeNs.toString(), inputsDelivered: cursor,

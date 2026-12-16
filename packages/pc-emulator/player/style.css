@@ -33,7 +33,7 @@ button:not(:disabled) { cursor: pointer; }
 #keyboard-hint { margin: 0; font-size: .85rem; }
 #screen-panel.expanded { position: fixed; inset: 0; z-index: 1; border-radius: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
 #screen-panel.expanded #screen { height: 100%; max-height: none; }
-#error { color: #a12020; }
+#error { color: #ffb8ae; flex-basis: 100%; margin: 0; }
 #serial-panel { margin-top: .75rem; }
 #serial { max-height: 12rem; overflow: auto; white-space: pre-wrap; background: #152534; color: #e6edf6; padding: .75rem; }
 #serial-form { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }

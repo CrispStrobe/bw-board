@@ -31,8 +31,10 @@
         <button id="pause" disabled>Pause</button>
         <button id="reset" disabled>Reset</button>
         <button id="save" disabled>Save floppy</button>
+        <button id="save-hdd" disabled>Save hard disk</button>
         <button id="expand" aria-pressed="false">Full screen</button>
         <span id="status" role="status">Choose a BIOS ROM</span>
+        <p id="error" role="alert" hidden></p>
       </div>
       <canvas id="screen" width="640" height="400" tabindex="0"
         aria-label="386 display and keyboard" aria-describedby="keyboard-hint mouse-hint"></canvas>
@@ -40,7 +42,6 @@
         <span id="mouse-hint" hidden>Move or click over the screen to use the guest mouse.</span>
       </p>
     </div>
-    <p id="error" role="alert" hidden></p>
     <details id="serial-panel" hidden>
       <summary>COM1</summary>
       <pre id="serial"></pre>

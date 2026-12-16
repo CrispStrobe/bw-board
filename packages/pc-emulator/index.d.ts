@@ -41,6 +41,16 @@ export interface PcState {
     frame?: PcFrame | null;
 }
 
+export type PcAtaSnapshot = {refused: {code: string; reason: string}} | {
+    schema: 'bw.i80386-master-hdd-copy.v1';
+    drive: 'master';
+    bytes: Uint8Array;
+    byteLength: number;
+    geometry: {cylinders: number; heads: number; sectors: number};
+    boundary: {cpuCycles: number; machineCycles: number};
+    sha256: string;
+};
+
 type Unsupported = {unsupported: string};
 
 export interface PcWorker {
@@ -57,6 +67,8 @@ export interface PcWorker {
     sendSerial(byte: number): Promise<boolean>;
     mouseIn(event: PcMouseInput): Promise<boolean>;
     readMemory(address: number, length: number): Promise<Uint8Array | Unsupported>;
+    /** Requires an idle ATA drive, a paused guest, and WebCrypto. */
+    snapshotAtaMaster(): Promise<PcAtaSnapshot>;
     captureFloppy(): Promise<Uint8Array>;
     setBreakpoint(spec: {kind: 'code'; addr: number} | {kind: 'write'; addr: number; len?: number}):
         Promise<number | Unsupported>;

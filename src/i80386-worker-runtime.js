@@ -107,6 +107,8 @@ export function attachI80386Worker(port) {
         case 'mouse':
             if (!validInput(args)) throw new RangeError('386 mouse input requires integer motion and a button mask');
             return deliverInput(args);
+        case 'snapshotAtaMaster':
+            return target.snapshotAtaMaster();
         case 'captureFloppy':
             return adapter.captureFloppy();
         case 'stepInstruction': {
@@ -143,7 +145,8 @@ export function attachI80386Worker(port) {
         busy = true;
         try {
             const result = await dispatch(data);
-            const buffer = data.command === 'captureFloppy' ? result.buffer : result?.serial?.buffer;
+            const buffer = data.command === 'captureFloppy' ? result.buffer
+                : data.command === 'snapshotAtaMaster' ? result.bytes?.buffer : result?.serial?.buffer;
             port.postMessage({id: data.id, result}, buffer ? [buffer] : []);
         } catch (error) {
             port.postMessage({id: data.id, error: error.message});
