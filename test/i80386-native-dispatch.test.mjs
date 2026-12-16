@@ -5,6 +5,8 @@ import {ExperimentalI80386ATMachine,
 import {createI80386NativeDispatcher} from
   '../src/experimental/i80386-native-dispatch.js';
 
+import {createI80386DebugTarget} from '../src/i80386-debug.js';
+
 const CODE = 0x80120000, PHYSICAL = 0x120000;
 
 function fixture() {
@@ -112,6 +114,44 @@ test('dispatcher attaches shared RAM and counts native guest steps', async () =>
   assert.equal(dispatcher.stats.blockCalls, 1);
   assert.equal(dispatcher.stats.instructions, 6);
   assert.throws(() => dispatcher.run(0), RangeError);
+});
+
+test('native debug slices spend the resume exemption before a breakpoint is installed', async () => {
+  const fast = fixture(), slow = fixture();
+  const nativeDispatcher = await createI80386NativeDispatcher(fast);
+  const target = createI80386DebugTarget({
+    machine: fast, nativeDispatcher, runNativeBlocks: nativeDispatcher.run
+  });
+  const reference = createI80386DebugTarget({machine: slow});
+  const cycleNs = 1e9 / fast.clockHz;
+  const loopNs = 3 * fast.functionalInstructionCycles * cycleNs;
+  const haltReasons = [];
+  target.onHalt(reason => haltReasons.push(reason));
+  reference.halt();
+  target.halt();
+  reference.run();
+  target.run();
+  // Retire one full loop and return to the exact address we resumed at.
+  assert.equal(reference.runFor(loopNs), 'budget');
+  assert.equal(target.runFor(loopNs), 'budget');
+  assert.equal(nativeDispatcher.stats.instructions, 3);
+  assert.equal(fast.cpu.pc, CODE);
+  assert.deepEqual(state(fast), state(slow));
+
+  reference.setBreakpoint({kind: 'code', addr: CODE});
+  const id = target.setBreakpoint({kind: 'code', addr: CODE});
+  assert.equal(reference.runFor(loopNs), 'halted');
+  assert.equal(target.runFor(loopNs), 'halted');
+  assert.deepEqual(haltReasons.at(-1), {cause: 'breakpoint', bp: id});
+  assert.deepEqual(state(fast), state(slow));
+
+  reference.step('insn');
+  target.step('insn');
+  assert.equal(reference.runFor(loopNs), 'halted');
+  assert.equal(target.runFor(loopNs), 'halted');
+  assert.deepEqual(haltReasons.at(-1), {cause: 'step'});
+  assert.equal(nativeDispatcher.stats.instructions, 3);
+  assert.deepEqual(state(fast), state(slow));
 });
 
 test('dispatcher amortizes a full batch without crossing caller or device budgets', async () => {
@@ -238,6 +278,24 @@ test('dispatcher skips native admission for 16-bit code', async () => {
   assert.deepEqual(state(fast), state(slow));
   assert.equal(dispatcher.stats.ineligibleModeSteps, 1);
   assert.equal(dispatcher.stats.attempts, 0);
+});
+
+test('the 386 debug loop interprets 16-bit guest code without dispatch overhead', async () => {
+  const fast = fixture(), slow = fixture();
+  const nativeDispatcher = await createI80386NativeDispatcher(fast);
+  const target = createI80386DebugTarget({
+    machine: fast, nativeDispatcher, runNativeBlocks: nativeDispatcher.run
+  });
+  const reference = createI80386DebugTarget({machine: slow});
+  for (const machine of [fast, slow])
+    machine.cpu.segmentCaches[1].default32 = false;
+  reference.run();
+  target.run();
+  assert.equal(reference.runFor(1), 'budget');
+  assert.equal(target.runFor(1), 'budget');
+  assert.equal(nativeDispatcher.stats.ineligibleModeSteps, 0);
+  assert.equal(nativeDispatcher.stats.attempts, 0);
+  assert.deepEqual(state(fast), state(slow));
 });
 
 test('a CPU without translation-cache storage keeps ordinary fallback', async () => {

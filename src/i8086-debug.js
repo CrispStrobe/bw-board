@@ -1419,6 +1419,7 @@ export function createI8086DebugTarget(adapter, opts = {}) {
                 // checks machine IRQ and chip-event boundaries; a refused block
                 // falls through to the ordinary single-step path below.
                 if (cpuId === 'i80386' && adapter?.nativeDispatcher &&
+                    cpu.segmentCaches[1]?.default32 &&
                     typeof adapter.runNativeBlocks === 'function' &&
                     typeof adapter.step !== 'function' && !breakpoints.size &&
                     !pendingStep && !writeWatches.size && !portWatches.size &&
@@ -1430,7 +1431,11 @@ export function createI8086DebugTarget(adapter, opts = {}) {
                         Math.ceil(remaining / machine.functionalInstructionCycles)));
                     const before = machine.cycles;
                     adapter.runNativeBlocks(budget);
-                    if (machine.cycles !== before) continue;
+                    if (machine.cycles !== before) {
+                        leavePc = null;
+                        noProgressRun = 0;
+                        continue;
+                    }
                 }
                 // The overwhelmingly common run has no code breakpoint, and
                 // constructing a Map iterator per instruction for an empty Map
