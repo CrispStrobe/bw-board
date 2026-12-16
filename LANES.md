@@ -1,3 +1,12 @@
+## Standalone 386 local launcher — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `cb7880e`. Scope: ship a dependency-free loopback
+launcher in the standalone PC package. Serve the reviewed browser
+assets with their media types, and verify packaged startup, Worker
+execution and shutdown. Own package metadata/staging, launcher,
+operator notes and tests. Brickwright assets, emulation and media
+handling stay in their existing lanes.
+
 ## Standalone 386 boot priority — DONE, 2026-12-16
 
 Owner: Codex. Base: `91e14dc`. Scope: choose floppy-first or
