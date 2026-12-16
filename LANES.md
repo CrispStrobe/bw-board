@@ -1,8 +1,10 @@
-## Portable 386 interpreter transaction storage — ACTIVE, 2026-12-16
+## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `726187f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-interpreter.DvnP7B/board`.
-Scope: storage for ordinary 386 instruction rollback, fault and reentry
-qualification, portable package version and measured operator notes.
+Scope: bounded code-fetch optimization in the functional 386 CPU and AT
+machine, relevant bus qualification, package version and operator notes.
+The rollback storage experiment regressed a 16-bit register loop and was
+discarded.
 
 ## Portable 386 execution counters — DONE, 2026-12-16
 
