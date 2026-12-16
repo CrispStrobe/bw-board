@@ -38,7 +38,9 @@ button:not(:disabled) { cursor: pointer; }
 #serial { max-height: 12rem; overflow: auto; white-space: pre-wrap; background: #152534; color: #e6edf6; padding: .75rem; }
 #serial-form { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 
-#typing-panel { margin-top: .5rem; }
+#typing-panel, #floppy-panel { margin-top: .5rem; }
+.floppy-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
+#floppy-hint { margin: .35rem 0; font-size: .85rem; }
 #typing-controls { padding: .5rem 0 0; border: 0; margin: 0; min-width: 0; }
 .typing-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 #typing-input { box-sizing: border-box; }

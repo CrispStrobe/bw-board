@@ -134,6 +134,39 @@ final class Probe: NSObject, WKNavigationDelegate {
         const output = new Uint8Array(await captured.arrayBuffer());
         assert(output.length === floppy.length && output.every((byte, i) => byte === floppy[i]),
             'downloaded floppy bytes match');
+        assert(get('mount-floppy').disabled, 'mount needs a selected image');
+        const selectSwap = (name, bytes) => {
+            const files = new DataTransfer();
+            files.items.add(new File([bytes], name + '.img'));
+            get('swap-floppy-file').files = files.files;
+            get('swap-floppy-file').dispatchEvent(new Event('change'));
+        };
+        get('floppy-panel').open = true;
+        const previousSerial = serialText();
+        const previousTerminated = terminated;
+        selectSwap('invalid', Uint8Array.of(0));
+        get('mount-floppy').click();
+        await wait(() => get('error').textContent.includes('floppy image must be') &&
+            !get('run').disabled, 'bad image leaves guest paused and retry available');
+        assert(get('swap-floppy-file').files.length === 1, 'refusal keeps the chosen file');
+        const replacement = new Uint8Array(1474560).fill(0x42);
+        selectSwap('replacement', replacement);
+        get('mount-floppy').click();
+        await wait(() => get('floppy-status').textContent.includes('replacement.img') &&
+            !get('run').disabled, 'mount keeps a previously paused guest paused');
+        assert(terminated === previousTerminated && serialText() === previousSerial, 'mount preserves the current guest');
+        download = undefined;
+        get('save').click();
+        await wait(() => download, 'replacement floppy download');
+        const replacementCopy = new Uint8Array(await captured.arrayBuffer());
+        assert(replacementCopy.length === replacement.length &&
+            replacementCopy.every(byte => byte === 0x42), 'Save floppy now reads the replacement image');
+        get('run').click();
+        await wait(() => !get('pause').disabled, 'resume before changing the disk again');
+        selectSwap('original', floppy);
+        get('mount-floppy').click();
+        await wait(() => get('floppy-status').textContent.includes('original.img') &&
+            !get('pause').disabled, 'mount resumes a previously running guest');
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');
         bios.set([
             0xfa, 0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.

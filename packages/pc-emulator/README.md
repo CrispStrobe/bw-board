@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.10.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.11.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -39,7 +39,12 @@ the file size. Custom-layout downloads include the layout in the filename
 so you can enter it again on reopen. In the VGA profile the **Boot order**
 selector lets the BIOS try the hard disk before the floppy while both are mounted. **Shift+Esc** releases keyboard focus. **Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
-does the same for the ATA master. After a busy-drive refusal, resume to let
+does the same for the ATA master. Open **Change floppy**, choose an image and select
+**Mount in A:** to change disks without rebooting. Save the current floppy
+first if you need to keep its writes. The player pauses for the swap and
+restores the previous run state. The guest sees a disk-change signal, and
+its next reset uses the newly mounted disk. The boot form still uses the
+files selected there. After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial
 panel shows recent COM1 output. Enter an ASCII line and select **Send

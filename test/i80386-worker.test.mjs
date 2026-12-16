@@ -108,6 +108,73 @@ test('worker loads BIOS and floppy media, receives keyboard input and publishes 
     }, {worker: createNodeI80386Worker()}), /floppy image must be/);
 });
 
+test('worker replaces only idle floppy media and signals the live guest', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    const waitForKey = code => [0xe4, 0x60, 0x3c, code, 0x75, 0xfa];
+    const sendFdc = byte => [0xb0, byte, 0xee];
+    bios.set([
+        0xfa, 0xba, 0xf2, 0x03, ...sendFdc(0x1c), // Enable controller and the A: motor.
+        0xba, 0xf5, 0x03, ...sendFdc(0x03), // Begin SPECIFY and leave its FIFO incomplete.
+        ...waitForKey(0x30),
+        ...sendFdc(0xdf), ...sendFdc(0x03),
+        ...sendFdc(0x0f), ...sendFdc(0x00), ...sendFdc(0x01), // Seek one track to clear DISK CHANGE.
+        ...waitForKey(0x2e),
+        0xb9, 0x05, 0x00, // Sense the four reset interrupts and the seek completion.
+        ...sendFdc(0x08), 0xec, 0xec, 0xe2, 0xf9,
+        0xba, 0xf7, 0x03, 0xec, 0xa2, 0x00, 0x05, // Store DIR before change.
+        ...waitForKey(0x20),
+        0xec, 0xa2, 0x01, 0x05, // Store DIR after change.
+        0xba, 0xf5, 0x03,
+        ...[0x46, 0, 1, 0, 1, 2, 1, 0x1b, 0xff].flatMap(sendFdc), // Read track 1, sector 1 using PIO.
+        0xec, 0xa2, 0x02, 0x05, // Store the first byte and leave the transfer active.
+        ...waitForKey(0x12),
+        0xb9, 0xff, 0x01, 0xec, 0xe2, 0xfd, // Drain the rest of the sector.
+        0xb9, 0x07, 0x00, 0xec, 0xe2, 0xfd, 0xf4 // Drain the result FIFO.
+    ], 0x100);
+    const floppy = new Uint8Array(368640).fill(0x55);
+    const next = new Uint8Array(1474560).fill(0x42);
+    const pc = await createI80386Worker({media: {bios, floppy}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+
+    await pc.resume();
+    await assert.rejects(pc.replaceFloppy(next), /Pause the guest/);
+    await pc.advance(1000000, {video: false});
+    await pc.pause();
+    await assert.rejects(pc.replaceFloppy(next), /drive is busy/);
+    await pc.resume();
+    assert.equal(await pc.keyIn(0x30), true);
+    await pc.advance(1000000, {video: false});
+    await pc.pause();
+    await assert.rejects(pc.replaceFloppy(next), /drive is busy/, 'await the seek result');
+    await pc.resume();
+    assert.equal(await pc.keyIn(0x2e), true);
+    await pc.advance(1000000, {video: false});
+    const before = await pc.pause();
+    assert.deepEqual([...await pc.readMemory(0x500, 2)], [0x7f, 0]);
+    await assert.rejects(pc.replaceFloppy([0]), /Uint8Array/);
+    await assert.rejects(pc.replaceFloppy(Uint8Array.of(0)), /floppy image must be/);
+    assert.deepEqual(await pc.captureFloppy(), floppy);
+
+    await pc.replaceFloppy(next);
+    assert.deepEqual((await pc.snapshot()).registers, before.registers);
+    assert.deepEqual(await pc.captureFloppy(), next);
+    assert.equal(next.byteLength, 1474560, 'replacement keeps ownership of the supplied buffer');
+    await pc.resume();
+    assert.equal(await pc.keyIn(0x20), true);
+    await pc.advance(1000000, {video: false});
+    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x7f, 0xff, 0x42]);
+    await pc.pause();
+    await assert.rejects(pc.replaceFloppy(floppy), /drive is busy/, 'await the outstanding sector read');
+    await pc.resume();
+    assert.equal(await pc.keyIn(0x12), true);
+    const drained = await pc.advance(10000000, {video: false});
+    assert.equal(drained.registers.halted, true, 'guest finished draining the sector and result');
+    await pc.pause();
+    await pc.reset();
+    assert.deepEqual(await pc.captureFloppy(), next);
+});
+
 test('worker validates a batch before injecting and returns the accepted keyboard prefix', async t => {
     const bios = new Uint8Array(0x10000);
     bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);

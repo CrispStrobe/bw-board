@@ -12,6 +12,7 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
+const swapFloppyFile = element('swap-floppy-file');
 const typingInput = element('typing-input');
 typingInput.maxLength = maxPcTextLength;
 const decoder = new TextDecoder('windows-1252');
@@ -35,6 +36,9 @@ function controls() {
     element('run').disabled = busy || running;
     element('pause').disabled = busy || !running;
     element('reset').disabled = busy;
+    element('floppy-panel').hidden = !owner?.session;
+    swapFloppyFile.disabled = busy;
+    element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
     element('save').disabled = busy || !owner?.floppy;
     element('save-hdd').disabled = busy || !owner?.hdd;
     serialPanel.hidden = !owner?.session;
@@ -119,10 +123,20 @@ function schedule(active) {
 function close() {
     const previous = owner;
     owner = undefined;
+    swapFloppyFile.value = '';
+    element('floppy-status').textContent = '';
+    element('floppy-panel').open = false;
     if (!previous) return;
     if (previous.raf !== null) cancelAnimationFrame(previous.raf);
     previous.controller.abort();
     previous.session?.close();
+}
+
+async function readImage(file, maximum) {
+    if (!file.size || file.size > maximum) {
+        throw new Error(`${file.name} must be a non-empty image of at most ${maximum} bytes`);
+    }
+    return new Uint8Array(await file.arrayBuffer());
 }
 
 async function readMedia() {
@@ -131,10 +145,7 @@ async function readMedia() {
         const input = form.elements.namedItem(slot);
         const file = input.disabled ? undefined : input.files[0];
         if (!file) continue;
-        if (!file.size || file.size > maximum) {
-            throw new Error(`${file.name} must be a non-empty image of at most ${maximum} bytes`);
-        }
-        media[slot] = new Uint8Array(await file.arrayBuffer());
+        media[slot] = await readImage(file, maximum);
     }
     if (!media.bios) throw new Error('Choose a BIOS ROM to boot');
     return media;
@@ -262,6 +273,29 @@ async function saveDisk(active, capture, filename) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+swapFloppyFile.addEventListener('change', controls);
+action('mount-floppy', async active => {
+    const file = swapFloppyFile.files[0];
+    if (!file) return;
+    const bytes = await readImage(file, mediaLimits.floppy);
+    if (owner !== active) return;
+    const {session} = active;
+    const wasRunning = session.state().intent === 'running';
+    releaseAll(active);
+    active.pointer.release(true);
+    await session.pause();
+    try {
+        if (owner !== active) return;
+        await session.replaceFloppy(bytes);
+        if (owner !== active) return;
+        active.floppy = true;
+        element('floppy-status').textContent = `Mounted ${file.name}`;
+        swapFloppyFile.value = '';
+    } finally {
+        if (owner === active && wasRunning) await session.resume();
+    }
+});
 
 action('save', active => saveDisk(active, session => session.captureFloppy(), '386-floppy.img'));
 action('save-hdd', active => saveDisk(active, async session => {

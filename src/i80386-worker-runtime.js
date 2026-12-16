@@ -109,6 +109,11 @@ export function attachI80386Worker(port) {
             return deliverInput(args);
         case 'snapshotAtaMaster':
             return target.snapshotAtaMaster();
+        case 'replaceFloppy':
+            if (target.state() !== 'halted') throw new Error('Pause the guest before changing the floppy');
+            if (!(args?.bytes instanceof Uint8Array)) throw new TypeError('Floppy replacement requires Uint8Array bytes');
+            adapter.replaceFloppy(args.bytes);
+            return;
         case 'captureFloppy':
             return adapter.captureFloppy();
         case 'stepInstruction': {

@@ -73,6 +73,8 @@ export interface PcWorker {
     readMemory(address: number, length: number): Promise<Uint8Array | Unsupported>;
     /** Requires an idle ATA drive, a paused guest, and WebCrypto. */
     snapshotAtaMaster(): Promise<PcAtaSnapshot>;
+    /** Mount in drive A: while the guest is paused and the floppy controller is idle. */
+    replaceFloppy(bytes: Uint8Array): Promise<void>;
     captureFloppy(): Promise<Uint8Array>;
     setBreakpoint(spec: {kind: 'code'; addr: number} | {kind: 'write'; addr: number; len?: number}):
         Promise<number | Unsupported>;

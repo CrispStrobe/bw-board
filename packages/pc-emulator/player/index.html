@@ -52,6 +52,15 @@
         <p id="keyboard-hint">Focus the screen to type. Shift+Esc releases the keyboard.
           <span id="mouse-hint" hidden>Move or click over the screen to use the guest mouse.</span>
         </p>
+        <details id="floppy-panel" hidden>
+          <summary>Change floppy</summary>
+          <div class="floppy-row">
+            <label>Floppy image <input id="swap-floppy-file" type="file" aria-describedby="floppy-hint"></label>
+            <button id="mount-floppy" disabled>Mount in A:</button>
+            <span id="floppy-status" role="status"></span>
+          </div>
+          <p id="floppy-hint">Use Save floppy first to keep changes to the current disk.</p>
+        </details>
         <details id="typing-panel" hidden>
           <summary>Type into guest</summary>
           <form id="typing-form">
