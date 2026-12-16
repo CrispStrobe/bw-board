@@ -1398,7 +1398,7 @@ export class I80386DXBootCPU {
                 cx === 0 && bottom >= TEXT_ROWS - 1 && right >= TEXT_COLUMNS - 1;
             const readCursor = functionNumber === 0x03 && (bx >>> 8) === 0;
             const readCell = functionNumber === 0x08 && (bx >>> 8) === 0;
-            const writeCell = functionNumber === 0x09 && (bx >>> 8) === 0;
+            const writeCell = (functionNumber === 0x09 || functionNumber === 0x0a) && (bx >>> 8) === 0;
             const defaultFont = ax === 0x1104 && (bx & 0xff) === 0;
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
                 cursor || readCursor || clear || scrollPage || readCell || writeCell || defaultFont);

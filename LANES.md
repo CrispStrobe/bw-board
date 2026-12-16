@@ -1,3 +1,10 @@
+## Wired 386DX BIOS text colors — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9ffe0339`. Branch: `fix/wired-386dx-bios-text-colors`.
+Scope: INT 10h character-only writes and matching COM1 erase colors.
+Guest tests cover mixed attributes, cursor preservation, UTF-8 output,
+and page and rectangular erases on the wired solvers.
+
 ## Wired 386DX CP437 console — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `eb06c7b9`. Branch: `fix/wired-386dx-cp437-console`.

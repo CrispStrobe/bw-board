@@ -1620,9 +1620,13 @@ updates the position for carriage returns, line feeds, backspaces
 and column wrap. AH=09h writes attributed cells on page zero and
 renders the CP437 display character set in UTF-8 over COM1. Character
 bytes in video memory remain CP437. The ROM emits ANSI colors for the
-text attribute and restores the terminal cursor after painting. The
-teletype also renders CP437 glyph bytes from 7Fh through FFh and
-passes through its terminal control bytes.
+text attribute and restores the terminal cursor after painting.
+AH=0Ah replaces characters on page zero while preserving each
+cell's attribute and the cursor. The ROM groups adjacent cells
+with the same attribute into one ANSI color run. The teletype also
+renders CP437 glyph bytes from 7Fh through FFh and passes through
+its terminal control bytes.
+[BIOS character-only write](https://fd.lod.bz/rbil/interrup/video/100a.html).
 [BIOS cursor query](https://fd.lod.bz/rbil/interrup/video/1003.html).
 [BIOS attributed character write](https://fd.lod.bz/rbil/interrup/video/1009.html).
 [CP437 character mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT).
@@ -1723,6 +1727,12 @@ The serial BIOS handles nonzero INT 10h AH=06h counts for the full
 from the source rows, fills the exposed rows with spaces using BH,
 and preserves the cursor. Counts above 25 clear the page. COM1 emits
 the corresponding scroll-up sequence using the requested color.
+With a zero scroll count, the BIOS clears the selected rectangle
+or page using BH. The terminal mirror selects the fill color
+before erasing and restores the caller's cursor and rendition
+afterward. The mirror uses the terminal's background-color erase
+behavior.
+[Background-color erase](https://invisible-island.net/xterm/xterm.faq.html).
 [BIOS scroll-up service](https://fd.lod.bz/rbil/interrup/video/1006.html).
 [Terminal scroll-up control](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
 

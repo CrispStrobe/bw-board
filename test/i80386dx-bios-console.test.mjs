@@ -123,12 +123,13 @@ for (const backend of ['reference', 'compiled']) {
     });
 }
 
-for (const [name, com1, ax] of [
+for (const [name, com1, ax, bx = '0'] of [
     ['COM1 is absent', false, '0e41h'],
-    ['the guest requests another video function', true, '0a41h']
+    ['the guest requests an unsupported video function', true, '0b41h'],
+    ['a character-only write selects another page', true, '0a41h', '0100h']
 ]) {
     test(`compiled: INT 10h is refused when ${name}`, () => {
-        const {board} = boot('compiled', `mov ax,${ax}\nint 10h\nhlt`, {com1});
+        const {board} = boot('compiled', `mov bx,${bx}\nmov ax,${ax}\nint 10h\nhlt`, {com1});
         assert.throws(() => board.runPhases(14000), /UNSUPPORTED_BOOT_OPCODE: INT 10h/);
         const result = board.snapshot();
         assert.equal(result.cpu.status, 'faulted');
@@ -318,6 +319,8 @@ for (const backend of ['reference', 'compiled']) {
         const result = board.runPhases(24000);
         assert.equal(result.cpu.status, 'halted');
         assert.equal(result.postByte, 0x5c);
+        assert.match(Buffer.from(board.drainSerial()).toString('utf8'),
+            /\x1b7\x1b\[0;97;42m\x1b\[02;03H\x1b\[02X\x1b8$/);
     });
 
     test(`${backend}: the serial screen retains its shape and scrolls the text aperture at the bottom row`, () => {
@@ -536,5 +539,61 @@ for (const backend of ['reference', 'compiled']) {
         assert.deepEqual(firstCells, [0x1b, 7, 0x82, 7, 0x7f, 7]);
         assert.deepEqual(Buffer.from(board.drainSerial()),
             Buffer.from('\x1b7\x1b[0;37;40m←\x1b8\x1b[01;02Hé⌂\r\n'));
+    });
+}
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: character-only BIOS writes retain mixed cell attributes and the cursor`, () => {
+        const {board} = boot(backend, `
+            mov ax,0b800h
+            mov es,ax
+            xor di,di
+            mov ax,1e2eh
+            mov es:[di],ax
+            inc di
+            inc di
+            mov ax,2f58h
+            mov es:[di],ax
+            inc di
+            inc di
+            mov es:[di],ax
+
+            mov bx,00ffh
+            mov cx,3
+            mov ax,0a82h
+            stc
+            int 10h
+            jnc failed
+            cmp ax,0a82h
+            jne failed
+            cmp bx,00ffh
+            jne failed
+            cmp cx,3
+            jne failed
+            cmp di,4
+            jne failed
+            xor cx,cx
+            mov ax,0a41h
+            int 10h
+            mov ax,0300h
+            int 10h
+            cmp dx,0
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x5a);
+        const lanes = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+        const firstCells = Array.from({length: 6}, (_, i) => lanes[i & 3][(0x8000 + i) >>> 2]);
+        assert.deepEqual(firstCells, [0x82, 0x1e, 0x82, 0x2f, 0x82, 0x2f]);
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'),
+            '\x1b7\x1b[0;93;44mé\x1b[0;97;42méé\x1b8');
     });
 }

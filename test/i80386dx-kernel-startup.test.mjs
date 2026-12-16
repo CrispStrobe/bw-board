@@ -233,7 +233,7 @@ for (const netBackend of ['reference', 'compiled']) {
             mov ax,0140h
             mov ss,ax
             mov sp,0705h
-            mov bx,0700h
+            mov bx,1700h
             xor cx,cx
             mov dx,18ffh
             mov ax,0600h
@@ -284,8 +284,10 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual([...readRAM(board, 0x44a, 2)], [80, 0]);
         assert.deepEqual([...readRAM(board, 0x484, 1)], [24]);
         assert.equal(Buffer.from(board.drainSerial()).toString(),
-            '\x1b[2J\x1b[15;04H\x1b7\x1b[05;02H\x1b[11X\x1b[06;02H\x1b[11X\x1b8' +
-            '\x1b7\x1b[24;02H\x1b[79X\x1b[25;02H\x1b[79X\x1b8X');
+            '\x1b7\x1b[0;37;44m\x1b[2J\x1b8\x1b[15;04H' +
+            '\x1b7\x1b[0;30;40m\x1b[05;02H\x1b[11X\x1b[06;02H\x1b[11X\x1b8' +
+            '\x1b7\x1b[0;30;40m\x1b[24;02H\x1b[79X\x1b[25;02H\x1b[79X\x1b8X');
+        assert.equal(board.inspectMemory('text1').bytes[0x8000 >>> 2], 0x17);
     });
 
     test(`${netBackend}: guest INT 29h nests BIOS teletype and guest INT 21h reaches its installed handler`, () => {

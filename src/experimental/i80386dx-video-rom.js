@@ -67,7 +67,10 @@ export function assembleWiredVideo(com1Base) {
         jmp read_mode
     check_cell_write:
         cmp ah,9
+        je cell_write
+        cmp ah,0ah
         jne window_control
+    cell_write:
         jmp write_cells
 
     window_control:
@@ -92,11 +95,7 @@ export function assembleWiredVideo(com1Base) {
     scroll_count_ready:
         call scroll_text_page
         mov dl,al
-        call save_terminal
-        push bx
-        mov bl,bh
-        call text_attributes
-        pop bx
+        call save_fill_attributes
         call csi
         mov al,dl
         call decimal
@@ -218,6 +217,8 @@ export function assembleWiredVideo(com1Base) {
         jbe cell_count_ready
         mov cx,dx
     cell_count_ready:
+        cmp ah,0ah
+        je write_characters
         push ax
         push cx
         mov ah,bl
@@ -240,6 +241,41 @@ export function assembleWiredVideo(com1Base) {
         pop ax
         pop cx
         jmp return_video
+
+    write_characters:
+        push ax
+        push bx
+        mov dh,al
+        call save_terminal
+        mov ax,es:[di]
+    character_attributes:
+        mov bl,ah
+        call text_attributes
+    next_character:
+        mov al,dh
+        mov es:[di],al
+        call write_glyph
+        inc di
+        inc di
+        dec cx
+        jz finish_characters
+        mov ax,es:[di]
+        cmp ah,bl
+        je next_character
+        jmp character_attributes
+    finish_characters:
+        call restore_terminal
+        pop bx
+        pop ax
+        jmp end_cells
+
+    save_fill_attributes:
+        call save_terminal
+        push bx
+        mov bl,bh
+        call text_attributes
+        pop bx
+        ret
 
     text_attributes:
         push cx
@@ -333,6 +369,7 @@ export function assembleWiredVideo(com1Base) {
         mov dl,${TEXT_COLUMNS - 1}
     window_clipped:
         call clear_text_window
+        call save_fill_attributes
         cmp cx,0
         jne clear_rows
         cmp dx,${((TEXT_ROWS - 1) << 8) | (TEXT_COLUMNS - 1)}
@@ -342,11 +379,9 @@ export function assembleWiredVideo(com1Base) {
         call serial_byte
         mov al,'J'
         call serial_byte
-        jmp done
+        jmp finish_clear
 
     clear_rows:
-        call save_terminal
-    next_row:
         call cursor
         call csi
         mov al,dl
@@ -358,7 +393,7 @@ export function assembleWiredVideo(com1Base) {
         cmp ch,dh
         je finish_clear
         inc ch
-        jmp next_row
+        jmp clear_rows
 
     finish_clear:
         call restore_terminal
