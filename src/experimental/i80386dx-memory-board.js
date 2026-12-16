@@ -531,32 +531,44 @@ function memoryDecoder(romLowAlias, sramBytes, ramChips, textMemory) {
     const ramSelects = Array.from({length: ramChips}, (_, chip) => ramSelect(chip));
     const textSelects = textMemory ? ENABLE.map((_, lane) => textSelect(lane)) : [];
     const outputs = ['rom_cs_n', 'ram_oe_n', 'ram_selected', 'post_selected', ...ramSelects, ...textSelects];
+    function decode(word, mode, writeLevel, readLane) {
+        const address = word === null ? -1 : word * 4;
+        const memory = mode === 1;
+        const write = writeLevel === 1;
+        const ram = memory && address >= 0 && address < sramBytes;
+        const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_BYTES;
+        const ramBank = address >>> 17;
+        const rom = memory && !write && (address >= 0xffff0000 ||
+            (romLowAlias && address >= 0xf0000 && address < 0x100000));
+        const post = address === 0x80 && mode === 0 && write &&
+            readLane(0) === 0 && readLane(1) === 1 && readLane(2) === 1 && readLane(3) === 1;
+        const levels = {
+            rom_cs_n: Number(!rom),
+            ram_oe_n: Number(!(ram || text) || write),
+            ram_selected: Number(ram || text),
+            post_selected: Number(post)
+        };
+        for (let chip = 0; chip < ramSelects.length; chip++) {
+            levels[ramSelects[chip]] = Number(!ram || (chip >>> 2) !== ramBank || (write && readLane(chip & 3) !== 0));
+        }
+        for (let lane = 0; lane < textSelects.length; lane++) {
+            levels[textSelects[lane]] = Number(!text || (write && readLane(lane) !== 0));
+        }
+        return levels;
+    }
+
     return {
         id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
         evaluate(read) {
-            const word = readBits(ADDRESS, read);
-            const address = word === null ? -1 : word * 4;
-            const memory = read('m_io') === 1;
-            const write = read('w_r') === 1;
-            const ram = memory && address >= 0 && address < sramBytes;
-            const text = textMemory && memory && address >= WIRED_TEXT_BASE && address < WIRED_TEXT_BASE + WIRED_TEXT_BYTES;
-            const ramBank = address >>> 17;
-            const rom = memory && !write && (address >= 0xffff0000 ||
-                (romLowAlias && address >= 0xf0000 && address < 0x100000));
-            const post = address === 0x80 && read('m_io') === 0 && write &&
-                read('be0_n') === 0 && ENABLE.slice(1).every(pin => read(pin) === 1);
-            return {
-                rom_cs_n: Number(!rom),
-                ram_oe_n: Number(!(ram || text) || write),
-                ram_selected: Number(ram || text),
-                post_selected: Number(post),
-                ...Object.fromEntries(ramSelects.map((select, chip) => [
-                    select, Number(!ram || (chip >>> 2) !== ramBank || (write && read(ENABLE[chip & 3]) !== 0))
-                ])),
-                ...Object.fromEntries(textSelects.map((select, lane) => [
-                    select, Number(!text || (write && read(ENABLE[lane]) !== 0))
-                ]))
-            };
+            return decode(readBits(ADDRESS, read), read('m_io'), read('w_r'), lane => read(ENABLE[lane]));
+        },
+        compileEvaluate({pin, vector}) {
+            const address = vector(ADDRESS);
+            const mode = pin('m_io');
+            const write = pin('w_r');
+            const lanePins = ENABLE.map(pin);
+            const readLane = lane => lanePins[lane]();
+            return () => decode(address(), mode(), write(), readLane);
         }
     };
 }
@@ -819,10 +831,18 @@ export function createI80386DXMemoryBoard({
             }
         }
     }
-    const circuit = new Circuit({enabled, parts, wires: editedWires});
+    const circuit = new Circuit({enabled, parts, wires: editedWires, compileEvaluators: compiled});
     for (const device of byteDevices) {
         const {id} = device;
         device.readPin = compiled ? circuit.bind(id).read : pin => circuit.read(id, pin);
+    }
+    for (const stream of streams.values()) {
+        const {controller: id, part, ack, tc} = stream;
+        const drive = compiled ? circuit.bind(id).vectorDriver([ack, tc]) : null;
+        const read = compiled ? circuit.bind(part).read : pin => circuit.read(part, pin);
+        stream.driveHandshake = drive ? (ackLevel, tcLevel) => drive(ackLevel | (tcLevel << 1)) :
+            (ackLevel, tcLevel) => circuit.drive(id, {[ack]: ackLevel, [tc]: tcLevel});
+        stream.sampleHandshake = () => ({[ack]: read(ack), [tc]: read(tc)});
     }
     const chips = [...memories.values()];
     const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
@@ -833,7 +853,12 @@ export function createI80386DXMemoryBoard({
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
     const readControl = compiled ? circuit.bind('control').require : pin => circuit.require('control', pin);
-    const readDMA = compiled && dma ? circuit.bind('dma').require : pin => circuit.require('dma', pin);
+    const dmaBinding = compiled && dma ? circuit.bind('dma') : null;
+    const driveDMAAddress = dmaBinding?.vectorDriver(ADDRESS);
+    const driveDMAData = dmaBinding?.vectorDriver(DATA);
+    const dmaControlPins = dmaBinding ? dmaPins.filter(pin => !ADDRESS.includes(pin) && !DATA.includes(pin)) : [];
+    const releaseDMAControls = Object.fromEntries(dmaControlPins.map(pin => [pin, 'Z']));
+    const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
     const bindOutput = (part, pin) => compiled ? circuit.bind(part).vectorDriver([pin]) :
         value => circuit.drive(part, {[pin]: value});
     const driveReady = bindOutput('control', 'ready_n');
@@ -901,25 +926,34 @@ export function createI80386DXMemoryBoard({
             const value = (dmaJob.value >>> (8 * dmaJob.completed)) % 2 ** (8 * width);
             dmaBus.submit({kind: dmaJob.kind, address, width, value});
         }
-        const {hlda: _unused, ...signals} = dmaBus.beginPhase(readDMA);
-        circuit.drive('dma', isaDMA ? {...signals, ...RELEASED_DATA} : signals);
+        let pins;
+        if (dmaBinding) {
+            const {address, data, controls} = dmaBus.beginPhase(readDMA, true);
+            const {hlda: _unused, ...levels} = controls;
+            driveDMAAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+            driveDMAData(isaDMA ? 0 : data ?? 0, isaDMA || data === null ? 0xffffffff : 0);
+            dmaBinding.drive(levels);
+            // ISA peripherals drive the write lanes under their own DACK#.
+            if (isaDMA && !streams.get(dmaJob.channel).model.floppy && data !== null) pins = bitDrives(DATA, data);
+            else pins = RELEASED_DATA;
+        } else {
+            const {hlda: _unused, ...levels} = dmaBus.beginPhase(readDMA);
+            circuit.drive('dma', isaDMA ? {...levels, ...RELEASED_DATA} : levels);
+            pins = levels;
+        }
         releaseDMAPins = true;
         circuit.settle();
-        return signals;
+        return pins;
     }
 
     function driveISAHandshake(dmaDrive, acknowledge) {
         const selected = dmaDrive && busPhase ? streams.get(dmaJob.channel) : undefined;
         for (const stream of streams.values()) {
-            const {model, controller, ack, tc} = stream;
             const active = stream === selected;
-            circuit.drive(controller, {[ack]: Number(!active), [tc]: Number(active && acknowledge && model.terminalUnit)});
+            stream.driveHandshake(Number(!active), Number(active && acknowledge && stream.model.terminalUnit));
         }
         circuit.settle();
-        for (const stream of streams.values()) {
-            const {part, ack, tc} = stream;
-            stream.handshake = {[ack]: circuit.read(part, ack), [tc]: circuit.read(part, tc)};
-        }
+        for (const stream of streams.values()) stream.handshake = stream.sampleHandshake();
         if (!selected) return;
 
         const {part, controller, ack, handshake} = selected;
@@ -996,7 +1030,11 @@ export function createI80386DXMemoryBoard({
                 }
                 const primaryRequestsBus = !cascade ? dmaJob || burstChannel : (dmaJob?.channel ?? burstChannel) === 2;
                 if (releaseDMAPins) {
-                    circuit.drive('dma', idleDMA);
+                    if (dmaBinding) {
+                        driveDMAAddress(0, 0x3fffffff);
+                        driveDMAData(0, 0xffffffff);
+                        dmaBinding.drive(releaseDMAControls);
+                    } else circuit.drive('dma', idleDMA);
                     releaseDMAPins = false;
                 }
                 circuit.drive('dma', {hold_out: Number(holdLevel || Boolean(primaryRequestsBus))});

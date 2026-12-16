@@ -909,6 +909,11 @@ branch reached `12CE:0034` at phase 3,153,921. The floppy DMA had
 transferred 58,880 bytes. The last sample was inside the decompressor
 when the run was stopped under host contention.
 
+A later run from reset with scripted serial replies reached
+`1FE0:7DD0` at 524,288 phases and recorded 16,896 floppy DMA bytes.
+It was stopped during the loader under host contention. The language
+menu and installer confirmation still need a full run from reset.
+
 ## Kernel startup in high conventional memory
 
 FreeDOS 1.4 reports progress through BIOS teletype calls as it starts
@@ -1411,6 +1416,19 @@ change and after reset. Static inputs retain their driven levels
 between resets on both solvers. Three paired runs of 80,000 phases
 from the original floppy matched the board snapshot, conventional
 SRAM bytes and serial output on each pair.
+
+The compiled decoder binds its address vector and byte-enable pins to
+the edited netlist. The DMA master also drives prebound address, data,
+DACK# and terminal-count pins. Both paths still sample the settled
+peripheral pins, including disconnected DACK# and SRAM address wires.
+A missing decoder address still prevents the reset-ROM fetch on both
+solvers.
+
+Three paired runs from reset used the original FreeDOS 1.4 boot floppy,
+640 KiB of SRAM, the PGA model and 32,000 phases. Median host CPU time
+was 7.65 s on `78c6724c` and 6.49 s with the packed DMA and
+decoder changes. Each pair produced identical reports after excluding
+timing, including 1,319 floppy DMA bytes.
 
 Larger batches can run until the next
 observable READY#, interrupt, DMA, or debugger boundary. The

@@ -59,8 +59,8 @@ export class CompiledDigitalCircuit {
                     if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
                     const nets=Uint32Array.from(pins,pin=>this.#lookup(id,pin).net);
                     return ()=>{let value=0;for(let i=0;i<nets.length;i++){
-                        const bit=this.#levels[nets[i]];if(bit>1)return null;value+=bit*2**i;
-                    }return value;};
+                        const bit=this.#levels[nets[i]];if(bit>1)return null;value|=bit<<i;
+                    }return value>>>0;};
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
@@ -75,7 +75,8 @@ export class CompiledDigitalCircuit {
 
     root(key) {const root=this.parent.get(key);if(root===undefined)throw new Error(`unknown terminal ${key}`);return root;}
     #lookup(part,pin) {
-        const info=this.#bindings.get(part)?.get(String(pin).toLowerCase());
+        const bindings=this.#bindings.get(part);
+        const info=bindings?.get(pin)??bindings?.get(String(pin).toLowerCase());
         if(!info)throw new Error(`unknown terminal ${keyOf(part,pin)}`);return info;
     }
     #apply(driver,value) {
@@ -207,7 +208,11 @@ export class CompiledDigitalCircuit {
     bind(part) {
         if(this.#bound.has(part))return this.#bound.get(part);
         const bindings=this.#bindings.get(part);if(!bindings)throw new Error(`unknown part ${part}`);
-        const lookup=pin=>{const info=bindings.get(String(pin).toLowerCase());if(!info)throw new Error(`unknown terminal ${keyOf(part,pin)}`);return info;};
+        const lookup=pin=>{
+            const info=bindings.get(pin)??bindings.get(String(pin).toLowerCase());
+            if(!info)throw new Error(`unknown terminal ${keyOf(part,pin)}`);
+            return info;
+        };
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
             vectorDriver:pins=>{

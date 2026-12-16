@@ -1165,6 +1165,20 @@ test('both net solvers produce identical phase receipts, SRAM writes and POST ou
     assert.deepEqual(f.writesByLane(), [0, 0, 0, 0]);
 });
 
+test('a floating decoder address prevents reset-ROM fetch on both net solvers', () => {
+    const execute = netBackend => {
+        const board = createI80386DXMemoryBoard({
+            enabled: true, netBackend,
+            editWires: wires => wires.filter(wire => !(wire.to === 'decode' && wire.toTerminal === 'a31'))
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(64), {code: 'FLOATING'});
+        assert.equal(board.snapshot().cpu.retired, 0);
+        return board.snapshot().fault;
+    };
+    assert.deepEqual(execute('compiled'), execute('reference'));
+});
+
 test('a bounded board run resumes at the same phase and returns defensive chip snapshots', () => {
     const board = createI80386DXMemoryBoard({enabled: true});
     board.stepPhase({reset: true});

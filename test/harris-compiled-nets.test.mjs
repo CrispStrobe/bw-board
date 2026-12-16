@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DigitalCircuit} from '../src/experimental/digital-circuit.js';
+import {DigitalCircuit,readBits} from '../src/experimental/digital-circuit.js';
 import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circuit.js';
 import {createHarrisMemoryBoard} from '../src/experimental/harris-80c286-memory-board.js';
 import {registerBusMemory} from '../src/devices/bus-memory.js';
@@ -50,6 +50,35 @@ test('compiled batches remain atomic with case aliases and bound readers use set
     assert.equal(fast.settle(),0);assert.deepEqual(fast.snapshot,ref.snapshot);
     assert.throws(()=>bound.read('missing'),/unknown terminal/);
 });
+test('compiled vector readers preserve bit 31 and reject nonbinary inputs', () => {
+    const pins = Array.from({length: 32}, (_, bit) => `a${bit}`);
+    const value = read => ({ready: Number(read() === 0x80000001)});
+    const options = {
+        enabled: true,
+        parts: [
+            {id: 'source', pins, outputs: pins},
+            {
+                id: 'target', pins: [...pins, 'ready'], outputs: ['ready'],
+                evaluate: read => value(() => readBits(pins, read)),
+                compileEvaluate: ({vector}) => {
+                    const read = vector(pins);
+                    return () => value(read);
+                }
+            }
+        ],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'target', toTerminal: pin}))
+    };
+    const reference = new DigitalCircuit(options);
+    const compiled = new CompiledDigitalCircuit({...options, compileEvaluators: true});
+    for (const level of [1, 'X', 'Z', 0, 1]) {
+        for (const circuit of [reference, compiled]) {
+            circuit.drive('source', Object.fromEntries(pins.map((pin, bit) => [pin, bit === 31 ? level : Number(bit === 0)])));
+            circuit.settle();
+            assert.equal(circuit.read('target', 'ready'), Number(level === 1));
+        }
+    }
+});
+
 test('compiled nonconvergence preserves published state and permits recovery',()=>{
     const [ref,fast]=pair({maxDeltas:4,parts:[{id:'in',pins:['p'],outputs:['p']},
         {id:'gate',pins:['p','q'],outputs:['q'],evaluate:r=>({q:r('p')===1?(r('q')===1?0:1):0})}],wires:[wire('in','gate')]});

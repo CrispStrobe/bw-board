@@ -1,3 +1,12 @@
+## Wired 386DX reset boot phase cost — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `27f8fd68`. Branch: `feat/wired-386dx-freedos-menu-reset`.
+Scope: bind the compiled memory decoder and DMA signals to the wired nets.
+The 38 DMA and batch tests and two targeted decoder tests passed. The
+original FreeDOS 1.4 run from reset transferred 16,896 bytes at the
+524,288-phase checkpoint. The confirmation prompt remains unverified
+from reset.
+
 ## Wired 386DX FreeDOS confirmation — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `1daad34d`. Branch: `feat/wired-386dx-freedos-confirmation`.
