@@ -7,7 +7,9 @@ Verification: 118 focused PS/2, device, Worker, session and 386 checks
 plus 13 offline installed-package checks passed. The baseline regression
 clipped large motion. The targeted installed WebKit check received all
 three motion packets and preserved a retried click with a key between
-its edges. Hosted CI was skipped.
+its edges. The full windowless WebKit probe also passed after the
+resume check used a bounded trace of Worker requests and explicitly
+delivered the first resumed frame. Hosted CI was skipped.
 
 ## Standalone 386 pauses pending input frames — DONE, 2026-12-16
 

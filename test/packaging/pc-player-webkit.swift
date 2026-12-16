@@ -108,10 +108,12 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let keyBetweenClickEdges;
         let pacingFrames;
         let pacingSlices = [];
-        let inputTraffic;
+        let inputRequestCount = 0;
+        const inputTraffic = [];
         Worker.prototype.postMessage = function (message, ...rest) {
-            if (inputTraffic && ['mouse', 'serial', 'advance'].includes(message.command)) {
-                inputTraffic.push({command: message.command, args: message.args});
+            if (['mouse', 'serial', 'advance'].includes(message.command)) {
+                inputTraffic.push({number: ++inputRequestCount, command: message.command, args: message.args});
+                if (inputTraffic.length > 16) inputTraffic.shift();
             }
             if (pacingFrames && message.command === 'advance') {
                 pacingSlices.push(message.args.budgetNs);
@@ -482,24 +484,27 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await wait(() => get('status').textContent === 'Paused' && !get('run').disabled, 'pause with an older frame pending');
         get('serial-input').value = 'X';
         get('serial-send').click();
-        inputTraffic = [];
+        const pausedInputCount = inputRequestCount;
         const deliverPausedFrame = heldFrame;
         heldFrame = undefined;
         await deliverPausedFrame();
-        assert(inputTraffic.length === 0, 'a stale frame cannot send mouse or serial input while paused');
+        assert(inputRequestCount === pausedInputCount, 'a stale frame cannot send mouse or serial input while paused');
         assert(get('serial-status').textContent === 'Queued while paused', 'queued serial stays visible while paused');
         const pausedReleaseStart = serialText().length;
+        holdNextFrame = true;
         get('run').click();
-        await wait(() => inputTraffic.some(({command}) => command === 'advance'),
-            'resume dispatches its first display frame');
-        const commands = inputTraffic.slice(0, 3).map(({command}) => command).join(',');
+        await wait(() => heldFrame, 'resume schedules its first display frame');
+        const deliverResumedFrame = heldFrame;
+        heldFrame = undefined;
+        await deliverResumedFrame();
+        const resumedTraffic = inputTraffic.filter(({number}) => number > pausedInputCount);
+        const commands = resumedTraffic.slice(0, 3).map(({command}) => command).join(',');
         assert(commands === 'serial,mouse,advance',
-            'resume sends the saved input before the first guest slice: ' + commands);
-        assert(inputTraffic[0].args.byte === 0x58 && inputTraffic[1].args.buttons === 0,
+            'resume sends the saved input before the first guest slice (' + get('status').textContent + '): ' + commands);
+        assert(resumedTraffic[0].args.byte === 0x58 && resumedTraffic[1].args.buttons === 0,
             'the first frame sends the queued X byte and the mouse release');
         await wait(() => serialText().slice(pausedReleaseStart).includes(packet(8, 0, 0)),
             'the guest echoes the resumed mouse release');
-        inputTraffic = undefined;
         const largeMotionStart = serialText().length;
         pointer('pointermove', 12, 13, 0);
         pointer('pointermove', 612, -517, 0);
