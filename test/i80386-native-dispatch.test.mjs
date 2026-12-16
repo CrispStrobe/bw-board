@@ -5,6 +5,7 @@ import {ExperimentalI80386ATMachine,
 import {createI80386NativeDispatcher} from
   '../src/experimental/i80386-native-dispatch.js';
 
+import {decodeI80386NativeByteBlock} from '../src/experimental/i80386-native-byte-block.js';
 import {createI80386DebugTarget} from '../src/i80386-debug.js';
 import {createI80386Adapter} from '../src/i80386-adapter.js';
 
@@ -599,6 +600,82 @@ for (const moveToNativeRam of [false, true]) {
     assert.deepEqual(state(fast), state(slow));
   });
 }
+
+for (const [prefix, operand] of [
+  [[0xb9, 7, 0, 0, 0], [0x05, 0x00, 0x10, 0x12, 0x80]], // MOV ECX,7; MOV EAX,[absolute].
+  [[0xb9, 7, 0, 0, 0, 0x90], [0x06]], // MOV ECX,7; NOP; MOV EAX,[ESI].
+]) {
+  const prefixSteps = prefix.length === 5 ? 1 : 2;
+  test('a ' + prefixSteps + '-instruction prefix grows after its cold operand is read', async () => {
+    const fast = fixture(), slow = fixture();
+    const data = CODE + 0x1000;
+    for (const machine of [fast, slow]) {
+      const put = (address, bytes) =>
+        bytes.forEach((byte, i) => machine._write386(address + i, byte));
+      const code = [...prefix, 0x8b, ...operand, 0x83, 0xf8, 2, 0x75];
+      code.push(-(code.length + 1) & 255); // JNZ back to the full block head.
+      put(PHYSICAL, code);
+      put(0x4484, [7, 0x10, 0x12, 0]);
+      put(PHYSICAL + 0x1000, [1, 0, 0, 0]);
+      machine.cpu._translate(CODE);
+      machine.cpu.esi = data;
+    }
+    const dispatcher = await createI80386NativeDispatcher(fast);
+    const advance = (budget, expected) => {
+      assert.equal(dispatcher.run(budget), expected);
+      for (let i = 0; i < expected; i++) slow.step();
+      assert.deepEqual(state(fast), state(slow));
+    };
+    advance(6, prefixSteps);
+    advance(1, 1); // The interpreter populates the operand page.
+    advance(2, 2);
+    assert.equal(fast.cpu.eip, CODE);
+    const nativeBefore = dispatcher.stats.instructions;
+    advance(prefixSteps + 3, prefixSteps + 3);
+    assert.equal(dispatcher.stats.instructions - nativeBefore, prefixSteps + 3);
+    assert.equal(fast.cpu.eip, CODE);
+  });
+}
+
+test('growing a partial block at cache capacity keeps the unrelated entry', async () => {
+  const machine = fixture();
+  const data = CODE + 0x1000;
+  [7, 0x10, 0x12, 0].forEach((byte, i) => machine._write386(0x4484 + i, byte));
+  machine._write386(PHYSICAL + 0x1000, 1);
+  // MOV ECX,7; NOP; MOV EAX,[ESI]; CMP EAX,2; JNZ back.
+  [0xb9, 7, 0, 0, 0, 0x90, 0x8b, 0x06, 0x83, 0xf8, 2, 0x75, 0xf3]
+    .forEach((byte, i) => machine._write386(PHYSICAL + 0x100 + i, byte));
+  machine.cpu._translate(CODE);
+  machine.cpu.esi = data;
+  const dispatcher = await createI80386NativeDispatcher(machine, {maxCachedBlocks: 2});
+  assert.equal(dispatcher.run(3), 3);
+  assert.equal(dispatcher.stats.decoded, 1);
+  machine.cpu.eip = CODE + 0x100;
+  assert.equal(dispatcher.run(5), 2);
+  assert.equal(dispatcher.stats.decoded, 2);
+
+  machine.cpu._translate(data);
+  machine.cpu.eip = CODE + 0x100;
+  assert.equal(dispatcher.run(5), 5);
+  assert.equal(dispatcher.stats.decoded, 3);
+
+  machine.cpu.eip = CODE;
+  assert.equal(dispatcher.run(3), 3);
+  assert.equal(dispatcher.stats.decoded, 3);
+});
+
+test('a prefix that writes the base or index leaves the later read to its own block', () => {
+  for (const prefixOpcode of [0xbe, 0xbf]) { // MOV ESI/EDI,1000h.
+    const machine = fixture();
+    const code = [prefixOpcode, 0, 0x10, 0, 0, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
+    code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
+    machine.cpu.esi = CODE + 0x1000;
+    machine.cpu.edi = 0;
+    const miss = {};
+    assert.equal(decodeI80386NativeByteBlock(machine, 8, miss).instructions.length, 2);
+    assert.equal(miss.retryRead, undefined);
+  }
+});
 
 test('a deferred native operand leaves an absent data page to the interpreter', async () => {
   const fast = fixture(), slow = fixture();

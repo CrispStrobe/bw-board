@@ -141,18 +141,18 @@ export async function createI80386NativeDispatcher(machine, {
       if (block.instructions[0]?.op === REP_STOSB) stats.repStosbDecoded++;
     } else block = null;
     untrackMiss(entry);
-    if (blocks.size >= maxCachedBlocks) {
+    if (blocks.size >= maxCachedBlocks && !blocks.has(key)) {
       const oldest = blocks.keys().next().value;
       untrackMiss(blocks.get(oldest));
       const oldestSlot = frontIndex(oldest);
       if (front[oldestSlot]?.key === oldest) front[oldestSlot] = undefined;
       blocks.delete(oldest);
     }
-    const retryCodeTranslation = cpu._translationCacheEnabled && !codeWindow;
+    const retryAdmission = cpu._translationCacheEnabled && (!codeWindow || Boolean(miss.retryRead));
     const missPage = !block && codeWindow ? codeWindow.physicalPage >>> 12 : undefined;
     const next = {key, cs: cpu.cs, cr3: cpu.cr3, cr4: cpu.cr4, block, missPage,
-      retryRead: miss.retryRead, retryCodeTranslation,
-      codeTranslation: retryCodeTranslation ? cpu._translations[(key >>> 12) & 511] : null,
+      retryRead: miss.retryRead, retryAdmission,
+      codeTranslation: retryAdmission ? cpu._translations[(key >>> 12) & 511] : null,
       translationGeneration: cpu._translationGeneration,
       codeSegment: cpu.segmentCaches[1]};
     blocks.set(key, next);
@@ -185,13 +185,13 @@ export async function createI80386NativeDispatcher(machine, {
       if (entry) front[slot] = entry;
     }
     if (!entry || entry.cs !== cpu.cs || entry.cr3 !== cpu.cr3 ||
-        entry.cr4 !== cpu.cr4 || (entry.retryCodeTranslation &&
+        entry.cr4 !== cpu.cr4 || (entry.retryAdmission &&
           (!cpu._translationCacheEnabled ||
            entry.codeTranslation !== cpu._translations?.[(key >>> 12) & 511] ||
            entry.translationGeneration !== cpu._translationGeneration ||
-           entry.codeSegment !== cpu.segmentCaches[1])) || (!entry.block &&
-          (entry.retryRead?.() ||
-           (cpu._repeatContext?.cs === cpu.cs && cpu._repeatContext?.eip === key)))) {
+           entry.codeSegment !== cpu.segmentCaches[1] ||
+           entry.retryRead?.())) || (!entry.block &&
+          cpu._repeatContext?.cs === cpu.cs && cpu._repeatContext?.eip === key)) {
       entry = decodeEntry(cpu, key, slot, entry);
     }
     if (entry.block) {

@@ -8,6 +8,15 @@ import {prevalidateI80386WriteWindow, isI80386WriteWindowValid} from
   './i80386-write-window.js';
 
 const REG = ['eax','ecx','edx','ebx','esp','ebp','esi','edi'];
+const REGISTER_PRESERVING_OPS = new Set([0, 2, 3, 10, 18, 22]); // NOP, CMP and TEST.
+// MOV, LEA, register ALU and shifts write only their explicit destination.
+const REGISTER_DESTINATION_OPS = new Set([1, 8, 9, 11, 12, 13, 14, 15, 16, 19]);
+
+function preservesOperandAddress(instructions, {base, index}) {
+  return instructions.every(({op, dst}) => REGISTER_PRESERVING_OPS.has(op) ||
+    (REGISTER_DESTINATION_OPS.has(op) && dst !== base && dst !== index));
+}
+
 
 function operandOffset(cpu, {base, index, scale, disp}) {
   return ((base < 8 ? cpu[REG[base]] : 0) +
@@ -149,9 +158,9 @@ export function decodeI80386NativeByteBlock(machine, maxInstructions = 8, miss) 
             const offset = operandOffset(cpu, ea);
             const window=prevalidateI80386ReadWindow(machine,offset,segment);
             if (!window) {
-              // Only the first instruction's input registers are known here.
-              // Later instructions can retry at their own dispatch address.
-              if (n === 0 && miss)
+              // The entry registers describe a later operand only when no
+              // preceding instruction changes its base or index.
+              if (miss && preservesOperandAddress(instructions, ea))
                 miss.retryRead = watchReadAdmission(machine, cpu, ea, segment, offset);
               break;
             }
