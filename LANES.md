@@ -3,8 +3,9 @@
 Owner: Codex. Base: `5eb4ee43`. Scope: add bounded, retryable COM1
 line input to the independent browser player with pause, discard and
 reset handling. Own its static files, package metadata, operator notes
-and installed WebKit probe. CPU, UART devices and Worker protocol stay
-in their existing lanes.
+and installed WebKit probe. Include the functional Worker's COM1 admission
+check, the UART capacity query and a focused regression. Hardware overrun
+behavior, CPU execution and the Worker message format stay unchanged.
 
 ## Standalone functional 386 browser player — DONE, 2026-12-15
 
