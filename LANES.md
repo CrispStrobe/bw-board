@@ -1,3 +1,10 @@
+## Standalone 386 unsaved floppy writes — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9085874`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-dirty.l5pFyf/board`.
+Scope: expose actual floppy write revisions and protect unsaved writes
+during media changes in the standalone player. Own device accounting,
+the related Worker state, player controls, tests and notes.
+
 ## Standalone 386 FAT12 file download — DONE, 2026-12-16
 
 Owner: Codex. Base: `9344811`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-floppy-out.ldutKN/board`.
