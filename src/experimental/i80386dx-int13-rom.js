@@ -315,6 +315,10 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov al,[0520h]
         test al,0c0h
         jz check_terminal_count
+        test al,8                   ; ST0.NR
+        jz check_data_error
+        jmp drive_not_ready
+    check_data_error:
         mov al,[0521h]
         test al,2                   ; ST1.NW
         jnz write_protected
@@ -511,10 +515,10 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     get_disk_change:
         cmp dl,0
         mov ax,0600h                ; Media-change detection is unavailable
-        jne missing_change_drive
+        jne drive_not_ready
         jmp fail
-    missing_change_drive:
-        mov ax,8000h                ; No other drive is wired
+    drive_not_ready:
+        mov ax,8000h                ; Drive not ready or absent
         jmp fail
     `, WIRED_INT13_ENTRY);
 }

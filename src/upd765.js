@@ -783,15 +783,16 @@ export class UPD765 {
     _recalibrate() {
         const us = this.cmdBuf[1] & 3;
         const d = this.drives[us];
+        const from = d.track;
         let st0 = ST0.SE | us;
         if (d.track > RECALIBRATE_STEPS) {
             d.track -= RECALIBRATE_STEPS;
             d.pcn = d.track;
             st0 |= ST0.IC_ABNORMAL | ST0.EC;
         } else {
-            if (d.track !== 0) d.changed = false;   // the head moved: latch clears
             d.track = 0; d.pcn = 0;
         }
+        if (d.image && d.track !== from) d.changed = false;
         this._completeSeek(us, st0);
     }
 
@@ -805,7 +806,7 @@ export class UPD765 {
         const last = d.geom ? d.geom.cylinders - 1 : 255;
         d.pcn = ncn & 0xff;
         const target = Math.min(d.pcn, last);
-        if (target !== d.track) d.changed = false;   // a step clears the latch
+        if (d.image && target !== d.track) d.changed = false;   // a step clears the latch
         d.track = target;
         if (d.pcn > last && this.seekBeyondEnd === 'error') st0 |= ST0.IC_ABNORMAL;
         this._completeSeek(us, st0);

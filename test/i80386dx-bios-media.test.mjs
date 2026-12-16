@@ -283,3 +283,117 @@ for (const {name, count, head, offset, writable, status, interrupts} of [
         assert.deepEqual(board.exportFloppyImage(), image);
     });
 }
+
+function advanceTo(board, budget, stop, breakpoint) {
+    const end = board.snapshot().phases + budget;
+    let state = board.snapshot();
+    while (state.phases < end) {
+        const event = board.runUntilEvent(end - state.phases, {stopOnBus: false, breakpoint});
+        if (stop(event)) return event.state;
+        if (event.reason === 'halted') break;
+        state = event.state;
+    }
+    assert.fail('Guest did not reach the requested disk operation');
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: drive A signals disk replacement and reads the new image`, () => {
+        const image = imageWithBootSector(custom, `
+            mov dx,03f7h
+            in al,dx
+            cmp al,0ffh
+            jne failed
+            mov al,0
+            out dx,al
+            mov ax,0201h
+            mov bx,8000h
+            mov cx,0101h
+            xor dx,dx
+            int 13h
+            jc failed
+            mov dx,03f7h
+            in al,dx
+            cmp al,7fh
+            jne failed
+            jmp far 0000h:7d00h
+        failed:
+            mov al,0f1h
+            out 80h,al
+            hlt
+        `);
+        image.set(assembleRaw(`
+            mov ax,0201h
+            mov bx,8000h
+            mov cx,1
+            xor dx,dx
+            int 13h
+            jnc failed
+            cmp ax,8000h
+            jne failed
+            mov ax,0100h
+            int 13h
+            jnc failed
+            cmp ax,8000h
+            jne failed
+            mov dx,03f7h
+            in al,dx
+            cmp al,0ffh
+            jne failed
+            jmp far 0000h:7d40h
+        failed:
+            mov al,0f2h
+            out 80h,al
+            hlt
+        `, 0x7d00), 0x100);
+        image.set(assembleRaw(`
+            mov dx,03f7h
+            in al,dx
+            cmp al,0ffh
+            jne failed
+            mov ax,0201h
+            mov bx,8000h
+            mov cx,0101h
+            xor dx,dx
+            int 13h
+            jc failed
+            mov dx,03f7h
+            in al,dx
+            cmp al,7fh
+            jne failed
+            mov al,[8000h]
+            out 80h,al
+            hlt
+        failed:
+            mov al,0f3h
+            out 80h,al
+            hlt
+        `, 0x7d40), 0x140);
+        const board = createI80386DXMemoryBoard({
+            ...baseOptions, netBackend, floppyImage: image, floppyGeometry: custom, atDMA: true
+        });
+        board.stepPhase({reset: true});
+
+        const replacement = new Uint8Array(image.length).fill(0x76);
+        advanceTo(board, 16000, event => event.state.floppy.phase === 'exec');
+        assert.equal(board.ejectFloppy(), false);
+        assert.equal(board.replaceFloppy(replacement), false);
+        assert.deepEqual(board.exportFloppyImage(), image);
+
+        advanceTo(board, 26000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7d00});
+        assert.throws(() => board.replaceFloppy(new Uint8Array(512)), /size must match/);
+        assert.deepEqual(board.exportFloppyImage(), image);
+        assert.equal(board.ejectFloppy(), true);
+        assert.equal(board.exportFloppyImage(), null);
+        assert.equal(board.ejectFloppy(), false);
+
+        advanceTo(board, 12000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7d40});
+        assert.equal(board.replaceFloppy(replacement, {writable: true}), true);
+        replacement.fill(0x19);
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x76);
+        assert.equal(result.isa8237.transferred, 3 * 512);
+        assert.equal(result.floppy.writeProtected, false);
+        assert.deepEqual(board.exportFloppyImage(), new Uint8Array(image.length).fill(0x76));
+    });
+}

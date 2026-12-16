@@ -1,3 +1,11 @@
+## Wired 386DX floppy media replacement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `9c7ce981`. Branch: `fix/wired-386dx-floppy-media-swap`.
+Scope: drive A ejection and same-geometry replacement at idle, wired
+DIR and CCR access, disk-change latch behavior, and BIOS not-ready
+status when accessing an empty drive. Guests exercise the swap and read
+the new media on both solver backends.
+
 ## Wired 386DX BIOS multitrack floppy I/O — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `c2802f6a`. Branch: `fix/wired-386dx-bios-multitrack`.

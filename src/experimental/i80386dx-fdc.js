@@ -1,19 +1,30 @@
-import {DOR, imageSize} from '../upd765.js';
+import {DOR, imageSize, resolveGeometry} from '../upd765.js';
 import {CircuitFault} from './digital-circuit.js';
 import {PinTransferFDC} from './pin-transfer-fdc.js';
 
 /** Diskette adapter for the wired 386DX board. */
 export class Wired386DXFloppy extends PinTransferFDC {
+    #mediaGeometry;
+
     constructor(image, geometry, writable) {
         super();
-        if (image !== undefined) {
-            if (!(image instanceof Uint8Array)) throw new TypeError('floppy image must be a Uint8Array');
-            const resolved = this.insert(0, image.slice(), geometry);
-            if (imageSize(resolved) !== image.length) {
-                throw new RangeError('floppy image size must match its geometry');
-            }
-            this.setWriteProtect(0, !writable);
+        this.#mediaGeometry = geometry === undefined ? undefined : resolveGeometry(geometry);
+        if (image !== undefined) this.replaceImage(image, writable);
+    }
+
+    get mediaIdle() {
+        return this.phase === 'command' && this.cmdBuf.length === 0 && this.driveBusy === 0;
+    }
+
+    replaceImage(image, writable) {
+        if (!(image instanceof Uint8Array)) throw new TypeError('floppy image must be a Uint8Array');
+        if (typeof writable !== 'boolean') throw new TypeError('floppy writable must be a boolean');
+        const geometry = this.#mediaGeometry ?? resolveGeometry(undefined, image.length);
+        if (imageSize(geometry) !== image.length) {
+            throw new RangeError('floppy image size must match its geometry');
         }
+        this.#mediaGeometry = this.insert(0, image.slice(), geometry);
+        this.setWriteProtect(0, !writable);
     }
 
     get geometry() {
@@ -34,7 +45,7 @@ export class Wired386DXFloppy extends PinTransferFDC {
     }
 
     peek(register) {
-        if (register === 4) return this._msr();
+        if (register === 4 || register === 7) return this.read(register);
         if (this.phase !== 'result') throw new CircuitFault('FDC_FIFO_DIRECTION', 'no floppy result to read');
         return this.resultBuf[this.resultIdx];
     }

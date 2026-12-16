@@ -658,7 +658,7 @@ export function createI80386DXMemoryBoard({
         validate: (register, write, value) => validatePICAccess(controller, register, write, value)});
     if (diskette) byteDevices.push({id: 'fdc', base: FDC_PORT_BASE, size: 8, core: diskette,
         peek: register => diskette.peek(register), validate: (...args) => diskette.validate(...args),
-        matches: register => register === 2 || register === 4 || register === 5});
+        matches: register => register === 2 || register === 4 || register === 5 || register === 7});
     const isaDMA = isa8237 ? new Wired386DX8237({sramBytes, floppy: diskette}) : null;
     if (isaDMA) {
         byteDevices.push({id: 'isa_dma', base: 0, size: 16, core: isaDMA.core, preview: isaDMA.preview,
@@ -1315,6 +1315,16 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
+        replaceFloppy(image, {writable = false} = {}) {
+            if (fault || !diskette?.mediaIdle) return false;
+            diskette.replaceImage(image, writable);
+            return true;
+        },
+        ejectFloppy() {
+            if (fault || !diskette?.mediaIdle || !diskette.geometry) return false;
+            diskette.eject(0);
+            return true;
+        },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
         requestDMA({kind, address, width, value = 0}) {
             if (!dma || isaDMA || dmaJob || fault) return false;

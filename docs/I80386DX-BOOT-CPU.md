@@ -620,6 +620,23 @@ POST `0xD6`. The BIOS AH=03h service uses the same wired transfer
 path. On-disk export from the Brickwright app remains separate work.
 
 
+## Eject and replace a wired floppy
+
+Save the working image with `board.exportFloppyImage()` before ejecting
+if you need to keep guest writes. Call `board.ejectFloppy()` to empty
+drive A and `board.replaceFloppy(image, {writable: true})` to install a
+replacement without resetting the CPU. Replacement media uses the
+drive's existing geometry. The board copies the input and uses write
+protection by default. Both media operations return `false` while the
+controller is busy.
+
+Guest code can read the disk-change latch on bit 7 of the controller's
+digital input register at port `03F7h`. Inserting or ejecting a disk
+asserts the signal. Moving the head with a disk installed clears it.
+BIOS data transfers from an empty drive set carry and return AH=80h
+(drive not ready). AH=01h reports the same saved status. See [BIOS disk
+operation status codes](https://fd.lod.bz/rbil/interrup/bios/1301.html).
+
 ## BIOS disk status and write CLI
 
 The ROM records the result in the BIOS data area at `0040:0041`.
