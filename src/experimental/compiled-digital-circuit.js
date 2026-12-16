@@ -4,6 +4,11 @@
  */
 import {DigitalCircuit,CircuitFault} from './digital-circuit.js';
 const decode=[0,1,'X','Z'];
+const UNDRIVEN = 4;
+const MAX_PACKED_COUNT = 0x3ff;
+const HIGH_COUNT_MASK = MAX_PACKED_COUNT << 10;
+const UNKNOWN_COUNT_MASK = MAX_PACKED_COUNT << 20;
+const COUNT_WEIGHTS = Uint32Array.of(1, 1 << 10, 1 << 20, 0, 0);
 const encode=v=>v===0?0:v===1?1:v==='X'?2:v==='Z'?3:-1;
 const RESOLVE_PENDING = 1;
 const PUBLISH_PENDING = 2;
@@ -12,10 +17,11 @@ const keyOf=(part,pin)=>`${part}.${String(pin).toLowerCase()}`;
 export class CompiledDigitalCircuit {
     #roots; #rootIndices; #bindings=new Map(); #bound=new Map();
     #driverNames; #driverNets; #netDriverOffsets; #netDriverIds;
-    #drivers; #defined; #publishedDrivers;
+    #drivers; #previousDrivers; #driverEpoch; #publishEpoch=1;
+    #netCounts; #scanNet;
     #levels; #conflicts; #publishedLevels; #publishedConflicts;
-    #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[]; #driverDirty=[];
-    #netPending; #driverPending;
+    #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[];
+    #netPending;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #driveLayouts; #layouts=new Map();
     constructor(options = {}) {
@@ -32,26 +38,35 @@ export class CompiledDigitalCircuit {
         const driverIndices=new Map(this.#driverNames.map((name,i)=>[name,i]));
         this.#driverNets=new Uint32Array(this.#driverNames.length);
         const netDrivers=this.#roots.map(()=>[]);
-        this.#drivers=new Uint8Array(this.#driverNames.length);this.#drivers.fill(3);
-        this.#defined=new Uint8Array(this.#driverNames.length);
+        this.#drivers=new Uint8Array(this.#driverNames.length);this.#drivers.fill(UNDRIVEN);
+        this.#netCounts=new Uint32Array(this.#roots.length);
         this.#netPending=new Uint8Array(this.#roots.length);
-        this.#driverPending=new Uint8Array(this.#driverNames.length);
+        this.#driverEpoch=new Uint32Array(this.#driverNames.length);
+        this.#previousDrivers=new Uint8Array(this.#driverNames.length);
         for(let d=0;d<this.#driverNames.length;d++) {
             const name=this.#driverNames[d],n=this.#rootIndices.get(this.parent.get(name));
             this.#driverNets[d]=n;netDrivers[n].push(d);
-            if(reference.drives.has(name)){this.#defined[d]=1;this.#drivers[d]=encode(reference.drives.get(name));}
+            if(reference.drives.has(name)){
+                const value=encode(reference.drives.get(name));
+                this.#drivers[d]=value;
+                this.#netCounts[n]+=COUNT_WEIGHTS[value];
+            }
         }
         // Each net owns one contiguous range in canonical diagnostic order.
         this.#netDriverOffsets=new Uint32Array(netDrivers.length+1);
         this.#netDriverIds=new Uint32Array(this.#driverNames.length);
         for(let n=0;n<netDrivers.length;n++) {
             const drivers=netDrivers[n];
+            // The packed counters are read only for nets where they cannot overflow.
+            if(drivers.length>MAX_PACKED_COUNT) {
+                this.#scanNet??=new Uint8Array(this.#roots.length);
+                this.#scanNet[n]=1;
+            }
             drivers.sort((a,b)=>this.#driverNames[a].localeCompare(this.#driverNames[b]));
             const offset=this.#netDriverOffsets[n];
             this.#netDriverIds.set(drivers,offset);
             this.#netDriverOffsets[n+1]=offset+drivers.length;
         }
-        this.#publishedDrivers=this.#drivers.slice();
         this.#levels=new Uint8Array(this.#roots.length);this.#conflicts=new Uint8Array(this.#roots.length);
         for(let n=0;n<this.#roots.length;n++) {
             const state=reference.snapshot.get(this.#roots[n]);this.#levels[n]=encode(state.value);this.#conflicts[n]=Number(state.conflict);
@@ -101,16 +116,20 @@ export class CompiledDigitalCircuit {
         if(!info)throw new Error(`unknown terminal ${keyOf(part,pin)}`);return info;
     }
     #apply(driver,value) {
-        if(!this.#defined[driver]||this.#drivers[driver]!==value) {
-            this.#defined[driver]=1;this.#drivers[driver]=value;
+        const previous=this.#drivers[driver];
+        if(previous!==value) {
+            // Remember the published value on the first write. A successful
+            // settle commits all driver values by advancing the epoch.
+            if(this.#driverEpoch[driver]!==this.#publishEpoch) {
+                this.#driverEpoch[driver]=this.#publishEpoch;
+                this.#previousDrivers[driver]=previous;
+            }
+            this.#drivers[driver]=value;
             const net=this.#driverNets[driver];
+            this.#netCounts[net]+=COUNT_WEIGHTS[value]-COUNT_WEIGHTS[previous];
             if(!(this.#netPending[net]&RESOLVE_PENDING)) {
                 this.#netPending[net]|=RESOLVE_PENDING;
                 this.#dirty.push(net);
-            }
-            if(!this.#driverPending[driver]) {
-                this.#driverPending[driver]=1;
-                this.#driverDirty.push(driver);
             }
         }
     }
@@ -162,11 +181,20 @@ export class CompiledDigitalCircuit {
 
     #resolveDirty() {
         for(const n of this.#dirty) {
-            let mask=0;
-            const end=this.#netDriverOffsets[n+1];
-            for(let i=this.#netDriverOffsets[n];i<end;i++)mask|=1<<this.#drivers[this.#netDriverIds[i]];
-            mask&=7; // Z contributes no driven level.
-            const conflict=Number((mask&3)===3),value=!mask?3:conflict||(mask&4)?2:(mask&1)?0:1;
+            let low, high, unknown;
+            if(this.#scanNet?.[n]) {
+                // Very wide nets use a scan because a packed counter can overflow.
+                let mask=0;
+                const end=this.#netDriverOffsets[n+1];
+                for(let i=this.#netDriverOffsets[n];i<end;i++)mask|=1<<this.#drivers[this.#netDriverIds[i]];
+                low=mask&1;high=mask&2;unknown=mask&4;
+            } else {
+                // Count driven low, high and unknown levels separately.
+                // High-impedance and undriven pins contribute zero.
+                const counts=this.#netCounts[n];
+                low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
+            }
+            const conflict=Number(Boolean(low&&high)),value=conflict||unknown?2:low?0:high?1:3;
             if(this.#levels[n]!==value&&this.#netEvaluators[n].length)this.#evalDirty.add(n);
             this.#levels[n]=value;this.#conflicts[n]=conflict;
             if(!(this.#netPending[n]&PUBLISH_PENDING))this.#snapshotDirty.push(n);
@@ -176,17 +204,19 @@ export class CompiledDigitalCircuit {
     }
     #state(n,published) {
         const levels=published?this.#publishedLevels:this.#levels,conflicts=published?this.#publishedConflicts:this.#conflicts;
-        const values=published?this.#publishedDrivers:this.#drivers,drivers=[];
+        const drivers=[];
         const end=this.#netDriverOffsets[n+1];
         for(let i=this.#netDriverOffsets[n];i<end;i++) {
             const d=this.#netDriverIds[i];
-            if(values[d]!==3)drivers.push({pin:this.#driverNames[d],value:decode[values[d]]});
+            const value=published&&this.#driverEpoch[d]===this.#publishEpoch?
+                this.#previousDrivers[d]:this.#drivers[d];
+            if(value<3)drivers.push({pin:this.#driverNames[d],value:decode[value]});
         }
         return {value:decode[levels[n]],conflict:!!conflicts[n],drivers};
     }
     // Diagnostics are materialized only when requested, never per settled clock.
     get snapshot(){return new Map(this.#roots.map((root,n)=>[root,this.#state(n,true)]));}
-    get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#defined[d]?[[name,decode[this.#drivers[d]]]]:[]));}
+    get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#drivers[d]!==UNDRIVEN?[[name,decode[this.#drivers[d]]]]:[]));}
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
     #publish() {
         for(const n of this.#snapshotDirty) {
@@ -196,11 +226,11 @@ export class CompiledDigitalCircuit {
             this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
-        for(const d of this.#driverDirty) {
-            this.#publishedDrivers[d]=this.#drivers[d];
-            this.#driverPending[d]=0;
-        }
-        this.#snapshotDirty.length=0;this.#driverDirty.length=0;
+        if(this.#publishEpoch===0xffffffff) {
+            this.#driverEpoch.fill(0);
+            this.#publishEpoch=1;
+        } else this.#publishEpoch++;
+        this.#snapshotDirty.length=0;
     }
     settle() {
         if(this.resolve!==CompiledDigitalCircuit.prototype.resolve)throw new CircuitFault('UNSUPPORTED_COMPILED_OVERRIDE','select reference backend for custom resolution');
@@ -234,7 +264,7 @@ export class CompiledDigitalCircuit {
                 for(const pin of Object.keys(values))if(!part.outputs.includes(pin))throw new Error(`undeclared output ${id}.${pin}`);
                 for(const pin of part.outputs) {
                     const d=this.#lookup(id,pin).driver;
-                    if(!before.has(d))before.set(d,this.#defined[d]?this.#drivers[d]:4);
+                    if(!before.has(d))before.set(d,this.#drivers[d]);
                     updates.push(d,values[pin]??'Z');
                 }
                 staged.push(updates);
@@ -248,7 +278,7 @@ export class CompiledDigitalCircuit {
                         throw new RangeError('invalid compiled output word');
                     for(let i=0;i<outputDrivers.length;i++) {
                         const driver=outputDrivers[i],value=(word>>>i)&1;
-                        const previous=this.#defined[driver]?this.#drivers[driver]:4;
+                        const previous=this.#drivers[driver];
                         if(previous===value)continue;
                         before.set(driver,previous);
                         this.#apply(driver,value);
@@ -258,7 +288,7 @@ export class CompiledDigitalCircuit {
                 for(let i=1;i<updates.length;i+=2){const code=encode(updates[i]);if(code<0)throw new Error(`invalid logic level ${updates[i]}`);updates[i]=code;}
                 for(let i=0;i<updates.length;i+=2)this.#apply(updates[i],updates[i+1]);
             }
-            let stable=true;for(const [d,value] of before)if((this.#defined[d]?this.#drivers[d]:4)!==value){stable=false;break;}
+            let stable=true;for(const [d,value] of before)if(this.#drivers[d]!==value){stable=false;break;}
             if(stable) {
                 this.#publish();
                 return delta;

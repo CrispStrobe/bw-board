@@ -1522,6 +1522,23 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled solver maintains counts of low, high, and unknown
+drivers on each net. It resolves ordinary nets from those counts and
+commits the changed driver values together. The last settled driver
+values remain available if a settle fails. Nets with more than 1,023
+drivers use a scan to resolve their values.
+
+Two interleaved pairs per workload alternated 10,000-phase slices
+between the previous revision and the revised solver. A 320,000-phase
+FreeDOS 1.4 startup with 640 KiB of SRAM and the compiled PGA model
+used 1.5–4.0% less host CPU time. A guest loop polling COM1 line status
+used 7.2–8.6% less across the same phase budget. All pairs matched the
+guest and device snapshots, serial output, SRAM contents, and write
+counts. The FreeDOS runs transferred 10,752 bytes through DMA.
+A second set of paired FreeDOS runs covered 1,280,000 phases and
+39,936 DMA bytes. They matched the same state and output checks and
+used 3.2–5.2% less host CPU time.
+
 Wired COM1 previews a register without copying the UART state or
 receive FIFO. An accepted CPU read consumes the byte or clears the
 interrupt condition. A fault on the data bus leaves the UART state

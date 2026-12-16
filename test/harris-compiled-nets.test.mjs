@@ -189,8 +189,11 @@ test('compiled settlement publishes driver changes without rescheduling unrelate
     assert.equal(net.read('a', 'p'), 'Z');
     assert.equal(net.settle(), 0);
     assert.equal(watch(), true);
+    net.drive('a', {p: 0});
     net.drive('a', {p: 'Z'});
     net.drive('b', {p: 1});
+    assert.deepEqual(net.resolve().get(net.root('a.p')).drivers, [{pin: 'b.p', value: 1}]);
+    assert.deepEqual(net.inspect('a', 'p').drivers, [{pin: 'a.p', value: 1}]);
     assert.equal(net.settle(), 0);
     assert.equal(watch(), false);
     assert.deepEqual(net.inspect('a', 'p').drivers, [{pin: 'b.p', value: 1}]);
@@ -207,6 +210,28 @@ test('compiled settlement publishes driver changes without rescheduling unrelate
     assert.equal(net.settle(), 1);
     assert.equal(net.read('gate', 'q'), 0);
     assert.ok(calls > initialCalls);
+});
+
+test('compiled resolution handles more drivers than fit in the packed tallies', () => {
+    const pins = Array.from({length: 1024}, (_, i) => `d${i}`);
+    const [reference, compiled] = pair({
+        parts: [{id: 'bank', pins, outputs: pins}, {id: 'bus', pins: ['p']}],
+        wires: pins.map(pin => ({from: 'bank', fromTerminal: pin, to: 'bus', toTerminal: 'p'}))
+    });
+    for (const circuit of [reference, compiled]) {
+        assert.equal(circuit.drives.has('bank.d0'), false);
+        circuit.drive('bank', Object.fromEntries(pins.map(pin => [pin, 0])));
+        circuit.settle();
+        assert.equal(circuit.read('bus', 'p'), 0);
+    }
+    for (const value of [1, 'X', 'Z']) {
+        for (const circuit of [reference, compiled]) {
+            circuit.drive('bank', {d0: value});
+            circuit.settle();
+            assert.equal(circuit.drives.get('bank.d0'), value);
+        }
+        assert.deepEqual(compiled.inspect('bus', 'p'), reference.inspect('bus', 'p'));
+    }
 });
 
 test('compiled scalar and vector readers use published levels and preserve pin faults', () => {
