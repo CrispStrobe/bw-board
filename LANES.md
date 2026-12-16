@@ -1,3 +1,9 @@
+## Portable 386 long-running WASM cycle accounting — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `34b736e`.
+Scope: keep the full CPU cycle counter in the host, preserve native
+execution past the WASM counter's 32-bit limit and verify event parity.
+
 ## Portable 386 resident WASM instruction blocks — DONE, 2026-12-16
 
 Owner: Codex. Base: `ec0cc63`.
