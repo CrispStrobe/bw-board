@@ -2,9 +2,40 @@
 import AppKit
 import WebKit
 
-final class Probe: NSObject, WKNavigationDelegate {
+final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private var stage = "waiting for navigation"
+    private var started = false
+
+    func fail(_ message: String) -> Never {
+        fputs("Browser player probe failed at \(stage): \(message)\n", stderr)
+        exit(1)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let checkpoint = message.body as? String {
+            stage = checkpoint
+        }
+    }
+
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        fail("could not load \(view.url?.absoluteString ?? "the player URL"): \(error.localizedDescription)")
+    }
+
+    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        fail("navigation failed: \(error.localizedDescription)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        fail("WebKit content process terminated")
+    }
+
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !started else { fail("unexpected navigation to \(view.url?.absoluteString ?? "an unknown page")") }
+        started = true
+        stage = "waiting for the player script to start"
         view.callAsyncJavaScript(#"""
+        const checkpoint = message => window.webkit.messageHandlers.probeStage.postMessage(message);
+        checkpoint('installing player instrumentation');
         // A windowless WKWebView has no display refresh. Supply its frame clock.
         let fixedFrameStep = 0;
         let fixedFrameTime = 0;
@@ -16,9 +47,10 @@ final class Probe: NSObject, WKNavigationDelegate {
         const get = id => document.getElementById(id);
         const assert = (expected, message) => { if (!expected) throw new Error(message); };
         const wait = async (check, message) => {
-            window.probeStage = message;
-            for (let i = 0; i < 180; i++) {
+            checkpoint(message);
+            for (let i = 0; i <= 180; i++) {
                 if (check()) return;
+                if (i === 180) break;
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
             throw new Error(message + ' (status: ' + get('status').textContent + ', error: ' +
@@ -544,14 +576,20 @@ final class Probe: NSObject, WKNavigationDelegate {
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)
-            case .failure(let error): fputs("\(error)\n", stderr); exit(1)
+            case .failure(let error): self.fail(String(describing: error))
             }
         }
     }
 }
 
-guard CommandLine.arguments.count == 2, let url = URL(string: CommandLine.arguments[1]) else {
+guard CommandLine.arguments.count == 2, let url = URL(string: CommandLine.arguments[1]),
+      ["http", "https"].contains(url.scheme ?? ""), url.host != nil else {
     fputs("Usage: swift pc-player-webkit.swift http://127.0.0.1:8000/player/\n", stderr)
+    exit(2)
+}
+let timeoutSetting = ProcessInfo.processInfo.environment["BW_PC_WEBKIT_TIMEOUT_SECONDS"] ?? "120"
+guard let timeout = Int(timeoutSetting), (1...600).contains(timeout) else {
+    fputs("BW_PC_WEBKIT_TIMEOUT_SECONDS must be an integer from 1 to 600.\n", stderr)
     exit(2)
 }
 let app = NSApplication.shared
@@ -561,15 +599,14 @@ config.websiteDataStore = .nonPersistent()
 if #available(macOS 14.0, *) {
     config.preferences.inactiveSchedulingPolicy = .none
 }
-let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 650), configuration: config)
 let probe = Probe()
+config.userContentController.add(probe, name: "probeStage")
+let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 650), configuration: config)
 view.navigationDelegate = probe
 view.load(URLRequest(url: url))
-DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
-    view.evaluateJavaScript("[window.probeStage, JSON.stringify(document.getElementById('serial')?.textContent)].join(' / ')") { details, _ in
-        fputs("Browser player probe timed out: \(details ?? "no page")\n", stderr)
-        exit(1)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(1) }
+DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeout)) {
+    // The WebKit process may be stuck. Report the last delivered checkpoint
+    // without waiting for it to execute any more JavaScript.
+    probe.fail("exceeded the \(timeout) second deadline")
 }
 app.run()
