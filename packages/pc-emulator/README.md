@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.35.4.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -93,7 +93,10 @@ a refused mouse packet leaves newer motion and button events queued. Version
 0.35.2 also retries a packet when the 8042 queue is temporarily full, so
 a quick click keeps its press and release in order. Version 0.35.4 splits
 large movements into several PS/2 packets and keeps their unsent motion
-ahead of later clicks within the bounded input queue.
+ahead of later clicks within the bounded input queue. A guest that selects
+PS/2 Remote Mode can poll the accumulated motion and current button state
+with Read Data (0xEB). The mouse sends no unsolicited movement packets
+in that mode. [PS/2 device command reference](https://www.infineon.com/assets/row/public/documents/30/396/infineon-ps2d-001-13681-software-module-datasheets-en.pdf#page=14)
 
 On macOS, run the installed browser player probe from the bw-board checkout
 while the installed package is being served. Pass `--port 8000` to choose

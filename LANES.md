@@ -1,8 +1,14 @@
-## PS/2 remote-mode motion polling — ACTIVE, 2026-12-16
+## PS/2 remote-mode motion polling — DONE, 2026-12-16
 
 Owner: Codex. Base: `07b11a4`.
 Scope: retain host mouse samples in remote mode for the guest's Read Data
 command and preserve pending samples across checkpoints and refused replies.
+Verification: 121 focused controller, Worker, session and 386 checks
+plus 13 offline installed-package checks passed. The previous controller
+and guest Worker rejected remote-mode input. The regression checks
+poll motion and buttons, clear motion after a successful read and retain
+it across a full reply queue and legacy/current checkpoint restore.
+Hosted CI was skipped.
 
 ## Standalone 386 preserves large pointer motion — DONE, 2026-12-16
 

@@ -287,8 +287,12 @@ export class AT8042A20 {
         return true;
     }
     injectMouse({dx=0,dy=0,buttons=this.mouse?.buttons??0}={}, {reportBusy=false}={}) {
-        if(!this.mouse||!this.mouse.reporting||this.mouse.remote||(this.commandByte&0x20)||
-            this.queueLimit<3)return false;
+        if(!this.mouse||(this.commandByte&0x20))return false;
+        if(this.mouse.remote){
+            this.mouse.sampleRemote(dx,dy,buttons);
+            return true;
+        }
+        if(!this.mouse.reporting||this.queueLimit<3)return false;
         if(this.outputQueue.length+3>this.queueLimit)return reportBusy?'busy':false;
         return this._queueAux(this.mouse.packet(dx,dy,buttons));
     }
