@@ -1522,6 +1522,18 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The 386DX CPU and DMA master read ordinary acknowledged bus words from
+prebound data pins in the compiled solver. All 32 pins still require a
+defined level, including unused byte lanes. Scheduled memory banks also
+bind their power and control inputs once.
+
+In a paired run of the first 300,000 phases of the original FreeDOS 1.4
+floppy with 640 KiB of SRAM and the compiled PGA model, host CPU time
+fell from 8.78 to 8.00 seconds. The runner reported identical guest and
+device state, including 9,961 bytes transferred through DMA. The two
+shorter 150,000-phase pairs gave mixed timing results under changing
+host load.
+
 The 386DX memory decoder packs its binary outputs into one word in
 declared pin order. The compiled solver stages the word alongside named
 outputs and applies changed driver levels during the same settlement

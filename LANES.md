@@ -1,3 +1,11 @@
+## Wired 386DX bound read words — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `0445fcb9`. Branch: `perf/wired-386dx-phase-io`.
+Scope: sample acknowledged CPU and DMA data words through bound pins
+and bind memory control inputs. The 300,000-phase FreeDOS startup
+replay matched all reported state and reduced host CPU time from
+8.78 to 8.00 seconds.
+
 ## Wired 386DX packed memory decoder — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `13d998e3`. Branch: `perf/wired-386dx-decoder`.
@@ -198,6 +206,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Portable 386 long-running WASM cycle accounting — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `34b736e`.
