@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DigitalCircuit, bitPins, bitDrives, readBits} from '../src/experimental/digital-circuit.js';
-import {I80386DXBus} from '../src/experimental/i80386dx-bus.js';
+import {I80386DXBus, I80386DX_CONTROL_PINS} from '../src/experimental/i80386dx-bus.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
@@ -68,6 +68,59 @@ function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} =
         }
     };
 }
+
+test('packed control vectors match named pins through HOLD, a locked 16-bit split and INTA', () => {
+    const named = new I80386DXBus({enabled: true, hold: true});
+    const vector = new I80386DXBus({enabled: true, hold: true});
+    const inputs = {...INACTIVE, hold: 0};
+    const read = pin => inputs[pin] ?? 0;
+    const phase = changes => {
+        Object.assign(inputs, changes);
+        const expected = named.beginPhase(read, true);
+        const actual = vector.beginPhase(read, 'vector');
+        assert.equal(actual.address, expected.address);
+        assert.equal(actual.data, expected.data);
+        assert.deepEqual(Object.fromEntries(I80386DX_CONTROL_PINS.map((pin, index) => [
+            pin, (actual.controlZ & (1 << index)) ? 'Z' : (actual.controlValue >>> index) & 1
+        ])), expected.controls);
+        const receipt = named.endPhase(read);
+        assert.deepEqual(vector.endPhase(read), receipt);
+        return {...expected, receipt};
+    };
+
+    phase({reset: 1});
+    phase({reset: 0});
+    phase();
+    const held = phase({hold: 1});
+    assert.equal(held.controls.hlda, 1);
+    assert.equal(held.controls.ads_n, 'Z');
+    phase();
+    phase({hold: 0});
+    phase();
+
+    const write = {kind: 'memory-write', address: 0x1000, width: 4, value: 0x12345678, locked: true};
+    named.submit(write);
+    vector.submit(write);
+    const lower = phase({ready_n: 0, bs16_n: 0});
+    assert.equal(lower.controls.lock_n, 0);
+    assert.deepEqual(ENABLE.map(pin => lower.controls[pin]), [0, 0, 0, 0]);
+    for (let i = 0; i < 3; i++) phase();
+    const upper = phase();
+    assert.deepEqual(ENABLE.map(pin => upper.controls[pin]), [1, 1, 0, 0]);
+    for (let i = 0; i < 3; i++) phase();
+    named.releaseLock();
+    vector.releaseLock();
+
+    named.submitInterruptAcknowledge();
+    vector.submitInterruptAcknowledge();
+    assert.equal(phase({bs16_n: 1}).controls.lock_n, 0);
+    const beats = [];
+    for (let i = 0; i < 15; i++) {
+        const {receipt} = phase();
+        if (receipt) beats.push(receipt.beat);
+    }
+    assert.deepEqual(beats, [1, 2]);
+});
 
 test('the first code read recovers data from wired ROM after READY# at the end of T2', () => {
     const f = fixture();

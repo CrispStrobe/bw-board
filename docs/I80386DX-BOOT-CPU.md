@@ -1516,6 +1516,18 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled 386DX board binds the CPU and DMA bus-control pins once.
+Each phase drives the byte enables, cycle type, ADS#, LOCK#, and the
+CPU's HLDA as a bit vector. The CPU releases its other control pins
+while DMA owns the bus. The reference solver still receives named
+pin levels.
+
+In one paired run with the original FreeDOS 1.4 floppy, 640 KiB of
+SRAM, and the compiled PGA model, the first 150,000 phases used 8.88
+seconds of host CPU time, down from 11.24 seconds. Elapsed time changed
+from 25.65 to 23.14 seconds. The runner reported identical guest and
+device state at the cutoff, which was during boot.
+
 The compiled 386DX board binds SRAM and ROM pins once and uses the
 shared Harris 286 memory scheduler and transactional byte writes.
 Both backends release peripheral data pins only after a device drove

@@ -88,6 +88,7 @@ export class I80386DXPGA {
     beginPhase(read, packed = false) {
         this.#checkPins(read);
         const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)), packed);
+        if (packed === 'vector') return drive;
         const pins = Object.fromEntries(Object.entries(packed ? drive.controls : drive)
             .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
         return packed ? {...drive, controls: pins} : pins;

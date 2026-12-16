@@ -4,14 +4,14 @@ const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
 const ENABLE = bitPins('be', 4).map(pin => `${pin}_n`);
 const INPUTS = ['reset', 'ready_n', 'bs16_n'];
-const OUTPUTS = [...ADDRESS, ...DATA, ...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
-const CONTROL = [...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n'];
-const HELD_CONTROL = Object.freeze({...Object.fromEntries(CONTROL.map(pin => [pin, 'Z'])), hlda: 1});
+export const I80386DX_CONTROL_PINS = Object.freeze([...ENABLE, 'ads_n', 'w_r', 'm_io', 'd_c', 'lock_n', 'hlda']);
+const CONTROL_BITS = Object.fromEntries(I80386DX_CONTROL_PINS.map((pin, index) => [pin, 1 << index]));
+const BYTE_ENABLE_MASK = (1 << ENABLE.length) - 1;
+const OUTPUTS = [...ADDRESS, ...DATA, ...I80386DX_CONTROL_PINS];
+const HELD_CONTROL = Object.freeze(Object.fromEntries(I80386DX_CONTROL_PINS.map(pin =>
+    [pin, pin === 'hlda' ? 1 : 'Z'])));
 const RELEASED_ADDRESS = Object.freeze(Object.fromEntries(ADDRESS.map(pin => [pin, 'Z'])));
 const RELEASED_DATA = Object.freeze(Object.fromEntries(DATA.map(pin => [pin, 'Z'])));
-const IDLE_CONTROL = Object.freeze({
-    ...Object.fromEntries(ENABLE.map(pin => [pin, 1])), ads_n: 1, w_r: 0, m_io: 0, d_c: 0
-});
 const INTERRUPT_ACKNOWLEDGE = 'interrupt-acknowledge';
 const INTERRUPT_GAP_STATES = 4;
 const CYCLES = Object.freeze({
@@ -65,7 +65,7 @@ export class I80386DXBus {
 
     part(id = 'cpu') {
         const inputs = this.#holdEnabled ? [...INPUTS, 'hold'] : INPUTS;
-        return {id, pins: [...inputs, ...OUTPUTS, 'hlda'], outputs: [...OUTPUTS, 'hlda']};
+        return {id, pins: [...inputs, ...OUTPUTS], outputs: [...OUTPUTS]};
     }
 
     get canSubmit() {
@@ -121,10 +121,10 @@ export class I80386DXBus {
         const word = write ? value << (lane * 8) : 0;
         this.#cycle = {
             kind, address, width, lane, write, word, waits: 0, secondBeat: false, lowerWord: 0,
-            pins: {
-                ...bitDrives(ENABLE, ~enables),
-                w_r: write, m_io: memory, d_c: data
-            },
+            controlValue: (~enables & BYTE_ENABLE_MASK) |
+                (write ? CONTROL_BITS.w_r : 0) |
+                (memory ? CONTROL_BITS.m_io : 0) |
+                (data ? CONTROL_BITS.d_c : 0),
             // Upper-only writes always mirror their bytes to the lower pins.
             data: write ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null
         };
@@ -149,8 +149,15 @@ export class I80386DXBus {
         const data = held ? null : this.#phase === 1 && this.#state !== 'T2'
             ? this.#writeHold : cycle?.data ?? null;
         const address = held || !cycle ? null : cycle.address >>> 2;
-        const controls = held ? HELD_CONTROL : {...IDLE_CONTROL, ...cycle?.pins,
-            ads_n: this.#state === 'T1' ? 0 : 1, lock_n: Number(!this.#locked && this.#interruptBeat === 0), hlda: 0};
+        const controlValue = held ? CONTROL_BITS.hlda :
+            (cycle?.controlValue ?? BYTE_ENABLE_MASK) |
+            (this.#state === 'T1' ? 0 : CONTROL_BITS.ads_n) |
+            (!this.#locked && this.#interruptBeat === 0 ? CONTROL_BITS.lock_n : 0);
+        // Vector callers bind this pin order once, including the HOLD release mask.
+        if (packed === 'vector') {
+            return {address, data, controlValue, controlZ: held ? CONTROL_BITS.hlda - 1 : 0};
+        }
+        const controls = held ? HELD_CONTROL : bitDrives(I80386DX_CONTROL_PINS, controlValue);
         if (packed) return {address, data, controls};
         return {...(address === null ? RELEASED_ADDRESS : bitDrives(ADDRESS, address)),
             ...(data === null ? RELEASED_DATA : bitDrives(DATA, data)), ...controls};
@@ -219,7 +226,7 @@ export class I80386DXBus {
         if (narrow && !cycle.secondBeat && cycle.lane < 2 && cycle.lane + cycle.width > 2) {
             cycle.secondBeat = true;
             cycle.lowerWord = data & 0xffff;
-            cycle.pins = {...cycle.pins, be0_n: 1, be1_n: 1};
+            cycle.controlValue |= CONTROL_BITS.be0_n | CONTROL_BITS.be1_n;
             if (cycle.write) cycle.data = mirrorUpperWord(cycle.word) >>> 0;
             this.#state = 'T1';
             return null;

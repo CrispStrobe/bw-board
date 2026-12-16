@@ -6,7 +6,7 @@ import {NS16C550} from '../ns16c550.js';
 import {FDC_PORT_BASE, chsToLba, imageSize} from '../upd765.js';
 import {CompiledDigitalCircuit} from './compiled-digital-circuit.js';
 import {CircuitFault, DigitalCircuit, bitDrives, bitPins, readBits} from './digital-circuit.js';
-import {decodeI80386DXInterruptAcknowledge, I80386DXBus} from './i80386dx-bus.js';
+import {decodeI80386DXInterruptAcknowledge, I80386DXBus, I80386DX_CONTROL_PINS} from './i80386dx-bus.js';
 import {Wired386DX8237, Wired386DX8237Cascade} from './i80386dx-8237.js';
 import {Wired386DXFloppy} from './i80386dx-fdc.js';
 import {
@@ -857,14 +857,16 @@ export function createI80386DXMemoryBoard({
     if (pga && cpuPins) cpu.bindPackageInputs(cpuPins);
     const driveAddress = cpuPins?.vectorDriver(ADDRESS.map(cpuTerminal));
     const driveData = cpuPins?.vectorDriver(DATA.map(cpuTerminal));
+    const driveCPUControl = cpuPins?.vectorDriver(I80386DX_CONTROL_PINS.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));
     const readCPU = signal => readCPUTerminal(cpuTerminal(signal));
     const readControl = compiled ? circuit.bind('control').require : pin => circuit.require('control', pin);
     const dmaBinding = compiled && dma ? circuit.bind('dma') : null;
     const driveDMAAddress = dmaBinding?.vectorDriver(ADDRESS);
     const driveDMAData = dmaBinding?.vectorDriver(DATA);
-    const dmaControlPins = dmaBinding ? dmaPins.filter(pin => !ADDRESS.includes(pin) && !DATA.includes(pin)) : [];
-    const releaseDMAControls = Object.fromEntries(dmaControlPins.map(pin => [pin, 'Z']));
+    const dmaControlPins = I80386DX_CONTROL_PINS.filter(pin => pin !== 'hlda');
+    const driveDMAControl = dmaBinding?.vectorDriver(dmaControlPins);
+    const dmaControlReleaseMask = (1 << dmaControlPins.length) - 1;
     const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
     const bindOutput = (part, pin) => compiled ? circuit.bind(part).vectorDriver([pin]) :
         value => circuit.drive(part, {[pin]: value});
@@ -942,11 +944,10 @@ export function createI80386DXMemoryBoard({
         }
         let pins;
         if (dmaBinding) {
-            const {address, data, controls} = dmaBus.beginPhase(readDMA, true);
-            const {hlda: _unused, ...levels} = controls;
+            const {address, data, controlValue, controlZ} = dmaBus.beginPhase(readDMA, 'vector');
             driveDMAAddress(address ?? 0, address === null ? 0x3fffffff : 0);
             driveDMAData(isaDMA ? 0 : data ?? 0, isaDMA || data === null ? 0xffffffff : 0);
-            dmaBinding.drive(levels);
+            driveDMAControl(controlValue, controlZ);
             // ISA peripherals drive the write lanes under their own DACK#.
             if (isaDMA && !streams.get(dmaJob.channel).model.floppy && data !== null) pins = bitDrives(DATA, data);
             else pins = RELEASED_DATA;
@@ -1047,7 +1048,7 @@ export function createI80386DXMemoryBoard({
                     if (dmaBinding) {
                         driveDMAAddress(0, 0x3fffffff);
                         driveDMAData(0, 0xffffffff);
-                        dmaBinding.drive(releaseDMAControls);
+                        driveDMAControl(0, dmaControlReleaseMask);
                     } else circuit.drive('dma', idleDMA);
                     releaseDMAPins = false;
                 }
@@ -1140,10 +1141,10 @@ export function createI80386DXMemoryBoard({
                 circuit.settle();
             }
             if (cpuPins) {
-                const {address, data, controls} = cpu.beginPhase(readCPUTerminal, true);
+                const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector');
                 driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
                 driveData(data ?? 0, data === null ? 0xffffffff : 0);
-                cpuPins.drive(controls);
+                driveCPUControl(controlValue, controlZ);
             } else circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
             circuit.settle();
             if (cascade) {
