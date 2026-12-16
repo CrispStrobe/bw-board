@@ -159,6 +159,7 @@ export function createI80386WorkerSession(pc, {onUpdate = () => {}} = {}) {
         // submit motion separately so the keyboard queue still makes progress.
         sendMouse: event => submit(() => pc.mouseIn(event)),
         readMemory: (address, length) => submit(() => pc.readMemory(address, length)),
+        snapshotAtaMaster: () => submit(() => pc.snapshotAtaMaster()),
         captureFloppy: () => submit(() => pc.captureFloppy()),
         setBreakpoint: spec => submit(() => pc.setBreakpoint(spec)),
         clearBreakpoint: id => submit(() => pc.clearBreakpoint(id)),

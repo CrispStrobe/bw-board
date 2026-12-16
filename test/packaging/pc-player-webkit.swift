@@ -139,9 +139,39 @@ final class Probe: NSObject, WKNavigationDelegate {
         const releaseStart = serialText().length;
         window.dispatchEvent(new Event('blur'));
         await wait(() => serialText().slice(releaseStart).includes(packet(8, 0, 0)), 'blur releases guest mouse');
+        assert(get('save-hdd').disabled, 'no save button without an ATA disk');
+        bios.set([
+            0xfa, 0xba, 0xf6, 1, 0xb0, 0xa0, 0xee, 0x4a, 0x30, 0xc0, 0xee, 0x4a, 0xee,
+            0x4a, 0xb0, 1, 0xee, 0x4a, 0xee, // ATA master, CHS 0/0/1, count 1.
+            0xba, 0xf7, 1, 0xb0, 0x30, 0xee, 0xec, 0xa8, 8, 0x74, 0xfb, // Write sector and wait for DRQ.
+            0xba, 0xf8, 3, 0xb0, 0x3e, 0xee, // Ready marker with ATA write still pending.
+            0xe4, 0x64, 0xa8, 1, 0x74, 0xfa, 0xe4, 0x60, 0x3c, 0x30, 0x75, 0xf4, // Wait for B.
+            0xba, 0xf0, 1, 0xb8, 0x42, 0x57, 0xb9, 0, 1, 0xef, 0xe2, 0xfd, // Write 256 words.
+            0xba, 0xf8, 3, 0xb0, 0x2b, 0xee, 0xf4 // Completion marker.
+        ], 0x100);
+        setFile('bios', bios);
+        const disk = new Uint8Array(4 * 17 * 512).fill(0xcc);
+        setFile('hdd', disk);
+        get('boot').click();
+        await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'guest started ATA write');
+        download = undefined;
+        captured = undefined;
+        get('save-hdd').click();
+        await wait(() => get('error').textContent.includes('finish disk I/O'), 'busy ATA export refusal');
+        assert(!download && !captured, 'active ATA export produces no file');
+        get('run').click();
+        await wait(() => !get('pause').disabled, 'resume pending write');
+        key('keydown', 'KeyB');
+        await wait(() => serialText() === '>+', 'guest completed ATA write');
+        get('save-hdd').click();
+        await wait(() => download, 'ATA disk download');
+        assert(download === '386-hard-disk.img', 'named ATA download');
+        const savedDisk = new Uint8Array(await captured.arrayBuffer());
+        assert(savedDisk.length === disk.length &&
+            savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 3, 'page leaves no live Worker');
-        return 'Passed: console, screen, guest keyboard and PS/2 motion, press/release and blur, floppy download, Worker cleanup';
+        assert(terminated === 4, 'page leaves no live Worker');
+        return 'Passed: console, screen, keyboard, PS/2, floppy and safe ATA export, Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

@@ -31,11 +31,17 @@ test('headless 386 schedules real keyboard and UART input, saves the framebuffer
 
     const result = run(['--bios', path('bios.bin'), '--floppy', path('floppy.img'), '--hdd', path('disk.img'),
         '--guest-ms', '5', '--key', '2:0x1e', '--serial-in', '2:65',
-        '--screen', path('screen.ppm'), '--save-floppy', path('saved.img'), '--report', path('state.json')]);
+        '--screen', path('screen.ppm'), '--save-floppy', path('saved.img'), '--save-hdd', path('ata-copy.img'), '--report', path('state.json')]);
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr.toString());
     assert.deepEqual([...result.stdout], [65, 0x1e]);
     assert.deepEqual(await readFile(path('saved.img')), floppy);
+    assert.deepEqual(await readFile(path('ata-copy.img')), await readFile(path('disk.img')));
+    const cannotOverwrite = run(['--bios', path('bios.bin'), '--hdd', path('disk.img'),
+        '--guest-ms', '1', '--save-hdd', path('disk.img')]);
+    assert.ifError(cannotOverwrite.error);
+    assert.equal(cannotOverwrite.status, 1);
+    assert.match(cannotOverwrite.stderr.toString(), /EEXIST/);
     const frame = await readFile(path('screen.ppm'));
     const header = /^P6\n(\d+) (\d+)\n255\n/.exec(frame.toString('ascii', 0, 32));
     assert.ok(header);
@@ -66,6 +72,7 @@ test('headless 386 rejects out-of-window input, floppy capture without a disk an
         [['--guest-ms', '5', '--key', '5:0x1e'], /MS below --guest-ms/],
         [['--serial-in', '0:256'], /BYTE in 0–255/],
         [['--save-floppy', join(dir, 'out.img')], /requires --floppy/],
+        [['--save-hdd', join(dir, 'out.img')], /requires --hdd/],
         [['--floppy', floppy], /floppy image must be/],
         [['--hdd', floppy], /ATA image size is not divisible/]
     ]) {

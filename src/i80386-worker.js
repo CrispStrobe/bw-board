@@ -66,6 +66,7 @@ export async function createI80386Worker(options = {}, {worker, signal} = {}) {
         snapshot: ({video = true} = {}) => request('snapshot', {video}),
         keyIn: byte => request('key', {byte}),
         mouseIn: ({dx, dy, buttons}) => request('mouse', {kind: 'mouse', dx, dy, buttons}),
+        snapshotAtaMaster: () => request('snapshotAtaMaster'),
         captureFloppy: () => request('captureFloppy'),
         stepInstruction: ({video = true} = {}) => request('stepInstruction', {video}),
         sendSerial: byte => request('serial', {byte}),

@@ -1,10 +1,23 @@
-## Standalone 386 ATA disk export — CLAIMED, 2026-12-16
+## Standalone 386 raw ATA geometry — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `7ef13da`. Scope: admit explicit heads and sectors
+when opening a raw image through the standalone player and CLI, infer
+cylinders from the image, and keep the chosen geometry across export
+and reopen. Own the geometry parser, explicit adapter path, package
+UI/CLI/types and focused tests. Default geometry, managed workflows,
+and the ATA device implementation stay in their existing lanes.
+
+## Standalone 386 ATA disk export — DONE, 2026-12-16
 
 Owner: Codex. Base: `d49ad60`. Scope: expose the existing stopped,
 idle ATA-master snapshot over the 386 Worker, standalone player and CLI.
 Own those callers, package types, tests and operator notes. The ATA
 device, snapshot policy, managed-machine paths and firmware stay in
 their existing lanes.
+Verification: 42 focused Node 22 checks, five offline package checks and a
+Deno types check passed. Windowless WebKit refused an active ATA write,
+resumed the guest and downloaded the modified image after completion.
+Hosted CI was skipped.
 
 ## Standalone 386 PS/2 pointer — DONE, 2026-12-16
 

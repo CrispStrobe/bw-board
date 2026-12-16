@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createNodeI80386Worker} from '../scripts/lib/i80386-worker-node.mjs';
 import {createI80386Worker} from '../src/i80386-worker.js';
@@ -168,4 +169,40 @@ test('aborting worker ownership cancels initialization and an in-flight slice', 
     lifetime.abort(new Error('controller closed'));
     await assert.rejects(slicing, /controller closed/);
     await assert.rejects(pc.snapshot(), /closed/);
+});
+
+
+test('ATA Worker export refuses an active transfer and copies the completed guest write', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    const program = [
+        0xfa, 0xba, 0xf6, 0x01, 0xb0, 0xa0, 0xee, // ATA master, head 0.
+        0x4a, 0x30, 0xc0, 0xee, 0x4a, 0xee, 0x4a, 0xb0, 1, 0xee, 0x4a, 0xee, // CHS 0/0/1, count 1.
+        0xba, 0xf7, 1, 0xb0, 0x30, 0xee, 0xec, 0xa8, 8, 0x74, 0xfb, // Write sector and wait for DRQ.
+        0xba, 0xf0, 1, 0xb8, 0x42, 0x57, 0xb9, 0, 1, 0xef, 0xe2, 0xfd, 0xf4 // Write 256 words.
+    ];
+    bios.set(program, 0x100);
+    const hdd = new Uint8Array(4 * 17 * 512).fill(0xcc);
+    const pc = await createI80386Worker({media: {bios, hdd}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+    const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + program.indexOf(0xef)});
+    await pc.resume();
+    assert.equal((await pc.snapshotAtaMaster()).refused.code, 'snapshot-running');
+    assert.equal((await pc.advance(1_000_000)).haltReason.bp, bp);
+    assert.equal((await pc.snapshotAtaMaster()).refused.code, 'snapshot-ata-busy');
+    await pc.clearBreakpoint(bp);
+    await pc.resume();
+    await pc.advance(1_000_000);
+    await pc.pause();
+    const snapshot = await pc.snapshotAtaMaster();
+    assert.equal(snapshot.refused, undefined);
+    assert.equal(snapshot.byteLength, hdd.length);
+    assert.deepEqual(snapshot.geometry, {cylinders: 1, heads: 4, sectors: 17});
+    const expected = hdd.slice();
+    for (let i = 0; i < 512; i += 2) expected.set([0x42, 0x57], i);
+    assert.deepEqual(snapshot.bytes, expected);
+    assert.equal(snapshot.sha256, createHash('sha256').update(expected).digest('hex'));
+    assert.ok(hdd.every(byte => byte === 0xcc));
+    snapshot.bytes[0] = 0xff;
+    assert.equal((await pc.snapshotAtaMaster()).bytes[0], 0x42);
 });
