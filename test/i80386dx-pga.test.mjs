@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
-import {I80386DXPGA, I80386DX_PGA132, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
+import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circuit.js';
+import {I80386DXPGA, I80386DX_PGA132, I80386DX_PGA_IDLE_INPUTS, i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
 
 test('Intel PGA-132 exposes distinct holes for the 20 VCC, 21 VSS, and eight NC pins', () => {
     const pga = Object.entries(I80386DX_PGA132);
@@ -127,3 +128,39 @@ test('the topology describes installed wiring without exposing mutable solver st
     board.stepPhase({reset: true});
     assert.throws(() => board.runPhases(32), /FLOATING: cpu\.h12/);
 });
+
+for (const [phase, signal, level, error] of [
+    ['beginPhase', 'hold', 1, /UNSUPPORTED_INPUT: hold/],
+    ['endPhase', 'vcc', 0, /PGA_POWER: A1/],
+    ['endPhase', 'clk2', 'Z', /FLOATING: cpu\.f12/]
+]) {
+    test(`compiled: PGA input checks catch a change to ${signal} at ${phase}`, () => {
+        const cpu = new I80386DXPGA({enabled: true});
+        const inputs = {...I80386DX_PGA_IDLE_INPUTS, vcc: 1, vss: 0, clk2: 1, reset: 1, ready_n: 1, bs16_n: 1};
+        const pins = Object.keys(inputs);
+        const wires = Object.entries(I80386DX_PGA132)
+            .filter(([, name]) => Object.hasOwn(inputs, name))
+            .map(([pin, name]) => ({from: 'inputs', fromTerminal: name, to: 'cpu', toTerminal: pin}));
+        const circuit = new CompiledDigitalCircuit({
+            enabled: true, parts: [cpu.part(), {id: 'inputs', pins, outputs: pins}], wires
+        });
+        circuit.drive('inputs', inputs);
+        circuit.settle();
+        const binding = circuit.bind('cpu');
+        let supplyChecks = 0;
+        const read = pin => {
+            if (pin === 'A1') supplyChecks++;
+            return binding.require(pin);
+        };
+        cpu.bindPackageInputs({...binding, require: read});
+        cpu.beginPhase(read);
+        cpu.endPhase(read);
+        assert.equal(supplyChecks, 1, 'settled, unchanged package pins are checked once');
+        if (phase === 'endPhase') cpu.beginPhase(read);
+
+        circuit.drive('inputs', {[signal]: level});
+        circuit.settle();
+        assert.throws(() => cpu[phase](read), error);
+        assert.equal(supplyChecks, 2, 'a changed package input triggers validation');
+    });
+}

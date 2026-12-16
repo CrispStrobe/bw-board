@@ -854,6 +854,7 @@ export function createI80386DXMemoryBoard({
     const memoryPins = compiled ? chips.map(chip => chip.scheduledBinding(circuit.bind(chip.id))) : null;
     const settleMemory = () => settleBusMemories(circuit, chips, 8, memoryPins);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
+    if (pga && cpuPins) cpu.bindPackageInputs(cpuPins);
     const driveAddress = cpuPins?.vectorDriver(ADDRESS.map(cpuTerminal));
     const driveData = cpuPins?.vectorDriver(DATA.map(cpuTerminal));
     const readCPUTerminal = cpuPins?.require ?? (pin => circuit.require('cpu', pin));

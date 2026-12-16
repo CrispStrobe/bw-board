@@ -46,15 +46,25 @@ function level(read, pin) {
 /** Physical terminal adapter for the explicitly phase-stepped boot CPU. */
 export class I80386DXPGA {
     #cpu;
-    #interrupts;
-    #nmi;
-    #hold;
+    #idleInputs;
+    #boundRead;
+    #watchPackageInputs;
+    #packageInputsValid = false;
 
     constructor(options) {
-        this.#interrupts = options?.interrupts === true;
-        this.#nmi = options?.nmi === true;
-        this.#hold = options?.hold === true;
+        this.#idleInputs = Object.entries(I80386DX_PGA_IDLE_INPUTS)
+            .filter(([signal]) => !(signal === 'intr' && options?.interrupts === true) &&
+                !(signal === 'nmi' && options?.nmi === true) && !(signal === 'hold' && options?.hold === true))
+            .map(([signal, idle]) => ({signal, idle, pin: i80386DXPackagePin(signal)}));
         this.#cpu = new I80386DXBootCPU(options);
+    }
+
+    // The compiled solver invalidates this check when any watched net changes.
+    bindPackageInputs(binding) {
+        const idlePins = this.#idleInputs.map(({pin}) => pin);
+        this.#watchPackageInputs = binding.watch([...VCC, ...VSS, i80386DXPackagePin('clk2'), ...idlePins]);
+        this.#boundRead = binding.require;
+        this.#packageInputsValid = false;
     }
 
     part(id = 'cpu') {
@@ -89,6 +99,12 @@ export class I80386DXPGA {
     }
 
     #checkPins(read) {
+        const watched = read === this.#boundRead && this.#watchPackageInputs;
+        if (watched) {
+            const changed = watched();
+            if (this.#packageInputsValid && !changed) return;
+            this.#packageInputsValid = false;
+        }
         for (const [pins, expected] of [[VCC, 1], [VSS, 0]]) {
             for (const pin of pins) {
                 if (level(read, pin) !== expected) {
@@ -99,11 +115,9 @@ export class I80386DXPGA {
         // The caller supplies the phase boundary. CLK2 must be connected,
         // but this adapter does not infer a phase from its waveform.
         level(read, i80386DXPackagePin('clk2'));
-        for (const [signal, idle] of Object.entries(I80386DX_PGA_IDLE_INPUTS)) {
-            if ((signal === 'intr' && this.#interrupts) || (signal === 'nmi' && this.#nmi) ||
-                (signal === 'hold' && this.#hold)) continue;
-            const pin = i80386DXPackagePin(signal);
+        for (const {signal, idle, pin} of this.#idleInputs) {
             if (level(read, pin) !== idle) throw new CircuitFault('UNSUPPORTED_INPUT', `${signal} at PGA ${pin}`);
         }
+        if (watched) this.#packageInputsValid = true;
     }
 }

@@ -773,7 +773,11 @@ Add `--timing` to report wall time, host CPU time, bus phases per
 second, and retired guest instructions per second for the requested
 run. The measurement starts after board construction and reset.
 Disk and UART waits count toward bus phases and wall time, so report
-the boot stage and phase budget when comparing runs. The default
+the boot stage and phase budget when comparing runs. The compiled PGA
+checks package power, CLK2 and fixed inputs on the initial phase and
+when the solver publishes a change on those nets. The CPU still
+samples its active bus and interrupt inputs as the phases advance.
+The default
 budget is 24,000 phases. An explicit budget must leave room to count
 the reset phase within JavaScript's safe integer range.
 
@@ -996,8 +1000,14 @@ when the run was stopped under host contention.
 
 A later run from reset with scripted serial replies reached
 `1FE0:7DD0` at 524,288 phases and recorded 16,896 floppy DMA bytes.
-It was stopped during the loader under host contention. The language
-menu and installer confirmation still need a full run from reset.
+It was stopped during the loader under host contention.
+
+A subsequent run from reset with BIOS format-table support used the
+unaltered 1.44 MB FreeDOS 1.4 boot floppy with 640 KiB of SRAM. The
+first progress record was at `1FE0:7DD0` after 1,048,576 phases with
+32,768 DMA bytes. At 2,097,152 phases execution had reached
+`0060:B585` with 58,880 DMA bytes. The run was stopped under host
+contention before the language menu or installer confirmation.
 
 ## Kernel startup in high conventional memory
 

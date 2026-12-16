@@ -1,3 +1,11 @@
+## Wired 386DX PGA validation during cold boot — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `710d3f0a`. Branch: `fix/wired-386dx-freedos-cold-qualification`.
+Scope: compiled-circuit net change notifications for package power,
+CLK2 and fixed inputs. Tests check stable inputs and faults on changed signals.
+The official FreeDOS 1.4 disk reached `0060:B585` from reset after
+2,097,152 phases before the run stopped under host contention.
+
 ## Wired 386DX BIOS format parameter table — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `1f89f91d`. Branch: `fix/wired-386dx-bios-format-table`.
