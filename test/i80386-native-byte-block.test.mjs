@@ -76,6 +76,18 @@ test('real paged bytes execute a linked native loop with AT cycle accounting',as
   assert.deepEqual(state(fast.machine),before);
 });
 
+test('a native runner rejects prepared blocks decoded for another board', async () => {
+  const first = await fixture(true), second = await fixture(true);
+  const a = await createI80386NativeByteRunner(first.machine, first.bridge);
+  const b = await createI80386NativeByteRunner(second.machine, second.bridge);
+  const block = a.decode(3);
+  assert.equal(isI80386NativeByteBlockValid(block), true);
+  const before = state(second.machine);
+  assert.deepEqual(b.run(block, 3), {instructions: 0, cycles: 0, reason: 'fallback'});
+  assert.deepEqual(state(second.machine), before);
+  assert.equal(b.run(b.decode(3), 3).instructions, 3);
+});
+
 test('reads on the same page and segment share a validation guard', async () => {
   const fast = await fixture(true), slow = await fixture(false);
   for (const {machine, put32} of [fast, slow]) {

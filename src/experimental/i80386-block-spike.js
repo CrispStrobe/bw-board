@@ -3,6 +3,8 @@ const REASONS = ['done', 'event', 'unsupported', 'fault-boundary'];
 const RAM_BYTES = 1 << 24;
 const MEMORY_PAGES = 258;
 let bundledModule;
+const programResidency = new WeakMap();
+const preparedPrograms = new WeakMap();
 
 async function moduleBytes() {
   const url = new URL('../../wasm/i80386-block-spike.wasm', import.meta.url);
@@ -27,7 +29,16 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
   const memory = ramBridge?.memory ?? new WebAssembly.Memory({initial: MEMORY_PAGES, maximum: MEMORY_PAGES});
   if (!(memory instanceof WebAssembly.Memory) || memory.buffer.byteLength !== MEMORY_PAGES * 65536)
     throw new TypeError('i80386 block spike needs the fixed shared memory layout');
+  // Instances attached to one bridge share the ABI's program buffer.
+  let residency = programResidency.get(memory);
+  if (!residency) {
+    residency = {program: undefined, reusable: true};
+    programResidency.set(memory, residency);
+  }
+  // An external module can modify the shared buffer outside our setters.
+  if (wasmBytes) residency.reusable = false;
   const {exports: wasm} = await WebAssembly.instantiate(module, {env: {memory}});
+  residency.program = undefined;
   if (wasm.block_spike_version() !== 13) throw new Error('i80386 block spike ABI mismatch');
   const words = new Uint32Array(memory.buffer);
   const stateAt = wasm.block_spike_state_ptr() >>> 2;
@@ -38,6 +49,37 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
       ram.length !== RAM_BYTES ||
       wasm.block_spike_bind_ram(ram.byteOffset, ram.length) !== 1)
     throw new TypeError('i80386 block spike needs guest RAM below its private state');
+  function checkProgram(instructions) {
+    if (!Array.isArray(instructions) || instructions.length > capacity)
+      throw new RangeError('i80386 block spike program exceeds fixed capacity');
+  }
+
+  function writeProgram(destination, offset, instructions) {
+    for (let i = 0; i < instructions.length; i++) {
+      const {op, dst = 0, src = 0, width = 32, length = 1,
+        base = 8, index = 8, scale = 0, disp = 0, lo = 0, hi = 0} = instructions[i];
+      const at = offset + i * 11;
+      destination[at] = op >>> 0;
+      destination[at + 1] = dst >>> 0;
+      destination[at + 2] = src >>> 0;
+      destination[at + 3] = width >>> 0;
+      destination[at + 4] = length >>> 0;
+      destination[at + 5] = base >>> 0;
+      destination[at + 6] = index >>> 0;
+      destination[at + 7] = scale >>> 0;
+      destination[at + 8] = disp >>> 0;
+      destination[at + 9] = lo >>> 0;
+      destination[at + 10] = hi >>> 0;
+    }
+  }
+
+  function packProgram(instructions) {
+    checkProgram(instructions);
+    const packed = new Uint32Array(instructions.length * 11);
+    writeProgram(packed, 0, instructions);
+    return packed;
+  }
+
   return {
     capacity, memory, ram,
     setState({regs, eip = 0, eflags = 2, cycles = 0}) {
@@ -79,51 +121,32 @@ export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
         eip: words[stateAt + 8], eflags: words[stateAt + 9], cycles: words[stateAt + 10]};
     },
     setProgram(instructions) {
-      if (!Array.isArray(instructions) || instructions.length > capacity)
-        throw new RangeError('i80386 block spike program exceeds fixed capacity');
-      for (let i = 0; i < instructions.length; i++) {
-        const {op, dst = 0, src = 0, width = 32, length = 1,
-          base = 8, index = 8, scale = 0, disp = 0, lo = 0, hi = 0} = instructions[i];
-        const at = programAt + i * 11;
-        words[at] = op >>> 0;
-        words[at + 1] = dst >>> 0;
-        words[at + 2] = src >>> 0;
-        words[at + 3] = width >>> 0;
-        words[at + 4] = length >>> 0;
-        words[at + 5] = base >>> 0;
-        words[at + 6] = index >>> 0;
-        words[at + 7] = scale >>> 0;
-        words[at + 8] = disp >>> 0;
-        words[at + 9] = lo >>> 0;
-        words[at + 10] = hi >>> 0;
-      }
+      checkProgram(instructions);
+      residency.program = undefined;
+      writeProgram(words, programAt, instructions);
     },
-    packProgram(instructions) {
-      if (!Array.isArray(instructions) || instructions.length > capacity)
-        throw new RangeError('i80386 block spike program exceeds fixed capacity');
-      const packed = new Uint32Array(instructions.length * 11);
-      for (let i = 0; i < instructions.length; i++) {
-        const {op, dst = 0, src = 0, width = 32, length = 1,
-          base = 8, index = 8, scale = 0, disp = 0, lo = 0, hi = 0} = instructions[i];
-        const at = i * 11;
-        packed[at] = op >>> 0;
-        packed[at + 1] = dst >>> 0;
-        packed[at + 2] = src >>> 0;
-        packed[at + 3] = width >>> 0;
-        packed[at + 4] = length >>> 0;
-        packed[at + 5] = base >>> 0;
-        packed[at + 6] = index >>> 0;
-        packed[at + 7] = scale >>> 0;
-        packed[at + 8] = disp >>> 0;
-        packed[at + 9] = lo >>> 0;
-        packed[at + 10] = hi >>> 0;
-      }
-      return packed;
+    packProgram,
+    prepareProgram(instructions) {
+      const prepared = {};
+      preparedPrograms.set(prepared, packProgram(instructions));
+      return prepared;
+    },
+    loadPreparedProgram(prepared) {
+      const canReuse = residency.reusable;
+      if (canReuse && prepared !== undefined && residency.program === prepared) return false;
+      const packed = preparedPrograms.get(prepared);
+      if (!packed) throw new TypeError('i80386 block spike needs a prepared program');
+      if (packed.length > capacity * 11)
+        throw new RangeError('i80386 block spike packed program exceeds fixed capacity');
+      words.set(packed, programAt);
+      if (canReuse) residency.program = prepared;
+      return true;
     },
     setPackedProgram(packed) {
       if (!(packed instanceof Uint32Array) || packed.length > capacity * 11 ||
           packed.length % 11 !== 0)
         throw new RangeError('i80386 block spike packed program exceeds fixed capacity');
+      residency.program = undefined;
       words.set(packed, programAt);
     },
     run(start, end, eventBudget) {

@@ -277,7 +277,7 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
   return {
     decode(maxInstructions=8, miss) {
       const block=decodeI80386NativeByteBlock(machine,maxInstructions,miss);
-      if (block) block.packedProgram=native.packProgram(block.instructions);
+      if (block) block.preparedProgram=native.prepareProgram(block.instructions);
       return block;
     },
     run(block, maxInstructions=8) {
@@ -287,7 +287,7 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
       const repeatString=block?.instructions?.[0]?.op === 17 ||
         block?.instructions?.[0]?.op === 20 ||
         block?.instructions?.[0]?.op === 21;
-      if (!isI80386NativeByteBlockValid(block) || cpu.halted || cpu.shutdown ||
+      if (block?.machine !== machine || !isI80386NativeByteBlockValid(block) || cpu.halted || cpu.shutdown ||
           machine._cycleEst !== null ||
           cpu.eflags & (0x100 | 0x10000) || cpu._interruptShadow || cpu._nmiShadow ||
           cpu._debugShadow || (repeatString
@@ -321,8 +321,8 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
           ? Math.ceil((machine._lapicTimerNext-machine.cycles)/charge) : 64);
       if (budget < 1) return {instructions:0,cycles:0,reason:'chip-event'};
       native.setCpuState(cpu);
-      native.setPackedProgram(block.packedProgram ??=
-        native.packProgram(block.instructions));
+      native.loadPreparedProgram(block.preparedProgram ??=
+        native.prepareProgram(block.instructions));
       const result=native.run(0,block.instructions.length,budget);
       native.copyStateToCpu(cpu);
       if (repeatString && result.completed && !cpu.ecx) cpu._repeatContext=null;

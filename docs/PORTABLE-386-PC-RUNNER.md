@@ -159,6 +159,12 @@ that use the same linear page and segment. Each load checks its own
 effective address and width. Distinct linear aliases and DS/SS views
 keep independent guards.
 
+Version 0.34 leaves a prepared block in the WASM instruction buffer
+between successive batches. Switching programs or using another loader
+on the same memory invalidates residency. The dispatcher still validates
+code and RAM, updates CPU state and respects event deadlines on every
+batch.
+
 ### Experimental 32-bit WASM dispatch
 
 Choose **Execution → WASM blocks (experimental)** before booting a guest,
@@ -230,6 +236,13 @@ took a median of 214.71 ms with 0.32 and 145.66 ms with 0.33 over nine
 alternating pairs. Both versions ran 40,067 WASM batches with matching
 final CPU state and cycle counts. Host load varied during this
 synthetic measurement.
+
+For a three-instruction protected-mode loop with a three-instruction
+dispatch budget, 0.34 copied the prepared program 203 times across
+100,000 WASM batches. Version 0.33 copied it once per batch. Short
+blocks around device deadlines account for the remaining copies.
+Final CPU state and cycle counts matched across nine 1.5-million-step
+timing pairs. Wall timings varied substantially under host load.
 
 ### Interpreter ROM and RAM read throughput
 
