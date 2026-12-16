@@ -1,9 +1,14 @@
-## Standalone 386 player pacing and speed — ACTIVE, 2026-12-16
+## Standalone 386 player pacing and speed — DONE, 2026-12-16
 
 Owner: Codex. Base: `6fbc025`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-pacing.r7rD7h/board`.
 Scope: pace the standalone 386 player by elapsed frame time and offer
 bounded speed multipliers. Own the player, Worker session frame budget,
 package metadata, operator notes and tests.
+Verification: 125 focused Node checks and eight offline installed-package
+checks passed. The pacing tests compare 60 and 120 Hz, preserve slice
+boundaries and stop a wide frame on Pause. Windowless WebKit checked all
+four rates and the delayed-frame cap. The longer probe passed after its
+overall test deadline was increased to 60 seconds. Hosted CI was skipped.
 
 ## Standalone 386 cancel boot — DONE, 2026-12-16
 

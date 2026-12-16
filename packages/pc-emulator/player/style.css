@@ -29,6 +29,7 @@ button:not(:disabled) { cursor: pointer; }
 
 #screen-panel { display: grid; gap: .5rem; padding: .7rem; border-radius: .5rem; background: #1a2533; color: #e6edf6; }
 .toolbar { align-items: center; }
+#speed-control { display: flex; align-items: center; gap: .3rem; }
 #status { margin-inline-start: auto; }
 #screen { display: block; width: 100%; height: auto; max-height: 65vh; object-fit: contain; background: #080b10; image-rendering: pixelated; }
 #screen:focus-visible { outline: 2px solid #91c9ff; outline-offset: -2px; }
