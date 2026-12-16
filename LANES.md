@@ -1,4 +1,4 @@
-## Standalone 386 raw ATA geometry — CLAIMED, 2026-12-16
+## Standalone 386 raw ATA geometry — DONE, 2026-12-16
 
 Owner: Codex. Base: `7ef13da`. Scope: admit explicit heads and sectors
 when opening a raw image through the standalone player and CLI, infer
@@ -6,6 +6,11 @@ cylinders from the image, and keep the chosen geometry across export
 and reopen. Own the geometry parser, explicit adapter path, package
 UI/CLI/types and focused tests. Default geometry, managed workflows,
 and the ATA device implementation stay in their existing lanes.
+Verification: 43 focused Node 22 tests and five offline installation checks
+passed. Bochs BIOS reported and read from explicit 8x32 and 16x63 layouts,
+and booted the 8x32 export after reopening it. Windowless WebKit checked
+layout refusal, labeled export and reopen in the installed player.
+Hosted CI was skipped.
 
 ## Standalone 386 ATA disk export — DONE, 2026-12-16
 

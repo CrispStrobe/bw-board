@@ -3,6 +3,7 @@
 import {constants} from 'node:fs';
 import {open, writeFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
+import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {I80386_SLICE_NS} from '../src/i80386-worker-protocol.js';
 import {createNodeI80386Worker} from './lib/i80386-worker-node.mjs';
@@ -13,7 +14,8 @@ Media (local files)
   --profile at|freedos-vga    Functional 386 profile (default at)
   --vga-rom FILE             VGA option ROM for freedos-vga
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
-  --hdd FILE                 Raw ATA disk with 4 heads and 17 sectors per track
+  --hdd FILE                 Raw ATA disk (default layout 4x17)
+  --ata-layout HEADSxSECTORS  Explicit raw disk layout, such as 16x63
 
 Execution
   --guest-ms N               Simulated budget, 1–60000 ms (default 1000)
@@ -33,7 +35,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
-    'screen', 'save-floppy', 'save-hdd', 'report'].map(name => [name, {type: 'string'}]));
+    'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'},
     key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
@@ -103,6 +105,7 @@ async function run(values) {
     if (values['vga-rom'] !== undefined && profile === 'at') throw new Error('--vga-rom requires --profile freedos-vga');
     if (values['save-floppy'] && !values.floppy) throw new Error('--save-floppy requires --floppy');
     if (values['save-hdd'] && !values.hdd) throw new Error('--save-hdd requires --hdd');
+    if (values['ata-layout'] !== undefined && !values.hdd) throw new Error('--ata-layout requires --hdd');
     const guestMs = duration(values['guest-ms'] ?? '1000', 'guest-ms', 60000);
     const wallMs = duration(values['wall-ms'] ?? '120000', 'wall-ms', 300000);
     const inputs = [
@@ -114,8 +117,9 @@ async function run(values) {
         if (values[slot] !== undefined) media[slot] = await readMedia(values[slot], limit);
     }
 
+    const ataGeometry = values['ata-layout'] === undefined ? undefined : parseAtaLayout(values['ata-layout'], media.hdd.length);
     const deadline = AbortSignal.timeout(wallMs);
-    const pc = await createI80386Worker({profile: profile === 'at' ? undefined : profile, media},
+    const pc = await createI80386Worker({profile: profile === 'at' ? undefined : profile, media, ataGeometry},
         {worker: createNodeI80386Worker(), signal: deadline});
     const budget = guestMs * 1e6;
     let elapsed = 0, cursor = 0, droppedSerialBytes = 0;

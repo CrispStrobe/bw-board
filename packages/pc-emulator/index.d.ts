@@ -4,6 +4,8 @@ export interface PcOptions {
     /** Omit for the default AT/CGA profile. */
     profile?: 'freedos-vga';
     media: {bios: Uint8Array; 'vga-rom'?: Uint8Array; floppy?: Uint8Array; hdd?: Uint8Array};
+    /** Geometry for the hdd media slot. Defaults to 4 heads and 17 sectors. */
+    ataGeometry?: {cylinders: number; heads: number; sectors: number};
     nativeBlocks?: boolean;
 }
 

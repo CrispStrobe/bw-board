@@ -80,17 +80,19 @@ test('the installed pointer keeps click edges ordered and releases after a busy 
     assert.deepEqual(packets.slice(3), [{dx: 0, dy: 0, buttons: 2}, {dx: 0, dy: 0, buttons: 0}]);
 });
 
-test('the installed Worker and CLI can copy a mounted ATA master disk', async t => {
-    const disk = Buffer.alloc(4 * 17 * 512, 0x4d);
-    const pc = await createNodePc({media: {bios, hdd: disk}});
+test('the installed Worker and CLI can copy a mounted ATA disk with an explicit layout', async t => {
+    const ataGeometry = {cylinders: 2, heads: 8, sectors: 32};
+    const disk = Buffer.alloc(2 * 8 * 32 * 512, 0x4d);
+    const pc = await createNodePc({media: {bios, hdd: disk}, ataGeometry});
     t.after(() => pc.close());
     const snapshot = await pc.snapshotAtaMaster();
     assert.equal(snapshot.refused, undefined);
     assert.deepEqual(Buffer.from(snapshot.bytes), disk);
+    assert.deepEqual(snapshot.geometry, ataGeometry);
     writeFileSync('ata-source.img', disk);
     writeFileSync('ata-bios.bin', bios);
     execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
-        '--bios', 'ata-bios.bin', '--guest-ms', '1', '--hdd', 'ata-source.img', '--save-hdd', 'ata-export.img'],
+        '--bios', 'ata-bios.bin', '--guest-ms', '1', '--hdd', 'ata-source.img', '--ata-layout', '8x32', '--save-hdd', 'ata-export.img'],
     {timeout: 20000});
     assert.deepEqual(readFileSync('ata-export.img'), disk);
 });

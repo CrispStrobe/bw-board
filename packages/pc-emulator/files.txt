@@ -31,6 +31,7 @@ src/experimental/vga-memory.js
 src/funscii-font.js
 src/hercules-card.js
 src/i80386-adapter.js
+src/i80386-ata-layout.js
 src/i80386-debug.js
 src/i80386-disasm.js
 src/i80386-target.js

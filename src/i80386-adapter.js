@@ -23,6 +23,22 @@ function setFloppyDriveType(rtc, type) {
   rtc.initialCmos = [...entries];
 }
 
+function setAtaDriveGeometry(rtc, {cylinders, heads, sectors}) {
+  const values = [[0x19, 47], [0x1b, cylinders & 0xff], [0x1c, cylinders >> 8],
+    [0x1d, heads], [0x1e, 0xff], [0x1f, 0xff], [0x20, heads > 8 ? 0xc8 : 0xc0],
+    [0x21, (cylinders - 1) & 0xff], [0x22, (cylinders - 1) >> 8], [0x23, sectors]];
+  const initial = new Uint8Array(0x40);
+  for (const [index, value] of rtc.initialCmos) initial[index] = value;
+  for (const cmos of [initial, rtc.ram]) {
+    cmos[0x12] = 0xf0 | (cmos[0x12] & 0x0f);
+    for (const [index, value] of values) cmos[index] = value;
+    updateCmosChecksum(cmos);
+  }
+  const entries = new Map(rtc.initialCmos);
+  for (const index of [0x12, 0x2e, 0x2f, ...values.map(([index]) => index)]) entries.set(index, initial[index]);
+  rtc.initialCmos = [...entries];
+}
+
 function browserFreeDosVgaConfig() {
   const base = PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA;
   return {...base, a20: {...base.a20, mouse: true}, chips: base.chips.map(chip => {
@@ -225,14 +241,19 @@ export function createI80386Adapter(opts = {}) {
     attachAtaImage(bytes) {
       const image = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       if (!machine.ata) {
-        const geometry = { heads: 4, sectors: 17, cylinders: image.length / (4 * 17 * 512) };
-        if (!Number.isInteger(geometry.cylinders)) throw new Error('ATA image size is not divisible by the default 4x17 geometry');
+        const geometry = opts.ataGeometry ?? { heads: 4, sectors: 17, cylinders: image.length / (4 * 17 * 512) };
+        if (!opts.ataGeometry && !Number.isInteger(geometry.cylinders))
+          throw new Error('ATA image size is not divisible by the default 4x17 geometry');
+        if (opts.ataGeometry && opts.profile === 'freedos-vga' &&
+            (geometry.cylinders > 65535 || geometry.sectors > 63))
+          throw new Error('ATA geometry exceeds the firmware CHS fields');
         machine.ata = new ExperimentalATA16(image, geometry, {
           onIRQ: active => machine.chips.pic2?.setIRQ(6, active ? 1 : 0),
           intersectorDelayCycles: 8192,
           immediateWriteDrq,
         });
         machine.attachDevice('ata', machine.ata);
+        if (opts.ataGeometry && opts.profile === 'freedos-vga') setAtaDriveGeometry(machine.chips.rtc1, geometry);
         return;
       }
       const expected = machine.ata.geometry.cylinders * machine.ata.geometry.heads * machine.ata.geometry.sectors * 512;

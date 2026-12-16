@@ -150,8 +150,15 @@ final class Probe: NSObject, WKNavigationDelegate {
             0xba, 0xf8, 3, 0xb0, 0x2b, 0xee, 0xf4 // Completion marker.
         ], 0x100);
         setFile('bios', bios);
-        const disk = new Uint8Array(4 * 17 * 512).fill(0xcc);
+        const disk = new Uint8Array(2 * 8 * 32 * 512).fill(0xcc);
         setFile('hdd', disk);
+        get('media').elements.namedItem('hdd').dispatchEvent(new Event('change'));
+        assert(!get('ata-layout-slot').hidden, 'mounted disk exposes the layout field');
+        get('ata-layout').value = '8x17';
+        get('boot').click();
+        await wait(() => get('error').textContent.includes('does not match the 8x17 layout') && !get('boot').disabled,
+            'wrong geometry is rejected before boot');
+        get('ata-layout').value = '8×32';
         get('boot').click();
         await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'guest started ATA write');
         download = undefined;
@@ -165,13 +172,16 @@ final class Probe: NSObject, WKNavigationDelegate {
         await wait(() => serialText() === '>+', 'guest completed ATA write');
         get('save-hdd').click();
         await wait(() => download, 'ATA disk download');
-        assert(download === '386-hard-disk.img', 'named ATA download');
+        assert(download === '386-hard-disk-8x32.img', 'named ATA download');
         const savedDisk = new Uint8Array(await captured.arrayBuffer());
         assert(savedDisk.length === disk.length &&
             savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
+        setFile('hdd', savedDisk);
+        get('boot').click();
+        await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'reopen exported custom-layout disk');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 4, 'page leaves no live Worker');
-        return 'Passed: console, screen, keyboard, PS/2, floppy and safe ATA export, Worker cleanup';
+        assert(terminated === 5, 'page leaves no live Worker');
+        return 'Passed: console, screen, keyboard, PS/2, floppy and ATA custom-layout export/reopen, Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)
