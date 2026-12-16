@@ -1,3 +1,11 @@
+## Standalone 386 PS/2 pointer — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `eda40ad`. Scope: add mouse input for VGA/PS/2
+guests in the standalone browser player. Own player assets and
+metadata, the Worker session's direct pointer submission method,
+related tests and operator notes. Managed PC input, CPU and device
+emulation, and firmware remain outside this lane.
+
 ## Standalone 386 COM1 input — DONE, 2026-12-16
 
 Owner: Codex. Base: `5eb4ee43`. Scope: add bounded, retryable COM1
