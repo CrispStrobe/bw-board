@@ -92,8 +92,27 @@ replacement Worker starts successfully. A failed setup restores the existing
 guest's run or pause state and keeps its media. Version 0.20 adds
 **Cancel boot** during local media reads and Worker startup. Version 0.21
 adds elapsed-time pacing and a 0.5×–4× speed selector to the browser
-player.
+player. Version 0.22 fixes breakpoint delivery after an opt-in native
+block returns to the address where execution resumed. In the debugger's
+execution loop, 16-bit guest code goes directly to the interpreter.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
+
+### Experimental 32-bit WASM dispatch
+
+Pass `nativeBlocks: true` when creating a functional 386 Worker through
+the package API. The dispatcher can batch eligible 32-bit code and
+falls back to the interpreter at debugger, interrupt and device boundaries.
+The CLI and browser player default to the interpreter. ATA master export
+currently requires the interpreter.
+
+On an Apple Silicon Mac with Node 26.4.0, the paged MOV/CMP/JNZ loop in
+`test/i80386-native-dispatch.test.mjs` measured a median of 0.63 million
+instructions/s interpreted and 15.65 million instructions/s with WASM.
+Seven samples per mode ran twenty 10 ms guest slices each after warm-up.
+Both modes finished with the same PC and cycle counts. The host was
+busy and timings varied widely. This loop measures a favorable 32-bit
+case and does not estimate DOS, BIOS or boot performance.
+
 
 ### BIOS layout check
 
