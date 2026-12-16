@@ -302,6 +302,7 @@ export function createI80386Adapter(opts = {}) {
       requireIdleFloppy(fdc);
       if (fdc.drives[0].image) fdc.eject(0);
     },
+    floppyWriteRevision() { return machine.chips.fdc1?.drives[0].writeRevision ?? 0; },
     captureFloppy() {
       const fdc = machine.chips.fdc1;
       const image = fdc?.drives[0]?.image;

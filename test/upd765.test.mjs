@@ -562,6 +562,7 @@ test('WRITE DATA puts the hosts bytes into the image at the right offset', () =>
     const res = result(fdc);
     assert.equal(res[0] & ST0.IC_MASK, ST0.IC_NORMAL, 'the write completed on terminal count');
     const off = chsToLba(geom, 4, 1, 6) * 512;
+    assert.equal(fdc.drives[0].writeRevision, 1, 'one sector was committed');
     assert.equal(img[off], 0xa0, 'the first byte landed at the start of cylinder 4, head 1, sector 6');
     assert.equal(img[off + 511], (0xa0 + 511) & 0xff, 'and the last byte at the end of it');
     assert.notEqual(img[off - 1], 0xa0, 'the sector before it is untouched');
@@ -575,6 +576,7 @@ test('terminal count mid-sector still commits the sector, zero-filled to the end
     const res = result(fdc);
     assert.equal(res[0] & ST0.IC_MASK, ST0.IC_NORMAL, 'a short write is a normal termination');
     const off = chsToLba(geom, 0, 0, 1) * 512;
+    assert.equal(fdc.drives[0].writeRevision, 1, 'partial DMA write still commits a sector');
     assert.equal(img[off + 99], 0x5a, 'the hundred bytes the host supplied are there');
     assert.equal(img[off + 100], 0x00,
         'and the rest of the data field is written as ZEROS -- the chip cannot abandon a field half laid down');
@@ -589,6 +591,7 @@ test('a write to a protected disk is refused before a single byte moves', () => 
     assert.equal(res[0] & ST0.IC_MASK, ST0.IC_ABNORMAL, 'a protected disk fails the command');
     assert.equal(res[1] & ST1.NW, ST1.NW, 'ST1 not-writable is the reason');
     assert.equal(img[0], before, 'and the image is untouched');
+    assert.equal(fdc.drives[0].writeRevision, 0, 'write protection never commits a sector');
 });
 
 test('FORMAT TRACK takes four ID bytes per sector and fills the data fields with D', () => {
@@ -599,6 +602,7 @@ test('FORMAT TRACK takes four ID bytes per sector and fills the data fields with
     const res = result(fdc);
     assert.equal(res[0] & ST0.IC_MASK, ST0.IC_NORMAL, 'nine sectors formatted cleanly');
     const off = chsToLba(geom, 6, 0, 1) * 512;
+    assert.equal(fdc.drives[0].writeRevision, 9, 'the format committed nine sectors');
     assert.equal(img[off], 0xe5, 'the filler byte D fills the data field');
     assert.equal(img[off + 9 * 512 - 1], 0xe5, 'all the way to the end of the ninth sector');
     assert.notEqual(img[off - 1], 0xe5, 'and the track before it is left alone');

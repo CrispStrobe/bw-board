@@ -21,6 +21,7 @@ export function attachI80386Worker(port) {
         const state = {
             status: target.state(),
             timeNs: adapter.timeNs(),
+            floppyWriteRevision: adapter.floppyWriteRevision(),
             haltReason
         };
         if (registers || state.status === 'halted') state.registers = target.regs();

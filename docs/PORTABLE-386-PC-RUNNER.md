@@ -83,7 +83,9 @@ mounting. Use **Files for new floppy** or repeat `--floppy-file FILE`
 with `--blank-floppy`. Files keep their bytes and use DOS short names
 in the root directory. Version 0.16 adds **Browse files** and
 **Download file** in the player for regular root files with ASCII DOS short
-names from an idle FAT12 disk snapshot.
+names from an idle FAT12 disk snapshot. Version 0.17 tracks floppy writes
+and guards replacement, ejection and new boots in the player until you
+download the latest revision or allow it to be discarded.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### BIOS layout check

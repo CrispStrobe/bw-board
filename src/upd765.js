@@ -323,6 +323,7 @@ const RECALIBRATE_STEPS = 77;
 class Drive {
     constructor() {
         this.image = null;
+        this.writeRevision = 0;    // Host media bookkeeping, independent of controller reset.
         this.geom = null;
         this.writeProtect = false;
         // TWO cylinder numbers, and the difference is load-bearing. `pcn` is
@@ -439,6 +440,7 @@ export class UPD765 {
         const d = this.drives[drive & 3];
         d.geom = resolveGeometry(geometry, bytes.length);
         d.image = bytes;
+        d.writeRevision = 0;
         d.changed = true;
         d.idIndex = 0;
         return d.geom;
@@ -447,6 +449,7 @@ export class UPD765 {
     eject(drive) {
         const d = this.drives[drive & 3];
         d.image = null; d.geom = null; d.changed = true;
+        d.writeRevision = 0;
     }
 
     setWriteProtect(drive, on) { this.drives[drive & 3].writeProtect = !!on; }
@@ -1065,6 +1068,7 @@ export class UPD765 {
         const d = this.drives[x.drive];
         if (x.kind === 'write') {
             d.image.set(x.buf, x.off);
+            d.writeRevision++;
         } else if (x.kind === 'format') {
             // The four bytes are the ID field to write: C, H, R, N.
             const [fc, fh, fr, fn] = x.buf;
@@ -1076,6 +1080,7 @@ export class UPD765 {
                 return;
             }
             d.image.fill(x.filler & 0xff, off, off + d.geom.bytesPerSector);
+            d.writeRevision++;
             x.c = fc; x.h = fh; x.r = fr; x.n = fn;
             x.idx = 0;
             if (--x.left <= 0 || x.tc) { this._endTransfer(ST0.IC_NORMAL); return; }
@@ -1142,7 +1147,9 @@ export class UPD765 {
             // short DMA count on a WRITE DATA silently truncates a file to
             // nulls instead of leaving the old contents behind. exec.buf is
             // zero-filled at allocation, so the tail is already right.
-            this.drives[x.drive].image.set(x.buf, x.off);
+            const drive = this.drives[x.drive];
+            drive.image.set(x.buf, x.off);
+            drive.writeRevision++;
         }
         if (x.idx > 0 && x.kind !== 'format') this._nextSector();
         this._endTransfer(ST0.IC_NORMAL);
