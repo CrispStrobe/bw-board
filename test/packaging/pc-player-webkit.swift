@@ -11,6 +11,7 @@ final class Probe: NSObject, WKNavigationDelegate {
         const get = id => document.getElementById(id);
         const assert = (expected, message) => { if (!expected) throw new Error(message); };
         const wait = async (check, message) => {
+            window.probeStage = message;
             for (let i = 0; i < 180; i++) {
                 if (check()) return;
                 await new Promise(resolve => setTimeout(resolve, 50));
@@ -18,6 +19,7 @@ final class Probe: NSObject, WKNavigationDelegate {
             throw new Error(message + ' (status: ' + get('status').textContent + ', error: ' +
                 get('error').textContent + ', serial: ' + JSON.stringify(get('serial').textContent) + ')');
         };
+        const serialText = () => get('serial').textContent.replace(/\u00aa/g, ''); // AT keyboard power-on BAT.
         const setFile = (name, bytes) => {
             const files = new DataTransfer();
             files.items.add(new File([bytes], name + '.img'));
@@ -29,8 +31,12 @@ final class Probe: NSObject, WKNavigationDelegate {
             0xfa, 0xba, 0xd8, 0x03, 0xb0, 0x09, 0xee,
             0xba, 0x00, 0xb8, 0x8e, 0xc2, 0x26, 0xc7, 0x06, 0, 0, 0x41, 0x07,
             0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // COM1 ready marker.
-            0xe4, 0x64, 0xa8, 0x01, 0x74, 0xfa, // Wait for keyboard output.
-            0xe4, 0x60, 0xee, 0xeb, 0xf5       // Read and echo each scancode.
+            0x31, 0xdb, // XOR BX,BX.
+            0xe4, 0x64, 0xa8, 0x01, 0x74, 0x09, // Skip keyboard read if empty.
+            0xe4, 0x60, 0xee, 0x3c, 0x30, 0x75, 0x02, 0xb3, 0x01, // Echo scancodes. B enables UART RX.
+            0x84, 0xdb, 0x74, 0xed, // Gate closed: return to keyboard poll.
+            0xba, 0xfd, 0x03, 0xec, 0xba, 0xf8, 0x03, 0xa8, 0x01, 0x74, 0xe2,
+            0xec, 0xee, 0xeb, 0xde // Echo COM1 and poll again.
         ], 0x100);
         const floppy = new Uint8Array(368640);
         floppy.set([0x42, 0x57, 0x38, 0x36]);
@@ -45,7 +51,7 @@ final class Probe: NSObject, WKNavigationDelegate {
         assert(terminated === 1, 'failed boot retires its Worker');
         setFile('floppy', floppy);
         get('boot').click();
-        await wait(() => get('serial').textContent === '>', 'guest ready marker');
+        await wait(() => serialText() === '>', 'guest ready marker');
         const screen = get('screen');
         const pixels = screen.getContext('2d').getImageData(0, 0, 8, 16).data;
         assert(pixels.some((byte, index) => index % 4 !== 3 && byte > 0), 'guest glyph drawn');
@@ -55,14 +61,34 @@ final class Probe: NSObject, WKNavigationDelegate {
         key('keyup', 'KeyA');
         key('keydown', 'ArrowUp');
         screen.blur();
-        await wait(() => get('serial').textContent === '>' + String.fromCharCode(0x1e, 0x9e, 0xe0, 0x48, 0xe0, 0xc8)
+        await wait(() => serialText() === '>' + String.fromCharCode(0x1e, 0x9e, 0xe0, 0x48, 0xe0, 0xc8)
             .replace('', 'ž'), 'keyboard make, break and blur release');
         get('pause').click();
         await wait(() => !get('run').disabled && get('status').textContent === 'Paused', 'pause');
+        const sendLine = line => {
+            get('serial-input').value = line;
+            get('serial-send').click();
+        };
+        sendLine('discard me');
+        assert(get('serial-status').textContent === 'Queued while paused', 'pause holds queued input');
+        get('serial-discard').click();
+        assert(!get('serial-send').disabled, 'discard clears queued input');
+        sendLine('HELLO');
         get('run').click();
         await wait(() => !get('pause').disabled && get('status').textContent === 'Running', 'resume');
+        await new Promise(resolve => setTimeout(resolve, 120));
+        assert(get('serial-send').disabled, 'unread UART holds the rest of the line');
+        screen.focus();
+        key('keydown', 'KeyB');
+        await wait(() => serialText().endsWith('HELLO\n') && !get('serial-send').disabled,
+            'guest received all COM1 bytes after opening the gate');
+        key('keyup', 'KeyB');
+        get('pause').click();
+        await wait(() => !get('run').disabled, 'pause before reset');
+        sendLine('must not survive reset');
         get('reset').click();
-        await wait(() => get('serial').textContent === '>' && !get('pause').disabled, 'reboot ready marker');
+        await wait(() => serialText() === '>' && !get('pause').disabled && !get('serial-send').disabled,
+            'reboot clears queued COM1 text');
         get('expand').click();
         assert(get('screen-panel').classList.contains('expanded'), 'expanded screen');
         get('expand').click();
@@ -80,7 +106,7 @@ final class Probe: NSObject, WKNavigationDelegate {
             'downloaded floppy bytes match');
         window.dispatchEvent(new Event('pagehide'));
         assert(terminated === 2, 'page leaves no live Worker');
-        return 'Passed: invalid-media recovery, guest framebuffer, keyboard make/break and blur, pause/resume, reset, full screen, floppy download, Worker cleanup';
+        return 'Passed: invalid-media recovery, guest framebuffer, keyboard make/break and blur, COM1 backpressure, pause/resume, discard/reset, full screen, floppy download, Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)
@@ -106,7 +132,7 @@ let probe = Probe()
 view.navigationDelegate = probe
 view.load(URLRequest(url: url))
 DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
-    view.evaluateJavaScript("document.body.innerText") { details, _ in
+    view.evaluateJavaScript("[window.probeStage, document.body.innerText].join(' / ')") { details, _ in
         fputs("Browser player probe timed out: \(details ?? "no page")\n", stderr)
         exit(1)
     }
