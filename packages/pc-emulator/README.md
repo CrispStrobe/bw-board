@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.35.3.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.35.4.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -91,7 +91,9 @@ boot start with an empty input queue. In the VGA profile, move or click over
 the display to send relative PS/2 mouse input after the guest enables it. Starting in 0.35.1,
 a refused mouse packet leaves newer motion and button events queued. Version
 0.35.2 also retries a packet when the 8042 queue is temporarily full, so
-a quick click keeps its press and release in order.
+a quick click keeps its press and release in order. Version 0.35.4 splits
+large movements into several PS/2 packets and keeps their unsent motion
+ahead of later clicks within the bounded input queue.
 
 On macOS, run the installed browser player probe from the bw-board checkout
 while the installed package is being served. Pass `--port 8000` to choose
