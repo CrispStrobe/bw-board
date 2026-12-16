@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.18.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.19.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -65,7 +65,9 @@ writes to a floppy, the player asks you to use **Save floppy** or check
 another guest. New writes require a fresh decision. A pending or unsaved
 ATA write also guards a new boot. Finish the guest's disk activity and
 use **Save hard disk**, or explicitly allow the hard-disk writes to be
-discarded. After a busy-drive refusal, resume to let
+discarded. If a replacement fails during media setup or Worker startup,
+the player restores the current guest's run or pause state and retains
+its console and mounted disks. After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial
 panel shows recent COM1 output. Enter an ASCII line and select **Send
