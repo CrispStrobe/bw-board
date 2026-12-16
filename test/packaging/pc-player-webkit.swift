@@ -191,9 +191,22 @@ final class Probe: NSObject, WKNavigationDelegate {
         setFile('hdd', savedDisk);
         get('boot').click();
         await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'reopen exported custom-layout disk');
+        // A tiny BIOS prints the CMOS byte programmed by the player, converted
+        // to an ASCII letter by adding 40h. 12h -> R, 21h -> a.
+        bios.set([0xfa, 0xb0, 0x3d, 0xe6, 0x70, 0xe4, 0x71, 0x04, 0x40, 0xba, 0xf8, 3, 0xee, 0xf4], 0x100);
+        setFile('bios', bios);
+        assert(!get('boot-order-slot').hidden, 'VGA shows the boot selector');
+        get('boot-order').value = 'disk-first';
+        get('boot').click();
+        await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first reaches guest CMOS');
+        get('reset').click();
+        await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first survives reset');
+        get('boot-order').value = 'floppy-first';
+        get('boot').click();
+        await wait(() => serialText() === 'a', 'floppy-first reaches guest CMOS');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 6, 'page leaves no live Worker');
-        return 'Passed: media-free demo and reset, console, screen, keyboard, PS/2, floppy and ATA export/reopen, Worker cleanup';
+        assert(terminated === 8, 'page leaves no live Worker');
+        return 'Passed: demo, console, keyboard, PS/2, disk export/reopen, both boot orders and Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

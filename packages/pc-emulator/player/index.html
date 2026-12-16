@@ -20,6 +20,12 @@
         </label>
         <label>BIOS ROM <input type="file" name="bios" required></label>
         <label id="vga-slot" hidden>VGA ROM <input type="file" name="vga-rom" disabled></label>
+        <label id="boot-order-slot" hidden>Boot order
+          <select id="boot-order" disabled>
+            <option value="floppy-first">Floppy, then hard disk</option>
+            <option value="disk-first">Hard disk, then floppy</option>
+          </select>
+        </label>
         <label>Floppy <input type="file" name="floppy"></label>
         <label>ATA disk <input type="file" name="hdd"></label>
         <label id="ata-layout-slot" hidden>ATA heads × sectors

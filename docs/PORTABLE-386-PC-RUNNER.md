@@ -20,7 +20,10 @@ profile adds the VGA configuration and permits a VGA option ROM. BIOS and
 disk files stay on the host. A raw hard disk defaults to 4 heads and
 17 sectors. Use `--ata-layout HEADSxSECTORS` for another known layout. The
 runner infers cylinders from the file size and rejects a partial cylinder.
-In the VGA profile the explicit layout is also provided to the BIOS. The floppy copy reflects guest writes and opens a new
+In the VGA profile the explicit layout is also provided to the BIOS. Use
+`--boot-order disk-first` to try the ATA disk first in the VGA profile.
+The default is `floppy-first`. Both orders allow the BIOS to try the
+second device if the first fails to boot. The floppy copy reflects guest writes and opens a new
 file. Use `--save-hdd FILE` to pause and copy the idle ATA master after
 execution. An in-progress transfer fails the export. Existing output paths
 and source media are protected from overwrite.
@@ -74,3 +77,11 @@ raw image. Put byte `0x5a` at offset `SECTORS * 512`. Boot in the VGA
 profile with the Bochs BIOS and the same `--ata-layout`. The fixture emits
 `+` on COM1 after both checks succeed. The qualified cases used six cylinders,
 tested 8x32 and 16x63, and booted a saved 8x32 copy again.
+
+
+### Boot priority check
+
+Run `node --test test/packaging/pc-boot-order-bios.mjs` to boot authored
+floppy and ATA sectors through the same Bochs BIOS. The test checks the
+default, both explicit orders, and fallback with an absent or unbootable
+preferred disk.

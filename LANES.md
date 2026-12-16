@@ -1,10 +1,14 @@
-## Standalone 386 boot priority — CLAIMED, 2026-12-16
+## Standalone 386 boot priority — DONE, 2026-12-16
 
 Owner: Codex. Base: `91e14dc`. Scope: choose floppy-first or
 ATA-first boot in the standalone VGA profile, CLI and Worker
 options, with Bochs BIOS and installed-player checks. Own the
 boot-order option, UI, documentation and tests. The default order,
 CGA, managed presets and BIOS binaries stay in their existing lanes.
+Verification: 45 focused Node 22 checks, six offline package checks and the
+windowless WebKit probe passed. Five real Bochs BIOS runs covered default and
+explicit order, unbootable ATA fallback and absent floppy fallback.
+Hosted CI was skipped.
 
 ## Standalone 386 built-in demo — DONE, 2026-12-16
 

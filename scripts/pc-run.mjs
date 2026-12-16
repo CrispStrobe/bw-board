@@ -18,6 +18,7 @@ Media
   --floppy FILE              Raw 360, 1200 or 1440 KiB floppy
   --hdd FILE                 Raw ATA disk (default layout 4x17)
   --ata-layout HEADSxSECTORS  Explicit raw disk layout, such as 16x63
+  --boot-order ORDER         floppy-first (default) or disk-first, VGA only
 
 Execution
   --guest-ms N               Simulated budget, 1–60000 ms (default 1000)
@@ -37,7 +38,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
-    'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout'].map(name => [name, {type: 'string'}]));
+    'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
     key: {type: 'string', multiple: true}, 'serial-in': {type: 'string', multiple: true}};
 
@@ -125,7 +126,11 @@ async function run(values) {
 
     const ataGeometry = values['ata-layout'] === undefined ? undefined : parseAtaLayout(values['ata-layout'], media.hdd.length);
     const deadline = AbortSignal.timeout(wallMs);
-    const pc = await createI80386Worker({profile: profile === 'at' ? undefined : profile, media, ataGeometry},
+    const pc = await createI80386Worker({
+        profile: profile === 'at' ? undefined : profile,
+        bootOrder: values['boot-order'],
+        media, ataGeometry
+    },
         {worker: createNodeI80386Worker(), signal: deadline});
     const budget = guestMs * 1e6;
     let elapsed = 0, cursor = 0, droppedSerialBytes = 0;
