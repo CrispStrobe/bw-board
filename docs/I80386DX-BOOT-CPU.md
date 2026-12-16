@@ -656,6 +656,22 @@ into writable media and verifies all 512 bytes in both the exported
 working image and the separate readback buffer. The original input
 bytes are preserved. See [Ralf Brown's INT 13h write entry](https://fd.lod.bz/rbil/interrup/bios/1303.html).
 
+## BIOS sector verification
+
+INT 13h AH=04h uses the same sector count and CHS range as a floppy
+read. It leaves ES:BX intact and uses no guest DMA buffer. The ROM
+issues READ DATA with channel 2 in 8237 verify mode. Channel 2
+acknowledges the floppy controller and advances to terminal count
+while memory and I/O read and write strobes stay inactive. The
+controller still returns its normal status through IRQ6.
+
+On success the service returns the number of sectors verified in AL
+with AH and carry clear. Invalid addresses and unavailable media use
+the same status codes as reads. Raw sector images carry no recorded
+CRC fields, so verification checks the modeled sectors and controller
+status. See [BIOS verify sectors](https://fd.lod.bz/rbil/interrup/bios/1304.html)
+and the [8237A transfer modes](https://pdos.csail.mit.edu/6.828/2018/readings/hardware/8237A.pdf#page=6).
+
 ## BIOS format track
 
 For writable drive A media, INT 13h AH=05h formats the sectors listed

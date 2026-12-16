@@ -498,3 +498,93 @@ test('compiled: the BIOS reports the compatibility type for a single-cylinder dr
     assert.equal(result.cpu.interruptCount, 1);
     assert.equal(result.isa8237.transferred, 512);
 });
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: BIOS verifies sectors across both heads without a memory transfer`, () => {
+        const image = imageWithBootSector(doubleSided, `
+            mov ax,0ffffh
+            mov es,ax
+            mov bx,ax
+            mov ax,0403h
+            mov cx,0103h
+            xor dx,dx
+            stc
+            int 13h
+            jc failed
+            cmp ax,3
+            jne failed
+            mov ax,es
+            cmp ax,0ffffh
+            jne failed
+            cmp ax,bx
+            jne failed
+            mov al,5ah
+            out 80h,al
+            hlt
+        failed:
+            mov al,ah
+            out 80h,al
+            hlt
+        `);
+        const board = createI80386DXMemoryBoard({
+            ...baseOptions, ...multitrackOptions, netBackend, floppyImage: image
+        });
+        board.stepPhase({reset: true});
+        advanceTo(board, 16000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7c00});
+        let verified = 0;
+        function checkVerifyUnit(transfer, state) {
+            assert.equal(transfer.kind, 'verify');
+            assert.equal(transfer.address, verified++);
+            assert.equal(transfer.value, undefined);
+            assert.equal(state.signals.writingRam, false);
+            const {dack2_n, tc} = state.isa8237.handshake;
+            assert.equal(dack2_n, 0);
+            assert.equal(tc, Number(verified === 1536));
+        }
+
+        advanceTo(board, 8000, event => event.state.dma.kind === 'verify' && event.state.hlda === 1);
+        let first;
+        for (let phase = 0; phase < 4 && !first; phase++) first = board.stepPhase({holdReady: true});
+        assert.ok(first, 'the verify transfer finishes with READY# deasserted');
+        checkVerifyUnit(first, board.snapshot());
+
+        const result = advanceTo(board, 30000, event => {
+            if (event.transfer?.master === 'dma') checkVerifyUnit(event.transfer, event.state);
+            return event.reason === 'halted';
+        });
+        assert.equal(result.postByte, 0x5a);
+        assert.equal(result.cpu.interruptCount, 3);
+        assert.equal(verified, 1536);
+        assert.equal(result.isa8237.transferred, 4 * 512);
+        assert.equal(result.isa8237.terminalCounts, 2);
+        assert.deepEqual(board.exportFloppyImage(), image);
+    });
+}
+
+test('compiled: BIOS verify rejects an out-of-range request before moving the head', () => {
+    const image = imageWithBootSector(doubleSided, `
+        mov ax,0402h
+        mov cx,3
+        mov dx,0100h
+        int 13h
+        jnc failed
+        cmp ax,0400h
+        jne failed
+        xor dx,dx
+        ${checkDiskBIOS(1, 4, true)}
+        ${checkDiskBIOS(4, 1, true)}
+        mov al,5ah
+        out 80h,al
+        hlt
+    failed:
+    unexpected_status:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    const {board, result} = run(image, {...multitrackOptions, netBackend: 'compiled'});
+    assert.equal(result.postByte, 0x5a);
+    assert.equal(result.cpu.interruptCount, 1);
+    assert.equal(result.isa8237.transferred, 512);
+    assert.deepEqual(board.exportFloppyImage(), image);
+});

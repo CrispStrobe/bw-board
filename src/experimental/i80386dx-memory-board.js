@@ -923,6 +923,13 @@ export function createI80386DXMemoryBoard({
         if (!granted) return false;
         if (!held) throw new CircuitFault('DMA_GRANT_MISMATCH', 'DMA sees a grant while the CPU still owns the bus');
         if (isaDMA) isaTransferGranted = true;
+        if (dmaJob.kind === 'verify') {
+            // Verify drives the address and DACK# but leaves memory and I/O controls idle.
+            if (dmaBinding) driveDMAAddress(dmaJob.address >>> 2, 0);
+            else circuit.drive('dma', bitDrives(ADDRESS, dmaJob.address >>> 2));
+            releaseDMAPins = true;
+            return 'verify';
+        }
         if (dmaBus.canSubmit) {
             const address = dmaJob.address + dmaJob.completed;
             const width = Math.min(dmaJob.width - dmaJob.completed, 4 - (address & 3));
@@ -949,8 +956,8 @@ export function createI80386DXMemoryBoard({
         return pins;
     }
 
-    function driveISAHandshake(dmaDrive, acknowledge) {
-        const selected = dmaDrive && busPhase ? streams.get(dmaJob.channel) : undefined;
+    function driveISAHandshake(dmaDrive, active, acknowledge) {
+        const selected = active ? streams.get(dmaJob.channel) : undefined;
         for (const stream of streams.values()) {
             const active = stream === selected;
             stream.driveHandshake(Number(!active), Number(active && acknowledge && stream.model.terminalUnit));
@@ -1147,7 +1154,8 @@ export function createI80386DXMemoryBoard({
             busHeld = held;
             if (hold) holdAcknowledge = circuit.read('hlda_probe', 'in');
             const dmaDrive = beginDMA(held, reset);
-            const dmaActive = Boolean(dmaDrive);
+            const verifyActive = dmaDrive === 'verify';
+            const dmaActive = Boolean(dmaDrive) && !verifyActive;
             const busActive = !held || dmaActive;
             const write = busActive && readControl('w_r') === 1;
             signals = {
@@ -1157,7 +1165,15 @@ export function createI80386DXMemoryBoard({
             if (reset || !busActive) busPhase = 0;
             else if (busPhase || readControl('ads_n') === 0) busPhase++;
             const acknowledge = !holdReady && busPhase >= 4 && busPhase % 2 === 0;
-            if (isaDMA) driveISAHandshake(dmaDrive, acknowledge);
+            let verifyComplete = false;
+            if (verifyActive) {
+                dmaJob.verifyPhases = (dmaJob.verifyPhases ?? 0) + 1;
+                // The 8237 ignores READY during verify.
+                verifyComplete = dmaJob.verifyPhases === 4;
+            }
+            if (isaDMA) {
+                driveISAHandshake(dmaDrive, verifyActive || (dmaActive && busPhase !== 0), acknowledge || verifyComplete);
+            }
             if (interrupts) {
                 if (reset) {
                     intaBeat = null;
@@ -1265,6 +1281,10 @@ export function createI80386DXMemoryBoard({
                 postWrites++;
             }
             phases++;
+            if (verifyComplete) {
+                const {kind, address, width} = dmaJob;
+                return finishDMA({kind, address, width, waits: 0});
+            }
             return dmaActive && completed ? finishDMA(completed) : completed;
         } catch (error) {
             fault = {code: error.code ?? 'ERROR', message: error.message};

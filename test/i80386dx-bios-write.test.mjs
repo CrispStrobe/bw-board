@@ -95,7 +95,7 @@ test('compiled: status queries preserve the last error until a successful comman
         int 13h
         jc unexpected_carry
         mov [056eh],ax
-        mov ax,0401h
+        mov ax,0601h
         int 13h
         mov ax,0100h
         int 13h

@@ -1,3 +1,10 @@
+## Wired 386DX BIOS sector verification — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `54128b0f`. Branch: `fix/wired-386dx-bios-sector-verify`.
+Scope: INT 13h AH=04h through floppy channel 2 verify mode with no
+guest memory or I/O data cycle. Tests exercise CHS limits, DACK and
+terminal count, ignored READY, and a cross-head verify on both solvers.
+
 ## Wired 386DX BIOS disk change detection — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `05f7abd3`. Branch: `fix/wired-386dx-bios-disk-change`.

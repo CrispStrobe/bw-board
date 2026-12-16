@@ -8,11 +8,11 @@ const pagePort = (core, mapPort) => ({
     setState: state => core.setState(state)
 });
 
-const wiredMode = (value, firstChannel, lastChannel) => {
+const wiredMode = (value, firstChannel, lastChannel, allowVerify = false) => {
     const channel = value & 3;
     const direction = value & 0x0c;
     return channel >= firstChannel && channel <= lastChannel &&
-        (direction === 4 || direction === 8) &&
+        (direction === 4 || direction === 8 || (allowVerify && direction === 0)) &&
         (value & 0x20) === 0 && value >>> 6 !== 3;
 };
 
@@ -51,7 +51,7 @@ export class Wired386DX8237 {
         this.#externalEnds = 0;
     }
 
-    validate(register, write, value) {
+    validate = (register, write, value) => {
         if (register < 8 && register !== 4 && register !== 5) {
             throw new CircuitFault('UNSUPPORTED_DMA_CHANNEL', 'only channel 2 is connected');
         }
@@ -59,11 +59,11 @@ export class Wired386DX8237 {
         const supported = {
             8: [0, 4], 9: [2], 10: [2, 6], 14: [], 15: [0x0b, 0x0f]
         };
-        if ((register === 11 && !wiredMode(value, 2, 2)) ||
+        if ((register === 11 && !wiredMode(value, 2, 2, Boolean(this.floppy))) ||
             (Object.hasOwn(supported, register) && !supported[register].includes(value))) {
             throw new CircuitFault('UNSUPPORTED_DMA_MODE', 'requires channel 2 and incrementing byte transfers');
         }
-    }
+    };
 
     validatePage = (_, write, value) => {
         if (write && (value << 16) >= this.sramBytes) {
@@ -111,12 +111,14 @@ export class Wired386DX8237 {
             throw new CircuitFault('DMA_PERIPHERAL_UNDERRUN', 'the granted stream has no transfer unit');
         }
         const intoMemory = this.floppy ? this.floppy.toMemory : device.intoMemory;
-        if (channel.transferType !== (intoMemory ? 1 : 2) ||
+        const verify = Boolean(this.floppy && intoMemory && channel.transferType === 0);
+        if ((!verify && channel.transferType !== (intoMemory ? 1 : 2)) ||
             channel.mode === 3 || channel.decrement) {
             throw new CircuitFault('DMA_PERIPHERAL_DIRECTION', 'program the DMA channel for the attached stream');
         }
         const page = this.width === 1 ? channel.page : channel.page & 0xfe;
         const address = (page << 16) | (channel.curAddr * this.width);
+        if (verify) return {kind: 'verify', address, width: this.width};
         if (address + this.width > this.sramBytes) throw new CircuitFault('DMA_SRAM_SELECT', 'DMA address is outside wired SRAM');
         return {
             kind: intoMemory ? 'memory-write' : 'memory-read',

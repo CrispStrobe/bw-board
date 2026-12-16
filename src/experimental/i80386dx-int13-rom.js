@@ -106,8 +106,15 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp ax,0301h
         jb invalid_function
         cmp ax,033fh
-        ja check_format
+        ja check_verify
         mov ax,454ah                ; AH is WRITE DATA, AL is channel 2 memory-to-FDC
+        jmp check_drive
+    check_verify:
+        cmp ax,0401h
+        jb invalid_function
+        cmp ax,043fh
+        ja check_format
+        mov ax,4642h                ; READ DATA with channel 2 in verify mode
         jmp check_drive
     check_format:
         cmp ax,0501h
@@ -176,6 +183,12 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         jmp bad_sector
     check_buffer:
         mov [053ah],al
+        cmp byte ptr [0546h],42h
+        jne buffer_address
+        xor ax,ax                   ; Verify uses no guest DMA buffer
+        mov [0544h],ax
+        mov [0548h],al
+        jmp check_end
     buffer_address:
         mov ax,es
         shr ax,12
@@ -209,6 +222,8 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     check_dma_end:
         dec ax
         mov [053ch],ax
+        cmp byte ptr [0546h],42h
+        je seek_cylinder
         add ax,[0544h]
         jc invalid_dma_buffer
         call check_stack_buffer
