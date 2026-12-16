@@ -1,3 +1,9 @@
+## Portable 386 native read admission retry — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `d0bffd5`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-data-window.a9JgTH/board`.
+Scope: retry 386 native decode misses after a blocked data read becomes
+admissible, side-effect and parity tests, portable package and notes.
+
 ## Portable 386 native remap and initialization — DONE, 2026-12-16
 
 Owner: Codex. Base: `9df4f71`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-remap.ud8WU3/board`.
