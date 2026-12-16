@@ -99,8 +99,10 @@ export class Wired386DX8237 {
         return Boolean(device && !device.terminated && device.offset < device.data.length);
     }
 
-    sampleRequest(dreq) {
-        this.core.dreq(this.channel, dreq);
+    sampleRequest(dreq = true) {
+        const asserted = Boolean(dreq);
+        // Ports, reset and transfer completion already update arbitration.
+        if (asserted !== this.core.channels[this.channel].dreqLevel) this.core.dreq(this.channel, asserted);
     }
 
     nextTransfer({granted = false} = {}) {
@@ -242,8 +244,9 @@ export class Wired386DX8237Cascade {
     request(dreq4) {
         // The shared I8237 core excludes cascade channels from byte service.
         // This channel grants its child the bus without advancing a local counter.
-        this.#core.dreq(0, dreq4);
         const channel = this.#core.channels[0];
+        const asserted = dreq4 === undefined || Boolean(dreq4);
+        if (asserted !== channel.dreqLevel) this.#core.dreq(0, asserted);
         return Boolean(dreq4 && !channel.masked && channel.mode === 3 && !(this.#core.command & 4));
     }
 

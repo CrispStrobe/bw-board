@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import {i80386DXPackagePin} from '../src/experimental/i80386dx-pga.js';
+import {Wired386DX8237} from '../src/experimental/i80386dx-8237.js';
 import assert from 'node:assert/strict';
 import {createI80386DX8237ROM, createI80386DXMemoryBoard} from '../src/experimental/i80386dx-memory-board.js';
 
@@ -23,6 +24,41 @@ function until(board, predicate, options) {
 }
 
 const modeByte = rom => rom.findIndex((byte, i) => byte === 0x46 && rom[i + 1] === 0xe6 && rom[i + 2] === 0x0b);
+
+test('a steady wired DREQ keeps its level through mask changes and is sampled again after reset', () => {
+    const stream = new Wired386DX8237();
+    const {core} = stream;
+    const driveRequest = core.dreq.bind(core);
+    const sampled = [];
+    core.dreq = (channel, level) => {
+        sampled.push(level);
+        driveRequest(channel, level);
+    };
+    stream.stage(payload);
+    core.write(0x0b, 0x46);
+    stream.sampleRequest(1);
+    stream.sampleRequest(1);
+    assert.deepEqual(sampled, [true]);
+    assert.equal(core.hrq, false);
+
+    core.write(0x0a, 2);
+    stream.sampleRequest(1);
+    assert.equal(core.hrq, true);
+    assert.equal(stream.nextTransfer().width, 1);
+    core.write(0x0a, 6);
+    stream.sampleRequest(1);
+    assert.equal(core.hrq, false);
+    assert.equal(stream.nextTransfer(), null);
+    assert.deepEqual(sampled, [true]);
+
+    stream.reset();
+    stream.stage(payload);
+    stream.sampleRequest(1);
+    stream.sampleRequest(0);
+    stream.sampleRequest(0);
+    assert.deepEqual(sampled, [true, true, false]);
+    assert.equal(core.channels[2].dreqLevel, false);
+});
 
 for (const backend of ['reference', 'compiled']) {
     test(`${backend}: ROM programming drives four single channel-2 grants and consumes TC once`, () => {

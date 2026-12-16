@@ -79,7 +79,7 @@ export class CompiledDigitalCircuit {
                 outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0};
         });
         this.#netEvaluators=this.#roots.map(()=>[]);
-        this.#watchers=this.#roots.map(()=>new Set());
+        this.#watchers=new Array(this.#roots.length);
         this.#scheduled=new Uint8Array(this.#evaluators.length);
         for(let i=0;i<this.#evaluators.length;i++)for(const net of this.#evaluators[i].roots)this.#netEvaluators[net].push(i);
         this.capabilities=Object.freeze({experimental:true,indexedConnectivity:true,eventScheduling:false,analog:false,compileEvaluators,driveLayouts:this.#driveLayouts});
@@ -154,7 +154,8 @@ export class CompiledDigitalCircuit {
     #resolveDirty() {
         for(const n of this.#dirty) {
             let mask=0;
-            for(const d of this.#netDrivers[n])if(this.#drivers[d]!==3)mask|=1<<this.#drivers[d];
+            for(const d of this.#netDrivers[n])mask|=1<<this.#drivers[d];
+            mask&=7; // Z contributes no driven level.
             const conflict=Number((mask&3)===3),value=!mask?3:conflict||(mask&4)?2:(mask&1)?0:1;
             if(this.#levels[n]!==value&&this.#netEvaluators[n].length)this.#evalDirty.add(n);
             this.#levels[n]=value;this.#conflicts[n]=conflict;
@@ -175,8 +176,9 @@ export class CompiledDigitalCircuit {
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
     #publish() {
         for(const n of this.#snapshotDirty) {
-            if(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n])
-                for(const watcher of this.#watchers[n])watcher.changed=true;
+            const watchers=this.#watchers[n];
+            if(watchers&&(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n]))
+                for(const watcher of watchers)watcher.changed=true;
             this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
@@ -300,7 +302,7 @@ export class CompiledDigitalCircuit {
             },
             watch:pins=>{
                 const nets=new Set(pins.map(pin=>lookup(pin).net)),watcher={changed:true};
-                for(const net of nets)this.#watchers[net].add(watcher);
+                for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
                 return ()=>{const changed=watcher.changed;watcher.changed=false;return changed;};
             },
             tracker:()=>{
@@ -316,7 +318,7 @@ export class CompiledDigitalCircuit {
                         try {
                             const result=evaluate(read);
                             for(const net of dependencies)if(!reading.has(net))this.#watchers[net].delete(watcher);
-                            for(const net of reading)if(!dependencies.has(net))this.#watchers[net].add(watcher);
+                            for(const net of reading)if(!dependencies.has(net))(this.#watchers[net]??=new Set()).add(watcher);
                             dependencies=reading;watcher.changed=false;return result;
                         } finally {reading=null;}
                     }

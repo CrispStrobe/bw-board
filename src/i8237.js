@@ -285,7 +285,8 @@ export class I8237 {
     /** The channel that would be served next, or null. */
     pendingChannel() {
         if (this.command & CMD_DISABLE) return null;
-        for (const c of this._priorityOrder()) {
+        for (let offset = 1; offset <= 4; offset++) {
+            const c = this.channels[(this.lowestPriority + offset) & 3];
             if (!c.requesting()) continue;
             // Cascade channels request the bus for a downstream controller we
             // do not have, so they can request forever and never transfer.

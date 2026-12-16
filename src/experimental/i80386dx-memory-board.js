@@ -848,6 +848,7 @@ export function createI80386DXMemoryBoard({
         () => circuit.require(part, pin);
     const bindOutput = (part, pin) => compiled ? circuit.bind(part).vectorDriver([pin]) :
         value => circuit.drive(part, {[pin]: value});
+    for (const input of eopInputs.values()) input.drive = bindOutput(input.part, 'out_n');
     for (const device of byteDevices) {
         const {id} = device;
         device.readPin = compiled ? circuit.bind(id).read : pin => circuit.read(id, pin);
@@ -921,6 +922,9 @@ export function createI80386DXMemoryBoard({
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
     const driveCascadeHold = cascade ? bindOutput('dma_secondary', 'hold_out') : null;
+    const cascadeGrantPins = compiled && cascade ? circuit.bind('dma_secondary').vectorDriver(['dack4_n', 'word_grant']) : null;
+    const driveCascadeGrant = cascadeGrantPins ? (ack, word) => cascadeGrantPins(ack | (word << 1)) :
+        (ack, word) => circuit.drive('dma_secondary', {dack4_n: ack, word_grant: word});
     const driveFloppyIRQ = floppyIRQ ? bindOutput('fdc', 'irq6') : null;
     const driveUARTIRQ = uartIRQ ? bindOutput('com1', 'irq') : null;
     const picInputsChanged = compiled && controller ? circuit.bind('pic').watch(PIC_IRQ) : () => true;
@@ -1113,7 +1117,7 @@ export function createI80386DXMemoryBoard({
             }
             for (const input of eopInputs.values()) {
                 if (reset) input.asserted = false;
-                circuit.drive(input.part, {out_n: Number(!input.asserted)});
+                input.drive(Number(!input.asserted));
             }
             circuit.settle();
             if (burstChannel !== null) {
@@ -1197,7 +1201,7 @@ export function createI80386DXMemoryBoard({
             if (cascade) {
                 const granted = cascadeLines.hold && readCascadeGrant();
                 const grantWord = granted && dmaJob?.channel >= 5;
-                circuit.drive('dma_secondary', {dack4_n: Number(!granted || grantWord), word_grant: Number(grantWord)});
+                driveCascadeGrant(Number(!granted || grantWord), Number(grantWord));
                 circuit.settle();
                 cascadeLines.dack4_n = circuit.read('dma', 'cascade_ack_n');
             }
