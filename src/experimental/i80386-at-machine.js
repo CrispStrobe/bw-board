@@ -261,7 +261,12 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
         this.cpu?.invalidateTranslationCache();
       else this.cpu?.notePhysicalWrite(address);
     }
-    return super._write(address, value);
+    const result = super._write(address, value);
+    if (this._nativeRamWriteObservers) {
+      const page = address >>> 12;
+      for (const observe of this._nativeRamWriteObservers) observe(page);
+    }
+    return result;
   }
 
   loadRom(bytes, at = 0xffff0000) {

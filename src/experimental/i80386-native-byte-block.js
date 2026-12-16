@@ -221,6 +221,10 @@ export async function createI80386NativeByteRunner(machine, ramBridge) {
       const result=native.run(0,block.instructions.length,budget);
       native.copyStateToCpu(cpu);
       if (repeatString && result.completed && !cpu.ecx) cpu._repeatContext=null;
+      if (result.completed && block.writeWindows.length && machine._nativeRamWriteObservers) {
+        for (const window of block.writeWindows)
+          for (const observe of machine._nativeRamWriteObservers) observe(window.physicalPage >>> 12);
+      }
       const cycles=result.completed*charge;
       machine.cycles+=cycles;machine._chipDebt+=cycles;
       return {instructions:result.completed,cycles,reason:result.reason};

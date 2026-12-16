@@ -46,6 +46,26 @@ export async function createI80386NativeDispatcher(machine, {
   // owned by blocks: replacement, eviction and fallback keep both coherent.
   const front = new Array(256).fill(null);
   const frontIndex = key => (key ^ (key >>> 12)) & 255;
+  const missesByPage = new Map();
+  // Writes can replace code while leaving its translation intact. Evict
+  // misses on the changed page; positive blocks already validate their bytes.
+  (machine._nativeRamWriteObservers ??= new Set()).add(page => {
+    const misses = missesByPage.get(page);
+    if (!misses) return;
+    for (const entry of misses) {
+      blocks.delete(entry.key);
+      const slot = frontIndex(entry.key);
+      if (front[slot] === entry) front[slot] = undefined;
+    }
+    missesByPage.delete(page);
+  });
+
+  function untrackMiss(entry) {
+    const misses = missesByPage.get(entry?.missPage);
+    if (!misses) return;
+    misses.delete(entry);
+    if (!misses.size) missesByPage.delete(entry.missPage);
+  }
   const stats = {attempts: 0, decoded: 0, blockCalls: 0, instructions: 0,
     ineligibleModeSteps: 0, repStosDecoded: 0, repStosBlockCalls: 0,
     repStosIterations: 0, repMovDecoded: 0, repMovBlockCalls: 0,
@@ -89,6 +109,42 @@ export async function createI80386NativeDispatcher(machine, {
     });
   }
 
+  function decodeEntry(cpu, key, slot, entry) {
+    let block = runner.decode(decodeInstructions);
+    // A cold translation can be populated by the first interpreted step.
+    // With a known translation, observe writes to the rejected code page.
+    const codeWindow = block?.codeWindow ?? prevalidateI80386ReadWindow(machine, key, 1);
+    const retryCodeTranslation = cpu._translationCacheEnabled && !codeWindow;
+    if (block && (block.instructions.length >= 2 || isRepeatBlock(block))) {
+      stats.decoded++;
+      if (block.instructions[0]?.op === REP_STOSD) stats.repStosDecoded++;
+      if (block.instructions[0]?.op === REP_MOVSD) stats.repMovDecoded++;
+      if (block.instructions[0]?.op === REP_STOSB) stats.repStosbDecoded++;
+    } else block = null;
+    untrackMiss(entry);
+    if (blocks.size >= maxCachedBlocks) {
+      const oldest = blocks.keys().next().value;
+      untrackMiss(blocks.get(oldest));
+      const oldestSlot = frontIndex(oldest);
+      if (front[oldestSlot]?.key === oldest) front[oldestSlot] = undefined;
+      blocks.delete(oldest);
+    }
+    const missPage = !block && codeWindow ? codeWindow.physicalPage >>> 12 : undefined;
+    const next = {key, cs: cpu.cs, cr3: cpu.cr3, cr4: cpu.cr4, block, missPage,
+      retryCodeTranslation,
+      codeTranslation: retryCodeTranslation ? cpu._translations[(key >>> 12) & 511] : null,
+      translationGeneration: cpu._translationGeneration,
+      codeSegment: cpu.segmentCaches[1]};
+    blocks.set(key, next);
+    front[slot] = next;
+    if (missPage !== undefined) {
+      let misses = missesByPage.get(missPage);
+      if (!misses) missesByPage.set(missPage, misses = new Set());
+      misses.add(next);
+    }
+    return next;
+  }
+
   function run(maxInstructions = 64) {
     if (!Number.isInteger(maxInstructions) || maxInstructions < 1 || maxInstructions > 64)
       throw new RangeError('native dispatcher budget must be 1 through 64 instructions');
@@ -115,31 +171,7 @@ export async function createI80386NativeDispatcher(machine, {
            entry.translationGeneration !== cpu._translationGeneration ||
            entry.codeSegment !== cpu.segmentCaches[1])) || (!entry.block &&
           cpu._repeatContext?.cs === cpu.cs && cpu._repeatContext?.eip === key)) {
-      let block = runner.decode(decodeInstructions);
-      // A failed side-effect-free admission must not permanently cache a
-      // cold code translation: the ordinary fallback can populate it.
-      // Unsupported bytes in an admitted window keep their negative cache.
-      const retryCodeTranslation = cpu._translationCacheEnabled &&
-        !block && !prevalidateI80386ReadWindow(machine, key, 1);
-      if (block && (block.instructions.length >= 2 || isRepeatBlock(block))) {
-        stats.decoded++;
-        if (block.instructions[0]?.op === REP_STOSD) stats.repStosDecoded++;
-        if (block.instructions[0]?.op === REP_MOVSD) stats.repMovDecoded++;
-        if (block.instructions[0]?.op === REP_STOSB) stats.repStosbDecoded++;
-      } else block = null;
-      if (blocks.size >= maxCachedBlocks) {
-        const oldest = blocks.keys().next().value;
-        const oldestSlot = frontIndex(oldest);
-        if (front[oldestSlot]?.key === oldest) front[oldestSlot] = undefined;
-        blocks.delete(oldest);
-      }
-      entry = {key, cs: cpu.cs, cr3: cpu.cr3, cr4: cpu.cr4, block,
-        retryCodeTranslation,
-        codeTranslation: retryCodeTranslation ? cpu._translations[(key >>> 12) & 511] : null,
-        translationGeneration: cpu._translationGeneration,
-        codeSegment: cpu.segmentCaches[1]};
-      blocks.set(key, entry);
-      front[slot] = entry;
+      entry = decodeEntry(cpu, key, slot, entry);
     }
     if (entry.block) {
       const before = successorObserver ? {cs:cpu.cs,eip:cpu.eip>>>0} : null;
