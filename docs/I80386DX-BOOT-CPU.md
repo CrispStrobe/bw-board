@@ -1522,6 +1522,16 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+Wired COM1 previews a register without copying the UART state or
+receive FIFO. An accepted CPU read consumes the byte or clears the
+interrupt condition. A fault on the data bus leaves the UART state
+intact. The paired 300,000-phase FreeDOS startup and COM1 polling
+runs matched the guest and device snapshots, serial output and SRAM.
+Timing varied between pairs, with no board-wide speedup measured.
+In an isolated benchmark with 12 bytes buffered, one million
+line-status reads via preview and commit took 8–10 ms of host CPU
+time. The former state-copy path took 127–135 ms.
+
 Byte-wide peripherals on identical physical select nets share one
 I/O address decode. Devices with edited select wiring still decode
 from their own pins. Compiled peripheral and DMA outputs use bound

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import {NS16C550} from '../src/ns16c550.js';
 import assert from 'node:assert/strict';
 import {
-    createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard
+    createI80386DXBootROM, createI80386DXCOM1InterruptROM, createI80386DXMemoryBoard
 } from '../src/experimental/i80386dx-memory-board.js';
 
 function boot(netBackend, options) {
@@ -84,6 +84,18 @@ for (const backend of ['reference', 'compiled']) {
         });
     }
 
+    test(`${backend}: a disconnected data pin faults before a UART read consumes input`, () => {
+        const rom = createI80386DXBootROM();
+        rom.set([0xba, 0xf8, 0x03, 0xec, 0xf4], 0x100);
+        const board = boot(backend, {
+            rom,
+            editWires: wires => wires.filter(link => link.to !== 'com1' || link.toTerminal !== 'd0')
+        });
+        assert.equal(board.serialIn(0x41, {waitForRoom: true}), true);
+        assert.throws(() => board.runPhases(240), {code: 'FLOATING'});
+        assert.equal(board.serialIn(0x42, {waitForRoom: true}), false);
+    });
+
     test(`${backend}: removing UART IRQ faults at the disconnected PIC pin`, () => {
         const board = boot(backend, {editWires: wires => wires.filter(link => link.to !== 'pic' ||
             link.toTerminal !== 'ir4')});
@@ -104,4 +116,37 @@ test('changing the UART FIFO threshold re-evaluates IRQ for buffered bytes', () 
     assert.equal(uart.irqAsserted, false);
     assert.equal(uart.read(0), 0x71);
     assert.deepEqual(edges, [true, false]);
+});
+
+test('UART previews preserve received bytes, line errors and transmit interrupts until read', () => {
+    const edges = [];
+    const uart = new NS16C550({onIrqChange: level => edges.push(level)});
+    uart.write(1, 0x07);
+    uart.rxPush(0x41);
+    uart.rxPush(0x42); // In single-byte mode this overwrites RBR and sets overrun.
+    const before = uart.getState();
+    assert.equal(uart.peek(0), 0x42);
+    assert.equal(uart.peek(5), 0x63);
+    assert.equal(uart.peek(2), 0x06);
+    assert.deepEqual(uart.getState(), before);
+    assert.deepEqual(edges, [true]);
+
+    assert.equal(uart.read(5), 0x63);
+    assert.equal(uart.peek(5), 0x61);
+    assert.equal(uart.peek(2), 0x04);
+    assert.equal(uart.read(0), 0x42);
+    assert.equal(uart.peek(2), 0x02);
+    assert.equal(uart.read(2), 0x02);
+    assert.equal(uart.peek(2), 0x01);
+    assert.deepEqual(edges, [true, false]);
+
+    uart.rxPush(0x43);
+    uart.write(3, 0x80);
+    uart.write(0, 0x34);
+    uart.write(1, 0x12);
+    assert.equal(uart.peek(0), 0x34);
+    assert.equal(uart.peek(1), 0x12);
+    assert.equal(uart.read(0), 0x34);
+    uart.write(3, 0);
+    assert.equal(uart.read(0), 0x43);
 });

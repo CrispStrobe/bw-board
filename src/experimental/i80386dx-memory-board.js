@@ -650,7 +650,6 @@ export function createI80386DXMemoryBoard({
     const serialOutput = [];
     const uart = com1 ? new NS16C550({onTx: byte => serialOutput.push(byte)}) : null;
     // Preview read-to-clear registers before retiring the CPU transfer.
-    const uartRead = com1 ? new NS16C550() : null;
     let pitOutput = 0, pitClock = 0, pitTicks = 0, timerLevel = 0, timerPhases = 0;
     const timer = pit ? new I8254({
         holdMode2Low: true,
@@ -658,7 +657,7 @@ export function createI80386DXMemoryBoard({
     }) : null;
     const controller = pic ? new I8259() : null;
     const byteDevices = [];
-    if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, preview: uartRead});
+    if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer, preview: new I8254(),
         validate: validateTimerAccess});
     if (controller) byteDevices.push({id: 'pic', base: PIC_BASE, size: 2, core: controller, preview: new I8259(),
