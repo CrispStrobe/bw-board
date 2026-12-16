@@ -1,3 +1,11 @@
+## Standalone 386 COM1 input — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `5eb4ee43`. Scope: add bounded, retryable COM1
+line input to the independent browser player with pause, discard and
+reset handling. Own its static files, package metadata, operator notes
+and installed WebKit probe. CPU, UART devices and Worker protocol stay
+in their existing lanes.
+
 ## Standalone functional 386 browser player — DONE, 2026-12-15
 
 Owner: Codex. Base: `21717f13`. Scope: add a static browser player
