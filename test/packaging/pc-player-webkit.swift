@@ -110,7 +110,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let inputTraffic;
         Worker.prototype.postMessage = function (message, ...rest) {
             if (inputTraffic && ['mouse', 'serial', 'advance'].includes(message.command)) {
-                inputTraffic.push(message.command);
+                inputTraffic.push({command: message.command, args: message.args});
             }
             if (pacingFrames && message.command === 'advance') {
                 pacingSlices.push(message.args.budgetNs);
@@ -476,10 +476,15 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(get('serial-status').textContent === 'Queued while paused', 'queued serial stays visible while paused');
         const pausedReleaseStart = serialText().length;
         get('run').click();
+        await wait(() => inputTraffic.some(({command}) => command === 'advance'),
+            'resume dispatches its first display frame');
+        const commands = inputTraffic.slice(0, 3).map(({command}) => command).join(',');
+        assert(commands === 'serial,mouse,advance',
+            'resume sends the saved input before the first guest slice: ' + commands);
+        assert(inputTraffic[0].args.byte === 0x58 && inputTraffic[1].args.buttons === 0,
+            'the first frame sends the queued X byte and the mouse release');
         await wait(() => serialText().slice(pausedReleaseStart).includes(packet(8, 0, 0)),
-            'resume delivers the held mouse release');
-        assert(inputTraffic.slice(0, 3).join(',') === 'serial,mouse,advance',
-            'resume sends the saved input before the first guest slice');
+            'the guest echoes the resumed mouse release');
         inputTraffic = undefined;
         assert(get('save-hdd').disabled, 'no save button without an ATA disk');
         bios.set([

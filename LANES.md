@@ -230,6 +230,11 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+## Standalone 386 preserves large pointer motion — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9805b10`.
+Scope: split large pointer deltas into ordered PS/2 packets, retain retry
+and release semantics, and distinguish keyboard bytes in the live test.
 
 ## Standalone 386 pauses pending input frames — DONE, 2026-12-16
 
@@ -241,6 +246,9 @@ plus 11 offline installed-package checks passed. The old installed
 player sent input from a stale frame after Pause. The fixed player
 kept serial input queued and sent it and the mouse release before
 the first guest slice after Resume in the targeted WebKit probe.
+The probe now waits for Worker requests before measuring their order,
+so buffered console output cannot satisfy the wait. The full rerun
+timed out at the busy-click fixture before reaching the pause check.
 Hosted CI was skipped.
 
 ## Standalone 386 retries mouse packets when the 8042 queue is full — DONE, 2026-12-16
