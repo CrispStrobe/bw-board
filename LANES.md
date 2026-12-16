@@ -1,3 +1,11 @@
+## Wired 386DX fixed pin access — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `cd7820f8`. Branch: `perf/wired-386dx-bound-pins`.
+Scope: prebind frequently sampled pins and skip repeated drives of
+unchanged CPU and DMA output words. The first 150,000 FreeDOS boot
+phases reported identical guest and device state and used 6.61 seconds
+of host CPU time, down from 7.51 seconds.
+
 ## Wired 386DX net settlement — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `30e8bbf9`. Branch: `perf/wired-386dx-net-settle`.
@@ -182,6 +190,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Standalone 386 windowless WebKit probe diagnostics — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `0b38e3e`.

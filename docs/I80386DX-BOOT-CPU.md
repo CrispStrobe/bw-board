@@ -1516,6 +1516,18 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The 386DX board binds frequently sampled control and peripheral pins
+to the compiled solver once, including READY#, the PIT clock and the
+DMA request pins. It keeps stable CPU and DMA output words driven
+until their value or release mask changes. Pin faults still use the
+settled wire state.
+
+In a paired run of the first 150,000 phases of the original FreeDOS
+1.4 floppy with 640 KiB of SRAM and the compiled PGA model, host CPU
+time fell from 7.51 to 6.61 seconds. The runner reported identical
+guest and device state at the cutoff. The baseline and revised runs
+experienced different host load, so elapsed time is not comparable.
+
 The compiled solver keeps indexed worklists for pending net and driver
 changes. It publishes changes on wires without combinational loads
 directly, and the 386DX board resamples DMA handshake pins when their
