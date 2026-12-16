@@ -394,3 +394,60 @@ test('raw floppy CLI rejects a progress interval of zero before opening the imag
     assert.match(result.stderr, /Use one positive --progress-phases with --floppy-image/);
     assert.equal(result.stdout, '');
 });
+
+const formattedPromptBoot = assembleRaw(`
+    mov bx,0007h
+    mov cx,1
+    mov ax,095bh
+    int 10h
+    mov ax,0959h
+    int 10h
+    mov ax,092ch
+    int 10h
+    mov ax,094eh
+    int 10h
+    mov ax,095dh
+    int 10h
+    mov ax,093fh
+    int 10h
+    xor ax,ax
+    int 16h
+    cmp al,'N'
+    jne failed
+    mov ax,094fh
+    int 10h
+    mov ax,094bh
+    int 10h
+    xor ax,ax
+    int 16h
+failed:
+    hlt
+`, 0x7c00);
+
+test('raw floppy CLI matches painted prompt and stop markers through split ANSI commands', context => {
+    const {status, report, progress} = runImage(context, raw => raw.set(formattedPromptBoot),
+        '--serial-after=[Y,N]?', '--serial-input=N', '--serial-until=OK',
+        '--serial-match=plain', '--phase-budget=64000', '--progress-phases=257');
+
+    assert.equal(status, 0, JSON.stringify({
+        outcome: report.outcome, cpu: report.cpu, sent: report.serialInputBytes, serial: report.serial
+    }));
+    assert.equal(report.outcome, 'serial-marker');
+    assert.equal(report.serialInputBytes, 1);
+    assert.equal(report.serialMarkerReached, true);
+    assert.match(report.serial, /\x1b\[0;37;40m/);
+    assert.equal(report.serial.includes('[Y,N]?'), false);
+    assert.equal(report.serial.includes('OK'), false);
+    assert.ok(progress.some(({serial}) => /\x1b(?:\[[0-9;?]*)?$/.test(serial)));
+});
+
+test('raw floppy CLI preserves literal marker matching by default for a painted prompt', context => {
+    const {status, report} = runImage(context, raw => raw.set(formattedPromptBoot),
+        '--serial-after=[Y,N]?', '--serial-input=N', '--serial-until=OK');
+
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.serialInputBytes, 0);
+    assert.equal(report.serialMarkerReached, false);
+    assert.match(report.serial, /\x1b\[0;37;40m\?/);
+});

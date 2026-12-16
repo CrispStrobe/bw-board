@@ -744,8 +744,18 @@ Use `--serial-until=marker` to stop successfully when the marker appears
 after all queued replies. The report then contains
 `outcome: "serial-marker"` and `serialMarkerReached: true`. The command
 returns a nonzero exit status if the guest faults, halts, or exhausts
-the phase budget before the marker arrives. Markers match literal UART
-bytes, including any terminal escape sequences.
+the phase budget before the marker arrives. By default, markers match
+literal UART bytes, including terminal escape sequences.
+
+Use `--serial-match=plain` for prompts whose characters are separated
+by BIOS terminal commands. The CLI ignores CSI and ESC 7/8 commands
+when matching reply and stop markers. JSON output and progress
+reports preserve the raw UART transcript. For example, to decline
+the FreeDOS 1.4 installer over COM1, use these arguments.
+
+```sh
+--serial-match=plain --serial-after='[Y,N]?' --serial-input=$'n\r'
+```
 
 Pass `--save-floppy=updated.img` together with `--floppy-image=boot.img`
 to let the guest write to a copy of the input image. The CLI saves the
@@ -1676,7 +1686,14 @@ delivered through COM1 to the BIOS keyboard. Typing Y and Enter
 returns status 1. Typing N and Enter returns status 2. The replay's
 DOS interrupt handlers leave the idle request to the utility's HLT
 fallback, capture its exit status, and forward character output to
-the serial BIOS. A cold boot through the confirmation prompt
+the serial BIOS.
+
+A separate replay restored the original FreeDOS 1.4 guest just before
+`VASK` painted the confirmation at `22C8:046C`. With the guest DOS
+kernel and wired BIOS, UART, PIT and PIC, the CLI matched `[Y,N]?`
+in plain mode, sent N and Enter, and stopped on the guest's `N` echo
+and CRLF after 1,071,105 phases. Continued replay advanced into
+further floppy reads. A cold boot through the confirmation prompt
 remains unverified.
 
 ## Running a command at the FreeCOM prompt

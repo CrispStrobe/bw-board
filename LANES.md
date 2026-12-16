@@ -1,3 +1,11 @@
+## Wired 386DX FreeDOS confirmation — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `1daad34d`. Branch: `feat/wired-386dx-freedos-confirmation`.
+Scope: match styled BIOS serial prompts in the raw floppy CLI.
+An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
+and echoed the choice through the wired board. The raw report retains
+terminal commands.
+
 ## Standalone 386 touch and pasted keyboard input — CLAIMED, 2026-12-16
 
 Owner: Codex. Base: `51176ae`. Scope: add optional typed text and

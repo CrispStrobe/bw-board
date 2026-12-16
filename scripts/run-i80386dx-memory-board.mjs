@@ -95,6 +95,8 @@ if (!process.argv.includes('--experimental')) {
     const markerOptions = process.argv.filter(arg => arg === '--serial-after' || arg.startsWith('--serial-after='));
     const untilOptions = process.argv.filter(arg => arg === '--serial-until' || arg.startsWith('--serial-until='));
     const serialUntil = untilOptions[0]?.slice('--serial-until='.length);
+    const matchOptions = process.argv.filter(arg => arg === '--serial-match' || arg.startsWith('--serial-match='));
+    const serialMatch = matchOptions.length ? matchOptions[0].slice('--serial-match='.length) : 'raw';
     const serialReplies = serialOptions.map((option, index) => ({
         input: option.slice('--serial-input='.length),
         after: markerOptions[index]?.slice('--serial-after='.length) ?? ''
@@ -134,6 +136,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (untilOptions.length && (!imagePath || untilOptions.length > 1 || !serialUntil)) {
         console.error('Use one nonempty --serial-until=marker with --floppy-image.');
         process.exitCode = 1;
+    } else if (matchOptions.length && (!imagePath || matchOptions.length > 1 || !['raw', 'plain'].includes(serialMatch))) {
+        console.error('Use one --serial-match=raw or --serial-match=plain with --floppy-image.');
+        process.exitCode = 1;
     } else if (memoryOptions.length && (!imagePath || memoryOptions.length > 1 ||
             !I80386DX_SRAM_BYTES.includes(ramKiB * 1024))) {
         console.error('Use --ram-kib=64, 128, 256 or 640 with --floppy-image.');
@@ -151,7 +156,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy, progressPhases});
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases});
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -162,7 +167,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy, progressPhases}) {
+function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases}) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -194,6 +199,11 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
                 input: Buffer.from(input), marker: Buffer.from(after).toString('latin1')
             }));
             const endMarker = Buffer.from(serialUntil ?? '').toString('latin1');
+            // The serial BIOS emits CSI commands and ESC 7/8 around individual cells.
+            const ansiControl = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[78])/g;
+            const ansiTail = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*)?(?![\s\S])/;
+            const plainMarkers = serialMatch === 'plain';
+            let plainText = '', pendingAnsi = '';
             let replyIndex = 0, inputOffset = 0, searchFrom = 0, markerSeen = false;
             let progressSerialOffset = 0;
             result = initial;
@@ -201,10 +211,11 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
             while (true) {
                 const reply = replies[replyIndex];
                 const marker = reply?.marker ?? endMarker;
+                const matchText = plainMarkers ? plainText : serial;
                 if (!markerSeen) {
-                    markerSeen = serial.includes(marker, searchFrom);
+                    markerSeen = matchText.includes(marker, searchFrom);
                     // Preserve enough of this batch to match a marker split across two batches.
-                    if (!markerSeen) searchFrom = Math.max(searchFrom, serial.length - marker.length + 1);
+                    if (!markerSeen) searchFrom = Math.max(searchFrom, matchText.length - marker.length + 1);
                 }
                 if (!reply && endMarker && markerSeen) {
                     serialMarkerReached = true;
@@ -219,7 +230,7 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
                     if (inputOffset === reply.input.length) {
                         replyIndex++;
                         inputOffset = 0;
-                        searchFrom = serial.length;
+                        searchFrom = matchText.length;
                         markerSeen = false;
                     }
                 }
@@ -227,7 +238,13 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
                 const toProgress = progressPhases === undefined ? Infinity : progressPhases - phasesSinceReset % progressPhases;
                 const batch = Math.min(serialControl ? 1024 : Infinity, toProgress, endPhase - result.phases);
                 result = board.runPhases(batch);
-                serial += Buffer.from(board.drainSerial()).toString('latin1');
+                const chunk = Buffer.from(board.drainSerial()).toString('latin1');
+                serial += chunk;
+                if (plainMarkers && chunk) {
+                    const text = pendingAnsi + chunk;
+                    pendingAnsi = text.match(ansiTail)?.[0] ?? '';
+                    plainText += text.slice(0, text.length - pendingAnsi.length).replace(ansiControl, '');
+                }
                 if (batch === toProgress && result.phases - initial.phases === phasesSinceReset + batch) {
                     const {cs, eip, retired} = result.cpu;
                     console.error(JSON.stringify({event: 'floppy-progress', phases: result.phases - initial.phases,
