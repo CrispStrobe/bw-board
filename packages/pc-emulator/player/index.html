@@ -62,6 +62,7 @@
             <label class="write-protect"><input id="swap-floppy-protect" type="checkbox"> Write-protect floppy</label>
             <button id="mount-floppy" disabled>Mount in A:</button>
             <button id="eject-floppy" disabled>Eject floppy</button>
+            <button id="browse-floppy-files" disabled>Browse files</button>
             <span id="floppy-status" role="status"></span>
           </div>
           <div class="floppy-row">
@@ -73,6 +74,10 @@
               <option value="1440" selected>1440 KiB</option>
             </select>
             <button id="create-floppy" disabled>New FAT12 floppy</button>
+          </div>
+          <div class="floppy-row" id="floppy-files" hidden>
+            <label>Files in snapshot <select id="floppy-file-list"></select></label>
+            <button id="download-floppy-file">Download file</button>
           </div>
           <p id="new-floppy-hint">Use DOS 8.3 names such as HELLO.BAS. Leave the file selection empty for a blank disk.</p>
           <p id="floppy-hint">Use Save floppy first to keep changes before swapping or ejecting.</p>

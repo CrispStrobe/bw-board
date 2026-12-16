@@ -222,6 +222,25 @@ final class Probe: NSObject, WKNavigationDelegate {
             'invalid host name leaves the previously mounted disk intact');
         assert(get('floppy-status').textContent.includes('files-360.img') &&
             get('new-floppy-files').files.length === 1, 'refusal keeps the current mount and input');
+        get('browse-floppy-files').click();
+        await wait(() => !get('floppy-files').hidden && !get('run').disabled, 'browse a floppy snapshot while paused');
+        assert(get('floppy-file-list').options.length === 2, 'browse lists regular root files');
+        download = undefined;
+        get('download-floppy-file').click();
+        await wait(() => download === 'HELLO.BAS', 'download the selected file by its DOS name');
+        assert(await captured.text() === 'PRINT 42', 'download contains just the selected file');
+        get('floppy-file-list').selectedIndex = 1;
+        download = undefined;
+        get('download-floppy-file').click();
+        await wait(() => download === 'EMPTY.TXT', 'download an empty file');
+        assert(captured.size === 0, 'empty file retains zero length');
+        get('run').click();
+        await wait(() => !get('pause').disabled, 'resume before browsing again');
+        get('browse-floppy-files').click();
+        await wait(() => !get('floppy-files').hidden && !get('pause').disabled, 'browse resumes the running guest');
+        get('eject-floppy').click();
+        await wait(() => get('browse-floppy-files').disabled && get('floppy-files').hidden &&
+            !get('pause').disabled, 'eject clears the old floppy snapshot');
         assert(!get('swap-floppy-protect').checked, 'next mount defaults to writable');
         get('boot-floppy-protect').checked = false;
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');

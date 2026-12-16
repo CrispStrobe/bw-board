@@ -27,7 +27,7 @@ function floppyLayout(sizeKiB) {
 }
 
 function shortName(name) {
-    const match = /^([A-Z0-9!#$%&'()@^_{}~-]{1,8})(?:\.([A-Z0-9!#$%&'()@^_{}~-]{1,3}))?$/i.exec(name);
+    const match = /^([A-Z0-9!#$%&'()@^_{}~\x60-]{1,8})(?:\.([A-Z0-9!#$%&'()@^_{}~\x60-]{1,3}))?$/i.exec(name);
     if (!match) throw new Error(`${name} needs a DOS 8.3 filename, such as HELLO.BAS`);
     const [, base, extension = ''] = match;
     if (/^(CON|PRN|AUX|NUL|CLOCK\$|COM[1-9]|LPT[1-9])$/i.test(base)) {
@@ -115,4 +115,82 @@ export async function createI80386FloppyFromFiles(sizeKiB, sources, readFile) {
         files.push(file);
     }
     return formatFloppy(layout, files);
+}
+
+function readFatEntry(fat, cluster) {
+    const pair = fat.getUint16(cluster + (cluster >> 1), true);
+    return cluster & 1 ? pair >> 4 : pair & 0x0fff;
+}
+
+function readFloppyLayout(image, view) {
+    const sectorBytes = view.getUint16(11, true);
+    const sectorsPerCluster = view.getUint8(13);
+    const reservedSectors = view.getUint16(14, true);
+    const fatCopies = view.getUint8(16);
+    const rootEntries = view.getUint16(17, true);
+    const sectors = view.getUint16(19, true) || view.getUint32(32, true);
+    const fatSectors = view.getUint16(22, true);
+    const clusterBytes = sectorsPerCluster * sectorBytes;
+    const fatBytes = fatSectors * sectorBytes;
+    const rootStart = (reservedSectors + fatCopies * fatSectors) * sectorBytes;
+    const dataStart = rootStart + Math.ceil(rootEntries * 32 / sectorBytes) * sectorBytes;
+    const volumeBytes = sectors * sectorBytes;
+    const clusters = Math.floor((volumeBytes - dataStart) / clusterBytes);
+
+    if (sectorBytes !== 512 || !sectorsPerCluster || (sectorsPerCluster & (sectorsPerCluster - 1)) ||
+        !reservedSectors || !fatCopies || !rootEntries || volumeBytes > image.length ||
+        clusters < 1 || clusters >= 4085 || fatBytes < Math.ceil((clusters + 2) * 3 / 2)) {
+        throw new Error('The floppy does not contain a valid FAT12 layout');
+    }
+    const fat = new DataView(image.buffer, image.byteOffset + reservedSectors * sectorBytes, fatBytes);
+    if (fat.getUint8(0) !== view.getUint8(21) || readFatEntry(fat, 1) < 0xff8) {
+        throw new Error('The FAT12 allocation table is invalid');
+    }
+    return {fat, rootStart, rootEntries, dataStart, clusterBytes, clusters};
+}
+
+function readFileChain(image, name, size, cluster, layout, used) {
+    const {fat, dataStart, clusterBytes, clusters} = layout;
+    if (size > clusterBytes * clusters || (!size && cluster !== 0)) {
+        throw new Error(`${name} has an invalid FAT12 size or starting cluster`);
+    }
+    const bytes = new Uint8Array(size);
+    for (let offset = 0; offset < size; offset += clusterBytes) {
+        if (cluster < 2 || cluster >= 0xff0 || cluster >= used.length || used[cluster]) {
+            throw new Error(`${name} has an invalid or shared FAT12 cluster chain`);
+        }
+        used[cluster] = 1;
+        const start = dataStart + (cluster - 2) * clusterBytes;
+        bytes.set(image.subarray(start, start + Math.min(size - offset, clusterBytes)), offset);
+        cluster = readFatEntry(fat, cluster);
+    }
+    if (size && cluster < 0xff8) throw new Error(`${name} has an invalid FAT12 end of chain`);
+    return bytes;
+}
+
+/** Read the regular files in a FAT12 floppy's root directory using their short names. */
+export function readI80386FloppyFiles(image) {
+    if (!(image instanceof Uint8Array) || image.length < 512) throw new Error('Expected a FAT12 floppy image');
+    const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
+    const layout = readFloppyLayout(image, view);
+    const used = new Uint8Array(layout.clusters + 2);
+    const names = new Set();
+    const files = [];
+    for (let index = 0; index < layout.rootEntries; index++) {
+        const entry = layout.rootStart + index * 32;
+        const first = image[entry];
+        if (first === 0) break;
+        // Deleted entries, volume labels (including long-name records) and folders.
+        if (first === 0xe5 || (image[entry + 11] & 0x18)) continue;
+        const base = String.fromCharCode(...image.subarray(entry, entry + 8)).replace(/ +$/, '');
+        const ext = String.fromCharCode(...image.subarray(entry + 8, entry + 11)).replace(/ +$/, '');
+        const name = ext ? `${base}.${ext}` : base;
+        const key = shortName(name);
+        if (names.has(key)) throw new Error(`Duplicate DOS filename: ${name}`);
+        names.add(key);
+        const size = view.getUint32(entry + 28, true);
+        const cluster = view.getUint16(entry + 26, true);
+        files.push({name, bytes: readFileChain(image, name, size, cluster, layout, used)});
+    }
+    return files;
 }

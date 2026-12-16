@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createI80386BlankFloppy, createI80386FloppyFromFiles, getI80386FloppyGeometry} from '../src/i80386-blank-floppy.js';
+import {createI80386BlankFloppy, createI80386FloppyFromFiles, getI80386FloppyGeometry, readI80386FloppyFiles} from '../src/i80386-blank-floppy.js';
 
 const formats = [
     {size: 360, tracks: 40, sectors: 9, cluster: 2, root: 112, fat: 2, media: 0xfd, freeClusters: 354},
@@ -94,4 +94,50 @@ test('file import rejects naming collisions, reserved devices, and exhausted roo
     });
     assert.ok(images.length > 0);
     assert.deepEqual(limits, [354 * 1024, 353 * 1024], 'the next read accounts for the padded cluster');
+});
+
+test('reads fragmented FAT12 files and skips non-file directory entries', async () => {
+    const source = Uint8Array.from({length: 2301}, (_, index) => index % 251);
+    const image = await fromFiles(360, [
+        {name: 'program.bas', bytes: source},
+        {name: 'empty.txt', bytes: new Uint8Array(0)}
+    ]);
+    // Reorder allocations to 2 -> 4 -> 3; swap data clusters 3 and 4.
+    for (const fat of [512, 1536]) image.set([0x04, 0xf0, 0xff, 0x03, 0x00, 0x00], fat + 3);
+    const dataStart = 12 * 512;
+    const third = image.slice(dataStart + 1024, dataStart + 2048);
+    image.copyWithin(dataStart + 1024, dataStart + 2048, dataStart + 3072);
+    image.set(third, dataStart + 2048);
+    const root = 5 * 512;
+    for (const [index, first, flags] of [[2, 0x41, 0x08], [3, 0x42, 0x10], [4, 0x43, 0x0f], [5, 0xe5, 0]]) {
+        image[root + index * 32] = first;
+        image[root + index * 32 + 11] = flags;
+    }
+    const files = readI80386FloppyFiles(image);
+    assert.deepEqual(files, [
+        {name: 'PROGRAM.BAS', bytes: source},
+        {name: 'EMPTY.TXT', bytes: new Uint8Array(0)}
+    ]);
+    files[0].bytes[0] = 0xfe;
+    assert.equal(image[dataStart], source[0], 'extraction never mutates the image');
+    assert.deepEqual(readI80386FloppyFiles(createI80386BlankFloppy(1440)), []);
+});
+
+test('rejects invalid FAT12 layout, loops, shared chains, and unsafe short names', async () => {
+    const original = await fromFiles(360, [
+        {name: 'one.txt', bytes: new Uint8Array(1025)},
+        {name: 'two.txt', bytes: Uint8Array.of(42)}
+    ]);
+    const root = 5 * 512;
+    for (const [mutate, error] of [
+        [image => { image[12] = 4; }, /valid FAT12 layout/],
+        [image => { image[515] = 2; }, /invalid or shared FAT12 cluster chain/],
+        [image => { image[root + 58] = 2; }, /invalid or shared FAT12 cluster chain/],
+        [image => { image[root + 2] = 0x2f; }, /DOS 8.3 filename/],
+        [image => { image[root + 29] = 0xff; }, /invalid FAT12 size|cluster chain/]
+    ]) {
+        const image = original.slice();
+        mutate(image);
+        assert.throws(() => readI80386FloppyFiles(image), error);
+    }
 });

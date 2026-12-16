@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.15.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.16.0.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -56,7 +56,10 @@ copy files into the new disk, choose **Files for new floppy** in the player
 or pass `--floppy-file FILE` once for each file in the CLI. Use short DOS
 names such as `HELLO.BAS`. Files go into the root directory under their
 uppercase 8.3 names. Duplicate and oversized inputs are rejected before
-replacing the mounted disk. After a busy-drive refusal, resume to let
+replacing the mounted disk. Use **Browse files** to capture an idle floppy
+and choose **Download file** to export an individual root file with an ASCII
+DOS short name. Browse again to see later guest writes. **Save floppy**
+exports the full disk, including folders and long-name entries. After a busy-drive refusal, resume to let
 the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial
 panel shows recent COM1 output. Enter an ASCII line and select **Send

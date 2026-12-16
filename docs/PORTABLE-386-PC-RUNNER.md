@@ -81,7 +81,9 @@ floppies at 360, 1200 and 1440 KiB in the player or with `--blank-floppy KIB`
 in the CLI. Version 0.15 adds optional files to the new floppy before
 mounting. Use **Files for new floppy** or repeat `--floppy-file FILE`
 with `--blank-floppy`. Files keep their bytes and use DOS short names
-in the root directory.
+in the root directory. Version 0.16 adds **Browse files** and
+**Download file** in the player for regular root files with ASCII DOS short
+names from an idle FAT12 disk snapshot.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### BIOS layout check

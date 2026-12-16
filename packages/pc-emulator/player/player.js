@@ -20,6 +20,7 @@ typingInput.maxLength = maxPcTextLength;
 const decoder = new TextDecoder('windows-1252');
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 
+let floppyFiles = null;
 let owner;
 let startedOnce = false;
 
@@ -43,6 +44,7 @@ function controls() {
     swapFloppyProtect.disabled = busy;
     element('mount-floppy').disabled = busy || !swapFloppyFile.files.length;
     element('eject-floppy').disabled = busy || !owner?.floppy;
+    element('browse-floppy-files').disabled = busy || !owner?.floppy;
     newFloppyFiles.disabled = busy;
     element('blank-floppy-size').disabled = busy;
     element('create-floppy').disabled = busy;
@@ -135,6 +137,7 @@ function schedule(active) {
 function close() {
     const previous = owner;
     owner = undefined;
+    showFloppyFiles(null);
     newFloppyFiles.value = '';
     swapFloppyFile.value = '';
     swapFloppyProtect.checked = false;
@@ -268,6 +271,7 @@ action('reset', async active => {
     typingInput.value = '';
     element('serial').textContent = '';
     applyFrame(null);
+    showFloppyFiles(null);
     await active.session.reset();
     if (owner === active) {
         await active.session.snapshot();
@@ -280,7 +284,10 @@ async function saveDisk(active, capture, filename) {
     await active.session.pause();
     if (owner !== active) return;
     const bytes = await capture(active.session);
-    if (owner !== active) return;
+    if (owner === active) downloadFile(bytes, filename);
+}
+
+function downloadFile(bytes, filename) {
     const url = URL.createObjectURL(new Blob([bytes], {type: 'application/octet-stream'}));
     const a = document.createElement('a');
     a.href = url;
@@ -291,7 +298,7 @@ async function saveDisk(active, capture, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function changeFloppy(active, bytes, floppy = null) {
+async function withPausedGuest(active, operation) {
     if (owner !== active) return;
     const {session} = active;
     const wasRunning = session.state().intent === 'running';
@@ -299,20 +306,54 @@ async function changeFloppy(active, bytes, floppy = null) {
     active.pointer.release(true);
     await session.pause();
     try {
-        if (owner !== active) return;
+        if (owner === active) return await operation(session);
+    } finally {
+        if (owner === active && wasRunning) await session.resume();
+    }
+}
+
+async function changeFloppy(active, bytes, floppy = null) {
+    return withPausedGuest(active, async session => {
         if (bytes) await session.replaceFloppy(bytes, {writeProtected: floppy.writeProtected});
         else await session.ejectFloppy();
         if (owner !== active) return;
         active.floppy = floppy;
+        showFloppyFiles(null);
         if (floppy) {
             swapFloppyFile.value = '';
             swapFloppyProtect.checked = false;
         }
         return true;
-    } finally {
-        if (owner === active && wasRunning) await session.resume();
-    }
+    });
 }
+
+function showFloppyFiles(files) {
+    floppyFiles = files;
+    const select = element('floppy-file-list');
+    select.replaceChildren();
+    if (files?.length) {
+        const options = document.createDocumentFragment();
+        for (const {name, bytes} of files) options.append(new Option(`${name} (${bytes.length} bytes)`));
+        select.append(options);
+    } else if (files) {
+        select.add(new Option('No files in the root directory'));
+    }
+    select.disabled = !files?.length;
+    element('download-floppy-file').disabled = select.disabled;
+    element('floppy-files').hidden = !files;
+}
+
+element('download-floppy-file').addEventListener('click', () => {
+    const file = floppyFiles?.[element('floppy-file-list').selectedIndex];
+    if (file) downloadFile(file.bytes, file.name);
+});
+
+action('browse-floppy-files', async active => {
+    showFloppyFiles(null);
+    const {readI80386FloppyFiles} = await import('../src/i80386-blank-floppy.js');
+    const image = await withPausedGuest(active, session => session.captureFloppy());
+    if (owner === active && image) showFloppyFiles(readI80386FloppyFiles(image));
+});
 
 swapFloppyFile.addEventListener('change', controls);
 action('mount-floppy', async active => {

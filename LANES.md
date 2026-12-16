@@ -1,8 +1,13 @@
-## Standalone 386 FAT12 file download — ACTIVE, 2026-12-16
+## Standalone 386 FAT12 file download — DONE, 2026-12-16
 
 Owner: Codex. Base: `9344811`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-floppy-out.ldutKN/board`.
 Scope: browse and download root files from a mounted FAT12 floppy in
 the standalone player. Own the reader, browser controls, tests and notes.
+Verification: 110 focused Node checks and eight offline installed-package
+checks passed. The reader extracted bytes written by the guest and recovered
+a file byte-for-byte from a disk formatted independently by macOS. Tests
+covered fragmented and invalid chains. Windowless WebKit checked file
+downloads and run-state restoration. Hosted CI was skipped.
 
 ## Standalone 386 FAT12 file import — DONE, 2026-12-16
 
