@@ -1000,6 +1000,12 @@ instructions. It spent 236.4 seconds wall time and 175.2 seconds host CPU
 time to reach the phase budget with no circuit fault. It had yet to
 reach a DOS prompt.
 
+Repeating the same cold boot with the later compiled-net, bus-pin and
+packed-decoder optimizations reached `12CE:0034` again, with 58,880 DMA
+bytes, 305,508 retired instructions and no circuit fault. It used
+101.0 seconds of host CPU time and 176.4 seconds elapsed for the same
+4,200,000 phases. The run ended in the decompressor.
+
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
