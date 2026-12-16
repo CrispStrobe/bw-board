@@ -4161,3 +4161,31 @@ for (const netBackend of ['reference', 'compiled']) {
             .map(({address, width}) => [address, width]), [[0x503, 1], [0x504, 1]]);
     });
 }
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: FreeCOM setup keeps overflow from its SI-relative length subtraction`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov si,8000h
+            mov ax,1
+            db 29h,0c6h ; SUB SI, AX
+            mov ax,si
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().eax & 0xffff, 0x7fff);
+        assert.equal(f.snapshot().eflags & 0x8c1, 0x800);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+
+    test(`${netBackend}: the installer subtracts from DH and preserves DL`, () => {
+        const f = fixture({netBackend, program: assembleRaw(`
+            mov dx,10a5h
+            db 80h,0eeh,20h ; SUB DH, 20h
+            hlt
+        `, 0x100)});
+        f.run();
+        assert.equal(f.snapshot().edx & 0xffff, 0xf0a5);
+        assert.equal(f.snapshot().eflags & 0x8c5, 0x85);
+        assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
+    });
+}

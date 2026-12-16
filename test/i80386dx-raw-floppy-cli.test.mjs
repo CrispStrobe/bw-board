@@ -21,9 +21,12 @@ function runImage(context, change, ...flags) {
     writeFileSync(path, raw);
     const processResult = spawnSync(process.execPath, [cli, '--experimental', '--pga', '--compiled', `--floppy-image=${path}`, ...flags], {encoding: 'utf8'});
     assert.ifError(processResult.error);
-    assert.equal(processResult.stderr, '');
+    let progress = [];
+    if (flags.some(flag => flag.startsWith('--progress-phases=')) && processResult.stderr) {
+        progress = processResult.stderr.trim().split('\n').map(line => JSON.parse(line));
+    } else assert.equal(processResult.stderr, '');
     assert.deepEqual(readFileSync(path), raw);
-    return {status: processResult.status, report: JSON.parse(processResult.stdout)};
+    return {status: processResult.status, report: JSON.parse(processResult.stdout), progress};
 }
 
 test('raw floppy CLI uses the image geometry and preserves the disk file', context => {
@@ -350,4 +353,44 @@ test('raw floppy CLI can save an image at a requested serial marker while the gu
     const saved = readFileSync(path);
     assert.equal(saved.length, imageSize(GEOMETRIES['360k']));
     assert.deepEqual(saved.subarray(0, boot.length), Buffer.from(boot));
+});
+
+test('raw floppy CLI reports progress at phase boundaries without breaking scripted serial input', context => {
+    const {status, report, progress} = runImage(context, raw => raw.set(assembleRaw(`
+        mov ax,0e4bh
+        int 10h
+        xor ax,ax
+        int 16h
+        cmp al,'A'
+        jne failed
+        mov ax,0e58h
+        int 10h
+        xor ax,ax
+        int 16h
+    failed:
+        hlt
+    `, 0x7c00)), '--serial-after=K', '--serial-input=A', '--phase-budget=8000', '--progress-phases=2000');
+
+    assert.equal(status, 1);
+    assert.equal(report.outcome, 'phase-budget');
+    assert.equal(report.serial, 'KX');
+    assert.equal(report.serialInputBytes, 1);
+    assert.deepEqual(progress.map(record => record.phases), [2000, 4000, 6000, 8000]);
+    assert.ok(progress.every(record => record.event === 'floppy-progress'));
+    assert.ok(progress.every((record, index) => !index || record.dmaBytes >= progress[index - 1].dmaBytes));
+    assert.equal(progress.at(-1).dmaBytes, 512);
+    assert.equal(progress.map(record => record.serial).join(''), 'KX');
+    assert.equal(progress.at(-1).cs, report.cpu.cs);
+    assert.equal(progress.at(-1).eip, report.cpu.eip);
+    assert.equal(progress.at(-1).retired, report.cpu.retired);
+});
+
+test('raw floppy CLI rejects a progress interval of zero before opening the image', () => {
+    const result = spawnSync(process.execPath, [
+        cli, '--experimental', '--floppy-image=unused.img', '--progress-phases=0'
+    ], {encoding: 'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Use one positive --progress-phases with --floppy-image/);
+    assert.equal(result.stdout, '');
 });

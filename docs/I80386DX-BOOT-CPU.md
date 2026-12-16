@@ -707,6 +707,12 @@ the boot stage and phase budget when comparing runs. The default
 budget is 24,000 phases. An explicit budget must leave room to count
 the reset phase within JavaScript's safe integer range.
 
+For long boots, add `--progress-phases=524288` to print a JSON progress
+record to stderr after every 524,288 phases. The records provide the
+guest CS and IP, retired instructions, floppy DMA byte count, and
+serial bytes since the last record. The final JSON report on stdout
+still contains the full serial transcript.
+
 A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
 halt instruction in guest code.
@@ -887,6 +893,11 @@ The loader had transferred 58,880 bytes through DMA, the kernel
 finished decompression, and the startup code at `0268:A506` had
 printed the progress markers `12` over COM1. The board was still
 running without a circuit fault after retiring 1,245,628 instructions.
+
+A follow-up from reset with the original floppy and the writable-copy
+branch reached `12CE:0034` at phase 3,153,921. The floppy DMA had
+transferred 58,880 bytes. The last sample was inside the decompressor
+when the run was stopped under host contention.
 
 ## Kernel startup in high conventional memory
 
@@ -1623,6 +1634,13 @@ executed the probe and reached DOS termination with AX=`4C03h`.
 The replay captured AL at the interrupt handler. In the stock setup
 script, that exit status selects `TCPU=386`. A cold boot through the
 installer remains unverified.
+
+A separate functional trace of the original floppy found two missing
+register forms after the language menu. The setup batch uses
+`SUB SI, AX` at `1118:A212`, and the installer utility uses
+`SUB DH, 20h` at `22C8:07DC`. Both wired solvers now test those bytes,
+the resulting flags, and the absence of a data-bus access. The trace
+used functional floppy reads to locate the instructions.
 
 ## FreeDOS welcome rule
 

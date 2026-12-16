@@ -89,6 +89,8 @@ if (!process.argv.includes('--experimental')) {
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const timing = process.argv.includes('--timing');
+    const progressOptions = process.argv.filter(arg => arg === '--progress-phases' || arg.startsWith('--progress-phases='));
+    const progressPhases = progressOptions.length ? Number(progressOptions[0].slice('--progress-phases='.length)) : undefined;
     const serialOptions = process.argv.filter(arg => arg === '--serial-input' || arg.startsWith('--serial-input='));
     const markerOptions = process.argv.filter(arg => arg === '--serial-after' || arg.startsWith('--serial-after='));
     const untilOptions = process.argv.filter(arg => arg === '--serial-until' || arg.startsWith('--serial-until='));
@@ -116,6 +118,10 @@ if (!process.argv.includes('--experimental')) {
     } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
             !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget >= Number.MAX_SAFE_INTEGER)) {
         console.error('Use one positive --phase-budget with --floppy-image and leave room for reset within the safe integer range.');
+        process.exitCode = 1;
+    } else if (progressOptions.length && (!imagePath || progressOptions.length > 1 ||
+            !Number.isSafeInteger(progressPhases) || progressPhases < 1)) {
+        console.error('Use one positive --progress-phases with --floppy-image.');
         process.exitCode = 1;
     } else if (timing && !imagePath) {
         console.error('Use --timing with --floppy-image.');
@@ -145,7 +151,7 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy});
+    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy, progressPhases});
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -156,7 +162,7 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy}) {
+function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, saveFloppy, progressPhases}) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -181,13 +187,15 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
-        if (serialReplies.length === 0 && serialUntil === undefined) result = board.runPhases(phaseBudget);
+        const serialControl = serialReplies.length > 0 || serialUntil !== undefined;
+        if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
                 input: Buffer.from(input), marker: Buffer.from(after).toString('latin1')
             }));
             const endMarker = Buffer.from(serialUntil ?? '').toString('latin1');
             let replyIndex = 0, inputOffset = 0, searchFrom = 0, markerSeen = false;
+            let progressSerialOffset = 0;
             result = initial;
             const endPhase = initial.phases + phaseBudget;
             while (true) {
@@ -215,9 +223,17 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
                         markerSeen = false;
                     }
                 }
-                const batch = Math.min(1024, endPhase - result.phases);
+                const phasesSinceReset = result.phases - initial.phases;
+                const toProgress = progressPhases === undefined ? Infinity : progressPhases - phasesSinceReset % progressPhases;
+                const batch = Math.min(serialControl ? 1024 : Infinity, toProgress, endPhase - result.phases);
                 result = board.runPhases(batch);
                 serial += Buffer.from(board.drainSerial()).toString('latin1');
+                if (batch === toProgress && result.phases - initial.phases === phasesSinceReset + batch) {
+                    const {cs, eip, retired} = result.cpu;
+                    console.error(JSON.stringify({event: 'floppy-progress', phases: result.phases - initial.phases,
+                        cs, eip, retired, dmaBytes: result.isa8237.transferred, serial: serial.slice(progressSerialOffset)}));
+                    progressSerialOffset = serial.length;
+                }
             }
         }
     } catch (error) {
