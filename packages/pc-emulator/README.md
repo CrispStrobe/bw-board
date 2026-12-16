@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.35.2.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.35.3.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -84,8 +84,9 @@ the guest finish its transfer and try again. The copy needs WebCrypto, which
 is available when the player is served over HTTPS or loopback HTTP. The serial
 panel shows recent COM1 output. Enter an ASCII line and select **Send
 line** to send up to 128 characters followed by carriage return. The player
-retries when the receive buffer is full. Pause retains pending bytes, and
-**Discard queued input** drops bytes still waiting to be sent. Reset and
+retries when the receive buffer is full. Pause holds pending bytes until
+the guest resumes, and **Discard queued input** drops bytes still waiting
+to be sent. Reset and
 boot start with an empty input queue. In the VGA profile, move or click over
 the display to send relative PS/2 mouse input after the guest enables it. Starting in 0.35.1,
 a refused mouse packet leaves newer motion and button events queued. Version
