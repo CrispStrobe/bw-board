@@ -340,3 +340,152 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(runToPost(board, 0xd6), 1);
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: BIOS typeahead follows the guest-visible keyboard ring and keeps scan codes`, () => {
+        const board = boot(backend, `
+            xor ax,ax
+            mov ds,ax
+            mov ax,[041ah]
+            cmp ax,001eh
+            jne setup_failed
+            mov ax,[041ch]
+            cmp ax,001eh
+            jne setup_failed
+            mov ax,[0480h]
+            cmp ax,001eh
+            jne setup_failed
+            mov ax,[0482h]
+            cmp ax,003eh
+            jne setup_failed
+
+            ; A three-slot ring makes the full and wrap cases quick to reach.
+            mov ax,0036h
+            mov [0480h],ax
+            mov [041ah],ax
+            mov [041ch],ax
+            mov ax,003ch
+            mov [0482h],ax
+
+            mov cx,1e61h
+            mov ax,0500h
+            int 16h
+            cmp al,0
+            jne setup_failed
+            mov cx,4800h
+            mov ax,0500h
+            int 16h
+            cmp al,0
+            jne setup_failed
+            mov cx,3062h
+            mov ax,0500h
+            int 16h
+            cmp al,1
+            jne setup_failed
+            mov ax,[041ch]
+            cmp ax,003ah
+            jne setup_failed
+
+            jmp verify_keys
+        setup_failed:
+            jmp failed
+        verify_keys:
+            mov ax,1100h
+            int 16h
+            jz failed
+            cmp ax,1e61h
+            jne failed
+            xor ax,ax
+            int 16h
+            cmp ax,1e61h
+            jne failed
+            mov ax,0500h
+            int 16h
+            cmp al,0
+            jne failed
+            mov ax,[041ch]
+            cmp ax,0036h
+            jne failed
+
+            mov ax,1000h
+            int 16h
+            cmp ax,4800h
+            jne failed
+            xor ax,ax
+            int 16h
+            cmp ax,3062h
+            jne failed
+            mov al,1
+            out 80h,al
+
+            mov ax,0100h
+            int 16h
+            jz failed
+            cmp ax,0041h
+            jne failed
+            mov ax,[0436h]
+            cmp ax,0041h
+            jne failed
+            mov ax,[041ch]
+            cmp ax,0038h
+            jne failed
+            mov [041ah],ax
+            mov ax,1100h
+            int 16h
+            jnz failed
+            mov al,0d6h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        assert.equal(runToPost(board, 1), 0);
+        assert.equal(board.serialIn(0x41), true);
+        assert.equal(runToPost(board, 0xd6), 1);
+    });
+}
+
+test('compiled: a timer callback can satisfy a blocking read with a queued BIOS key', () => {
+    const board = boot('compiled', `
+        cli
+        xor ax,ax
+        mov ds,ax
+        mov ax,offset queue_key
+        mov [0070h],ax
+        xor ax,ax
+        mov [0072h],ax
+        mov al,30h
+        out 43h,al
+        mov al,0
+        out 40h,al
+        mov al,1
+        out 40h,al
+        sti
+        xor ax,ax
+        int 16h
+        cmp ax,4800h
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        cli
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        cli
+        hlt
+    queue_key:
+        push ax
+        push cx
+        mov cx,4800h
+        mov ax,0500h
+        int 16h
+        pop cx
+        pop ax
+        iret
+    `, {pit: true});
+    assert.equal(runToPost(board, 0xd6), 0);
+    assert.equal(board.snapshot().cpu.lastVector, 8);
+});

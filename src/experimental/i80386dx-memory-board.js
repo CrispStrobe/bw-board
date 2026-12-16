@@ -17,7 +17,9 @@ import {I80386DXBootCPU} from './i80386dx-boot-cpu.js';
 import {
     assembleWiredClock, assembleWiredTimerIRQ, BIOS_MIDNIGHT, BIOS_TICKS, WIRED_CLOCK_ENTRY, WIRED_TIMER_HOOK_ENTRY, WIRED_TIMER_IRQ_ENTRY
 } from './i80386dx-clock-rom.js';
-import {assembleWiredKeyboard, WIRED_KEYBOARD_ENTRY, WIRED_KEYBOARD_PENDING} from './i80386dx-keyboard-rom.js';
+import {
+    assembleWiredKeyboard, WIRED_KEYBOARD_BUFFER_END, WIRED_KEYBOARD_BUFFER_START, WIRED_KEYBOARD_ENTRY
+} from './i80386dx-keyboard-rom.js';
 import {assembleWiredSerialInit, WIRED_SERIAL_INIT_ENTRY} from './i80386dx-serial-rom.js';
 import {
     assembleWiredVideo, TEXT_COLUMNS, TEXT_ROWS, TEXT_CURSOR_SHAPE, WIRED_CURSOR_POSITION, WIRED_CURSOR_SHAPE,
@@ -261,7 +263,12 @@ export function createI80386DXFloppyBootROM({cascade = true, int13 = false, flop
             0x66, 0xa3, 0x50, 0x00, // Vector 14h points to the serial initialization service
             0x66, 0xb8, WIRED_KEYBOARD_ENTRY & 0xff, WIRED_KEYBOARD_ENTRY >>> 8, 0x00, 0xf0,
             0x66, 0xa3, 0x58, 0x00, // Vector 16h points to the serial keyboard service
-            0xb0, 0x00, 0xa2, WIRED_KEYBOARD_PENDING & 0xff, WIRED_KEYBOARD_PENDING >>> 8,
+            0xb8, WIRED_KEYBOARD_BUFFER_START, 0x00,
+            0xa3, 0x1a, 0x04, // BDA keyboard head
+            0xa3, 0x1c, 0x04, // BDA keyboard tail
+            0xa3, 0x80, 0x04, // BDA keyboard buffer start
+            0xb8, WIRED_KEYBOARD_BUFFER_END, 0x00,
+            0xa3, 0x82, 0x04, // BDA keyboard buffer end
             0xb8, COM1_BASE & 0xff, COM1_BASE >>> 8, 0xa3, 0x00, 0x04, // BDA COM1 base port
             0xb8, TEXT_COLUMNS, 0x00, 0xa3, WIRED_TEXT_COLUMNS & 0xff, WIRED_TEXT_COLUMNS >>> 8,
             0xb0, TEXT_ROWS - 1, 0xa2, 0x84, 0x04,     // BDA last text row

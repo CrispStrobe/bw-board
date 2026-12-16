@@ -4,7 +4,7 @@ import {GEOMETRIES, resolveGeometry} from '../upd765.js';
 export const WIRED_INT13_ENTRY = 0x280;
 export const WIRED_DISKETTE_PARAMETERS = 0x700;
 const FLOPPY_IRQ_PENDING = 0x54a;
-const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and COM1 keyboard buffer
+const BIOS_RESERVED_END = 0x552; // IVT, BIOS data, disk scratch and reserved space
 
 const BIOS_DISKETTE_TYPES = {'160k': 1, '180k': 1, '320k': 1, '360k': 1, '720k': 3, '1.2m': 2, '1.44m': 4, '2.88m': 6};
 

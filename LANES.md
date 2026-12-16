@@ -1,3 +1,11 @@
+## Wired 386DX BIOS keyboard buffer — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `622f82f6`. Branch: `fix/wired-386dx-bios-key-buffer`.
+Scope: BIOS data area keyboard ring, INT 16h keystroke insertion, and
+serial peeks through the same guest-visible queue. Tests cover capacity,
+wraparound, scan codes, guest flushing, and keys supplied by a timer hook
+during a blocking read.
+
 ## Wired 386DX BIOS timer callback and keyboard wait — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `94cf79de`. Branch: `fix/wired-386dx-bios-timer-hook`.

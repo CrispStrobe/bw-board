@@ -1405,7 +1405,7 @@ export class I80386DXBootCPU {
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
                 cursor || readCursor || clear || scrollPage || readCell || writeCell || defaultFont);
             const keyboard = vector === 0x16 &&
-                (functionNumber <= 0x02 || (functionNumber >= 0x10 && functionNumber <= 0x12));
+                (functionNumber <= 0x02 || functionNumber === 0x05 || (functionNumber >= 0x10 && functionNumber <= 0x12));
             const serial = vector === 0x14 && functionNumber <= 0x03;
             const guestInterrupt = isDOSInterrupt(vector);
             const clockService = this.#floppyBIOS &&

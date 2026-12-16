@@ -725,11 +725,18 @@ already transmitted in its `serial` field even if execution later faults.
 The same COM1 configuration provides character input for INT 16h.
 AH=00h and AH=10h wait for a byte. A blocking read keeps hardware
 interrupts enabled if the caller entered with IF set. AH=01h and AH=11h
-set ZF when no byte is ready and otherwise return the pending byte
-without consuming it.
-These services return the character in AL and zero in AH. The AH=02h
-and AH=12h queries return zero shift flags and preserve queued input.
-COM1 carries character bytes, so it has no modifier-key state.
+set ZF when no key is ready and otherwise peek at the pending key.
+AH=05h queues the scan-code and character pair in CX and returns AL=1
+if the BIOS data area keyboard buffer is full. Reads and peeks return
+the character in AL and the scan code in AH. COM1 bytes enter with a
+zero scan code. The buffer starts with 15 usable slots and follows the
+head, tail and bounds in the BIOS data area, so a guest can flush it
+using the usual BIOS data area pointers.
+[Keyboard buffer head](https://fd.lod.bz/rbil/memory/keyboard/m0040001a.html).
+[Store a BIOS keystroke](https://fd.lod.bz/rbil/interrup/bios/1605.html).
+
+The AH=02h and AH=12h queries return zero shift flags and preserve
+queued input. COM1 carries character bytes and has no modifier-key state.
 [Keyboard shift flags](https://fd.lod.bz/rbil/interrup/bios/1602.html).
 [Extended shift flags](https://fd.lod.bz/rbil/interrup/bios/1612.html).
 
