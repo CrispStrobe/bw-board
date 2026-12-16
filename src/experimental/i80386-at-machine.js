@@ -149,6 +149,13 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
     // MP/APIC or VGA decode; the page table still decides it is plain RAM.
     if ((address >>> 0) < MP_FLOAT_BASE && this._page[address >>> 12] === 1) return this.mem[address >>> 0];
     const decoded = this._decode386(address);
+    // Option ROM, BIOS and extended RAM are outside the VGA aperture and
+    // conventional MP tables. A mapped plain page there needs no device
+    // decode. Resolve A20 and the reset alias first.
+    if (decoded >= 0xc0000 && decoded < this.memoryBytes) {
+      const kind = this._page[decoded >>> 12];
+      if (kind === 1 || kind === 2) return this.mem[decoded];
+    }
     if (this._xv6Mp && this._mpReady && decoded >= MP_FLOAT_BASE && decoded < MP_FLOAT_BASE + 16)
       return this._xv6Mp.float[decoded - MP_FLOAT_BASE];
     if (this._xv6Mp && this._mpReady && decoded >= MP_TABLE_BASE && decoded < MP_TABLE_BASE + 80)

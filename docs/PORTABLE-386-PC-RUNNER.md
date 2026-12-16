@@ -102,7 +102,10 @@ Version 0.23 adds browser and CLI opt-ins for WASM blocks and supports
 idle ATA master exports during a paused WASM session. Version 0.24 adds
 **Execution statistics** to the player and execution measurements to
 the CLI's JSON report. WASM step counts include batched REP iterations
-and reset when the player resets the guest.
+and reset when the player resets the guest. Version 0.25 reads mapped option ROM, BIOS
+and extended RAM pages directly after resolving A20 and reset aliases.
+Reads in the VGA aperture, MP tables and memory-mapped device windows
+keep their existing device decoding.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -129,6 +132,17 @@ per mode on the same Mac. Each WASM run counted 499,247 accelerated steps.
 Final CPU registers matched across all six runs. This measurement includes
 the Worker round trips and applies to this fixture.
 
+
+### Interpreter ROM and RAM read throughput
+
+A paired Node 26.4.0 benchmark on an Apple Silicon Mac used the functional
+VGA profile and the ordinary interpreter. Medians over seven alternating
+200 ms guest runs per mode were 1.99 to 2.38 million completed CPU steps/s
+for a 16-bit MOV/CMP/JNE loop in BIOS ROM, 1.94 to 2.05 million for a
+16-bit load/INC/store loop in BIOS ROM accessing low RAM, and 1.16 to
+1.30 million for the paged 32-bit protected-mode loop. Both builds reached
+the same registers, RAM value and simulated cycle counts. These short
+fixtures varied in wall time and measure interpreter throughput only.
 
 ### BIOS layout check
 
