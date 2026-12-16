@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join, relative, resolve, sep} from 'node:path';
 
 const [destination, ...extra] = process.argv.slice(2);
 const npmCli = process.env.npm_execpath;
@@ -17,10 +17,16 @@ const sources = readFileSync(new URL('files.txt', metadata), 'utf8').trim().spli
 const staging = mkdtempSync(join(tmpdir(), 'bw-pc-pack-'));
 try {
     mkdirSync(output, {recursive: true});
-    for (const file of ['package.json', 'index.d.ts', 'node.d.ts', 'README.md', 'NOTICE.md']) {
+    for (const file of ['package.json', 'index.d.ts', 'node.d.ts', 'README.md', 'NOTICE.md', 'pc-serve.mjs']) {
         copyFileSync(new URL(file, metadata), join(staging, file));
     }
     cpSync(new URL('player/', metadata), join(staging, 'player'), {recursive: true});
+    const playerFiles = readdirSync(join(staging, 'player'), {recursive: true, withFileTypes: true})
+        .filter(file => file.isFile())
+        .map(file => relative(staging, join(file.parentPath ?? file.path, file.name)).split(sep).join('/'));
+    const browserAssets = [...playerFiles, ...sources]
+        .filter(file => /\.(?:html|css|js|wasm)$/.test(file)).sort();
+    writeFileSync(join(staging, 'browser-assets.json'), JSON.stringify(browserAssets) + '\n');
     for (const file of ['LICENSE', ...sources]) {
         const target = join(staging, file);
         mkdirSync(dirname(target), {recursive: true});

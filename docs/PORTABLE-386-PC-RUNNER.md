@@ -67,6 +67,8 @@ player, Worker API and CLI. Version 0.6 supports explicit raw ATA layouts. Suppo
 PC generations, native installers and registry publishing remain open.
 
 
+Version 0.9 adds `bw-pc-serve` to launch the installed browser player on a local port.
+
 ### BIOS layout check
 
 The authored `test/fixtures/pc-ata-layout-boot.asm` fixture queries the
