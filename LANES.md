@@ -1,3 +1,10 @@
+## Standalone 386 replacement boot rollback — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `7534ad0`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-boot-rollback.8dMMnA/board`.
+Scope: keep the current standalone player session until its replacement
+initializes and resumes, with safe rollback and Worker cleanup. Own the
+player, operator notes, package metadata and WebKit verification.
+
 ## Standalone 386 unsaved ATA writes — DONE, 2026-12-16
 
 Owner: Codex. Base: `1c1fef6`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-ata-guard.E3eAOK/board`.
