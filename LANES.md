@@ -1,8 +1,13 @@
-## Portable 386 repeated read-window validation — ACTIVE, 2026-12-16
+## Portable 386 repeated read-window validation — DONE, 2026-12-16
 
 Owner: Codex. Base: `ea86a44`.
 Scope: share identical RAM read guards within a decoded WASM block while
 preserving per-instruction bounds and independent segment and page checks.
+Verification: 282 focused Node checks and eight offline installed-package
+checks passed. The same-page case reproduced three guards on the prior
+version. Controls cover a later page-boundary fault and independent
+invalidation of DS/SS views and aliased translations. Hosted CI was
+skipped.
 
 ## Standalone 386 windowless WebKit probe diagnostics — DONE, 2026-12-16
 

@@ -125,6 +125,11 @@ including shifts with wrapped counts. WASM checks the actual address
 at execution time.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
+Version 0.33 validates each RAM read window once per batch for loads
+that use the same linear page and segment. Each load checks its own
+effective address and width. Distinct linear aliases and DS/SS views
+keep independent guards.
+
 ### Experimental 32-bit WASM dispatch
 
 Choose **Execution → WASM blocks (experimental)** before booting a guest,
@@ -190,6 +195,12 @@ took a median of 188.32 ms with 0.31 and 47.79 ms with 0.32. For 400,000
 steps across seven paired runs, WASM batches fell from 150,000 to 6,667.
 The final CPU state and cycle counts matched in every pair. This
 synthetic case measures 32-bit data-read batching.
+
+A 2.4-million-step loop with six loads from one data page per iteration
+took a median of 214.71 ms with 0.32 and 145.66 ms with 0.33 over nine
+alternating pairs. Both versions ran 40,067 WASM batches with matching
+final CPU state and cycle counts. Host load varied during this
+synthetic measurement.
 
 ### Interpreter ROM and RAM read throughput
 

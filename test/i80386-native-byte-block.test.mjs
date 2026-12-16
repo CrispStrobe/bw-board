@@ -76,6 +76,70 @@ test('real paged bytes execute a linked native loop with AT cycle accounting',as
   assert.deepEqual(state(fast.machine),before);
 });
 
+test('reads on the same page and segment share a validation guard', async () => {
+  const fast = await fixture(true), slow = await fixture(false);
+  for (const {machine, put32} of [fast, slow]) {
+    const code = [
+      0x8b, 0x43, 0x18, // MOV EAX,[EBX+24].
+      0x8b, 0x4b, 0x1c, // MOV ECX,[EBX+28].
+      0x0b, 0x53, 0x20, // OR EDX,[EBX+32].
+    ];
+    code.forEach((value, i) => machine._write386(CODE_PHYS + i, value));
+    put32(DATA_PHYS + 28, 0x87654321);
+    put32(DATA_PHYS + 32, 2);
+  }
+  const runner = await createI80386NativeByteRunner(fast.machine, fast.bridge);
+  const block = runner.decode(3);
+  assert.equal(block.readWindows.length, 1);
+  assert.deepEqual(block.instructions.map(ins => ins.op), [8, 8, 19]);
+  assert.equal(runner.run(block, 3).instructions, 3);
+  for (let i = 0; i < 3; i++) slow.machine.step();
+  assert.deepEqual(state(fast.machine), state(slow.machine));
+  assert.equal(fast.machine.cpu.ecx, 0x87654321);
+
+  // The second load crosses the page end. Sharing a validation guard must
+  // still leave each instruction's effective address and width checks intact.
+  fast.machine.cpu.eip = CODE;
+  fast.machine.cpu.ebx = DATA + 0xfe2;
+  fast.put32(DATA_PHYS + 0xffa, 0x76543210);
+  assert.deepEqual(runner.run(block, 3), {instructions: 1, cycles: 6, reason: 'unsupported'});
+  assert.equal(fast.machine.cpu.eip, CODE + 3);
+  assert.equal(fast.machine.cpu.eax, 0x76543210);
+  assert.equal(fast.machine.cpu.ecx, 0x87654321);
+});
+
+test('data and stack reads of one page retain independent segment guards', async () => {
+  const {machine, bridge} = await fixture(true);
+  const code = [0x8b, 0x03, 0x8b, 0x4d, 4]; // MOV EAX,[EBX]; MOV ECX,[EBP+4].
+  code.forEach((value, i) => machine._write386(CODE_PHYS + i, value));
+  const cpu = machine.cpu;
+  cpu.ebp = DATA;
+  cpu.segmentCaches[2] = {...cpu.segmentCaches[3]};
+  const runner = await createI80386NativeByteRunner(machine, bridge);
+  const block = runner.decode(2);
+  assert.deepEqual(block.readWindows.map(window => window.segment), [3, 2]);
+  assert.equal(isI80386NativeByteBlockValid(block), true);
+  cpu.segmentCaches[2].writable = false;
+  assert.equal(isI80386NativeByteBlockValid(block), false);
+});
+
+test('two linear aliases of one physical page retain independent translation guards', async () => {
+  const {machine, bridge, put32} = await fixture(true);
+  const alias = DATA + 0x1000;
+  put32(0x4000 + 0x131 * 4, DATA_PHYS | 7);
+  const code = [0x8b, 0x03, 0x8b, 0x0e]; // MOV EAX,[EBX]; MOV ECX,[ESI].
+  code.forEach((value, i) => machine._write386(CODE_PHYS + i, value));
+  machine.cpu.esi = alias;
+  for (const address of [CODE, DATA, alias]) machine.cpu._translate(address);
+  const runner = await createI80386NativeByteRunner(machine, bridge);
+  const block = runner.decode(2);
+  assert.deepEqual(block.readWindows.map(window => window.linearPage), [DATA, alias]);
+  assert.deepEqual(block.readWindows.map(window => window.physicalPage), [DATA_PHYS, DATA_PHYS]);
+  assert.equal(isI80386NativeByteBlockValid(block), true);
+  machine.cpu._translations[(alias >>> 12) & 511] = null;
+  assert.equal(isI80386NativeByteBlockValid(block), false);
+});
+
 test('native block exits at the same AT chip horizon as ordinary steps',async()=>{
   const fast=await fixture(true),slow=await fixture(false);
   fast.machine._chipDeadline=slow.machine._chipDeadline=7;
