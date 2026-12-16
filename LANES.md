@@ -1,3 +1,9 @@
+## Standalone 386 FAT12 file download — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `9344811`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-floppy-out.ldutKN/board`.
+Scope: browse and download root files from a mounted FAT12 floppy in
+the standalone player. Own the reader, browser controls, tests and notes.
+
 ## Standalone 386 FAT12 file import — DONE, 2026-12-16
 
 Owner: Codex. Base: `4ecd5bb`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-filedisk.R6j5IM/board`.
