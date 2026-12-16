@@ -1,3 +1,11 @@
+## Standalone 386 touch and pasted keyboard input — CLAIMED, 2026-12-16
+
+Owner: Codex. Base: `51176ae`. Scope: add optional typed text and
+navigation keys to the standalone player's screen, through its existing
+bounded PC keyboard input path. Own player assets, package metadata,
+tests and operator notes. The Worker protocol, device emulation,
+physical keyboard and machine presets stay in their existing lanes.
+
 ## Standalone 386 local launcher — DONE, 2026-12-16
 
 Owner: Codex. Base: `cb7880e`. Scope: ship a dependency-free loopback
