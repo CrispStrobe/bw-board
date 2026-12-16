@@ -128,9 +128,9 @@ export class DigitalBusMemoryAdapter {
         const controlPins = ['vcc', 'gnd', 'oeb', 'web', this.select];
         const controls = binding.watch(controlPins);
         const all=binding.watch(this.model.terminals);
-        const controlReaders = binding.pinReader &&
-            Object.fromEntries(controlPins.map(pin => [pin, binding.pinReader(pin)]));
-        const readControl = controlReaders && (pin => controlReaders[pin]());
+        const controlReaders = binding.pinReader ?
+            Object.fromEntries(controlPins.map(pin => [pin, binding.pinReader(pin)])) : null;
+        const readControl = controlReaders ? pin => controlReaders[pin]() : undefined;
         const packed = this.writeJournal && this.model.transactionalUpdate === this.model.update &&
             typeof this.model.previewDigital === 'function';
         const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
