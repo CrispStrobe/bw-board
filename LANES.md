@@ -215,11 +215,17 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
-## Standalone 386 pointer input queued during refusal — ACTIVE, 2026-12-16
+## Standalone 386 pointer input queued during refusal — DONE, 2026-12-16
 
 Owner: Codex. Base: `de22e51`.
 Scope: keep queued pointer events after an older sample is refused by the
 guest and exercise the ordering through the installed PC player.
+Verification: 37 PS/2, device, Worker and session checks plus nine
+offline installed-package checks passed. The one device file was rerun
+with its dependencies present in the sparse clone. The prior player's
+targeted WebKit run reached the relative mouse timeout. The fixed
+player passed that run, including click edges and blur release.
+Hosted CI was skipped.
 
 ## Portable 386 long-running WASM cycle accounting — DONE, 2026-12-16
 
