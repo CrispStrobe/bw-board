@@ -3,7 +3,7 @@
 Owner: Codex. Base: `8c6606cb`. Branch: `docs/386-dos-boot-status`.
 Scope: time the functional FreeDOS proof from reset to its first shell
 prompt and record the separate wired-board cold boot. The functional
-guest reached `A:\>` at step 40,750,000 in 25.8 seconds and listed
+guest reached `A:\>` at step 40,750,000 in 21.2–25.8 seconds and listed
 the marker file on its generated FAT16 C: drive. The wired board
 reached the kernel decompressor in 4,200,000 phases and 236.4 seconds
 wall time, with no circuit fault.

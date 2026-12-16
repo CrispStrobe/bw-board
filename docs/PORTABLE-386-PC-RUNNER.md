@@ -65,9 +65,10 @@ WRITE_RECEIPT=0 FREEDOS_IMAGE=/path/to/120m/x86BOOT.img \
 ```
 
 The `PROMPT` line reports the first screen sample showing the DOS
-prompt and the elapsed wall and host CPU time since reset. On one
-December 16 run it appeared after 40,750,000 emulator steps, 25.8 seconds
-wall time and 19.3 seconds of host CPU time. The FAT16 listing finished at
+prompt and the elapsed wall and host CPU time since reset. In two
+December 16 runs it appeared after 40,750,000 emulator steps, in
+21.2–25.8 seconds of wall time and 19.3–20.2 seconds of host CPU time.
+Both runs returned to the prompt with the FAT16 listing complete at
 45,800,000 steps. These timings apply to the headless functional check
 with that media and firmware. See the [earlier source-bound FreeDOS
 receipt](receipts/2026-09-28-i80386-free-bios-freedos.json) and the [wired
