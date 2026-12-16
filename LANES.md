@@ -1,3 +1,9 @@
+## Portable 386 native read through address arithmetic — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `073455c`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-lea-window.BrxFLK/board`.
+Scope: admit 386 native loads after supported address arithmetic with
+runtime address checks, focused tests, portable package and notes.
+
 ## Portable 386 native read through MOV prefixes — DONE, 2026-12-16
 
 Owner: Codex. Base: `a68b08c`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-mov-window.JUIGZQ/board`.
