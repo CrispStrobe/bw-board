@@ -156,6 +156,12 @@ terminal commands.
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
 
+## Portable 386 native block read recovery — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `e2e2d5f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-block-tail.KNio8d/board`.
+Scope: recover longer 386 WASM blocks after eligible trailing data reads
+become available, register dependency tests, portable package and notes.
+
 ## Portable 386 native read admission retry — DONE, 2026-12-16
 
 Owner: Codex. Base: `d0bffd5`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-data-window.a9JgTH/board`.
