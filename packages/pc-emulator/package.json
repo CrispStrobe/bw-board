@@ -1,6 +1,6 @@
 {
   "name": "@crispstrobe/pc-emulator",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Functional 386 PC Worker, Node API and headless CLI",
   "type": "module",
   "exports": {

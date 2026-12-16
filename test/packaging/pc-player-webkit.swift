@@ -44,11 +44,23 @@ final class Probe: NSObject, WKNavigationDelegate {
         const terminate = Worker.prototype.terminate;
         Worker.prototype.terminate = function () { terminated++; return terminate.call(this); };
         await wait(() => !get('boot').disabled, 'player scripts ready');
+        assert(!get('media').elements.namedItem('bios').files.length, 'demo starts without selected media');
+        get('demo').click();
+        await wait(() => serialText() === '386 demo ready\n' && get('status').textContent === 'Demo running',
+            'built-in demo boot');
+        const demoScreen = get('screen');
+        const demoPixels = demoScreen.getContext('2d').getImageData(0, 0, 200, 16).data;
+        assert(demoPixels.some((byte, index) => index % 4 !== 3 && byte > 0), 'demo wrote CGA text');
+        get('serial-input').value = 'Test';
+        get('serial-send').click();
+        await wait(() => serialText() === '386 demo ready\nTest\n', 'demo guest echoes COM1 input');
+        get('reset').click();
+        await wait(() => serialText() === '386 demo ready\n' && !get('pause').disabled, 'demo restarts on reset');
         setFile('bios', bios);
         setFile('floppy', Uint8Array.of(0));
         get('boot').click();
         await wait(() => get('error').textContent.includes('floppy image must be'), 'invalid media error');
-        assert(terminated === 1, 'failed boot retires its Worker');
+        assert(terminated === 2, 'demo replacement and failed boot retire their Workers');
         setFile('floppy', floppy);
         get('boot').click();
         await wait(() => serialText() === '>', 'guest ready marker');
@@ -180,8 +192,8 @@ final class Probe: NSObject, WKNavigationDelegate {
         get('boot').click();
         await wait(() => serialText() === '>' && !get('save-hdd').disabled, 'reopen exported custom-layout disk');
         window.dispatchEvent(new Event('pagehide'));
-        assert(terminated === 5, 'page leaves no live Worker');
-        return 'Passed: console, screen, keyboard, PS/2, floppy and ATA custom-layout export/reopen, Worker cleanup';
+        assert(terminated === 6, 'page leaves no live Worker');
+        return 'Passed: media-free demo and reset, console, screen, keyboard, PS/2, floppy and ATA export/reopen, Worker cleanup';
         """#, arguments: [:], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)

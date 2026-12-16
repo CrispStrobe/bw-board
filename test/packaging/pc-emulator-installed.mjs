@@ -96,3 +96,26 @@ test('the installed Worker and CLI can copy a mounted ATA disk with an explicit 
     {timeout: 20000});
     assert.deepEqual(readFileSync('ata-export.img'), disk);
 });
+
+test('the installed demo boots without media and reports real guest I/O', async t => {
+    const {createI80386DemoRom} = await import(pathToFileURL(resolve(packageRoot, 'src/i80386-demo-rom.js')));
+    const pc = await createNodePc({media: {bios: createI80386DemoRom()}});
+    t.after(() => pc.close());
+    await pc.resume();
+    const boot = await pc.advance(10_000_000);
+    assert.equal(Buffer.from(boot.serial).toString(), '386 demo ready\r\n');
+    const text = async (row, length) =>
+        String.fromCharCode(...(await pc.readMemory(0xb8000 + row * 160, length * 2)).filter((_, i) => i % 2 === 0));
+    assert.equal(await text(0, 20), 'Brickwright 386 demo');
+    assert.equal(await pc.keyIn(0x1e), true);
+    assert.equal(await pc.sendSerial(90), true);
+    const input = await pc.advance(1_000_000);
+    assert.equal(await text(1, 22), 'Keyboard scan code: 1E');
+    assert.deepEqual([...input.serial], [90]);
+    await pc.reset();
+    await pc.resume();
+    assert.equal(Buffer.from((await pc.advance(10_000_000)).serial).toString(), '386 demo ready\r\n');
+    const stdout = execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
+        '--demo', '--guest-ms', '8', '--serial-in', '4:88'], {timeout: 20000});
+    assert.equal(stdout.toString(), '386 demo ready\r\nX');
+});
