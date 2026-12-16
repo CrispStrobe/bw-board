@@ -124,3 +124,137 @@ test('compiled: without COM1 the machine refuses the serial keyboard interrupt',
     assert.throws(() => board.runPhases(12000), /UNSUPPORTED_BOOT_OPCODE: INT 16h/);
     assert.equal(board.serialIn(0x41), false);
 });
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: keyboard shift queries return without reading or consuming a serial key`, () => {
+        const board = boot(backend, `
+            mov ax,02ffh
+            xor bx,bx
+            stc
+            int 16h
+            jnc failed
+            jnz failed
+            cmp ax,0
+            jne failed
+            mov al,1
+            out 80h,al
+            mov ax,0100h
+            int 16h
+            jz failed
+            mov ax,12ffh
+            int 16h
+            cmp ax,0
+            jne failed
+            mov ax,0
+            int 16h
+            cmp ax,41h
+            jne failed
+            mov al,0d6h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        assert.equal(runToPost(board, 1), 0);
+        assert.equal(board.serialIn(0x41), true);
+        assert.equal(runToPost(board, 0xd6), 1);
+    });
+
+    test(`${backend}: BIOS serial status leaves the queued byte for receive and transmit sends AL`, () => {
+        const board = boot(backend, `
+            xor dx,dx
+            mov ax,0300h
+            int 14h
+            test ax,0100h
+            jne failed
+            mov al,1
+            out 80h,al
+            mov ax,0300h
+            int 14h
+            test ax,0100h
+            jz failed
+            mov ax,0200h
+            int 14h
+            test ax,8000h
+            jne failed
+            cmp al,0
+            jne failed
+            mov ax,0158h
+            int 14h
+            test ax,8000h
+            jne failed
+            mov ax,0300h
+            int 14h
+            test ax,0100h
+            jne failed
+            mov al,0d6h
+            out 80h,al
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            hlt
+        `);
+        assert.equal(runToPost(board, 1), 0);
+        assert.equal(board.serialIn(0), true);
+        assert.equal(runToPost(board, 0xd6), 1);
+        assert.deepEqual(board.drainSerial(), [0x58]);
+    });
+}
+
+test('compiled: BIOS serial receive times out and absent ports leave COM1 alone', () => {
+    const board = boot('compiled', `
+        xor dx,dx
+        mov ax,0200h
+        int 14h
+        test ax,8000h
+        jz failed
+        mov dx,1
+        mov ax,0158h
+        int 14h
+        cmp ax,8000h
+        jne failed
+        mov dx,03fbh
+        in al,dx
+        cmp al,3
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    assert.equal(runToPost(board, 0xd6), 0);
+    assert.deepEqual(board.drainSerial(), []);
+});
+
+test('compiled: a polled BIOS serial read accepts a byte after it starts waiting', () => {
+    const board = boot('compiled', `
+        mov al,1
+        out 80h,al
+        xor dx,dx
+        mov ax,0200h
+        int 14h
+        test ax,8000h
+        jne failed
+        cmp al,0a5h
+        jne failed
+        mov al,0d6h
+        out 80h,al
+        hlt
+    failed:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    runToPost(board, 1);
+    const waiting = board.runPhases(400);
+    assert.equal(waiting.postByte, 1);
+    assert.equal(waiting.cpu.cs, 0xf000);
+    assert.equal(board.serialIn(0xa5), true);
+    assert.equal(runToPost(board, 0xd6), 1);
+});

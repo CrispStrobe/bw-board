@@ -1405,12 +1405,12 @@ export class I80386DXBootCPU {
             const video = vector === 0x10 && (functionNumber === 0x0e || functionNumber === 0x0f || functionNumber === 0x01 ||
                 cursor || readCursor || clear || scrollPage || readCell || writeCell || defaultFont);
             const keyboard = vector === 0x16 &&
-                (functionNumber <= 0x01 || functionNumber === 0x10 || functionNumber === 0x11);
-            const serialInit = vector === 0x14 && functionNumber === 0;
+                (functionNumber <= 0x02 || (functionNumber >= 0x10 && functionNumber <= 0x12));
+            const serial = vector === 0x14 && functionNumber <= 0x03;
             const guestInterrupt = isDOSInterrupt(vector);
             const clockService = this.#floppyBIOS && vector === 0x1a && functionNumber <= 0x05;
             if (![0x11, 0x12, 0x13].includes(vector) && !guestInterrupt && !clockService &&
-                !(this.#serialTeletype && (video || keyboard || serialInit))) {
+                !(this.#serialTeletype && (video || keyboard || serial))) {
                 throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                     `INT ${vector.toString(16).padStart(2, '0')}h is outside the wired boot subset`);
             }

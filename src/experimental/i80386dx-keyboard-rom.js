@@ -8,6 +8,10 @@ const KEYBOARD_BYTE = WIRED_KEYBOARD_PENDING + 1;
 // so a status check does not consume what a following read returns.
 export function assembleWiredKeyboard() {
     return assembleRaw(`
+        cmp ah,02h
+        je shift_flags
+        cmp ah,12h
+        je shift_flags
         push bp
         mov bp,sp
         push dx
@@ -55,6 +59,9 @@ export function assembleWiredKeyboard() {
         pop ds
         pop dx
         pop bp
+        iret
+    shift_flags:
+        xor ax,ax
         iret
     `, WIRED_KEYBOARD_ENTRY);
 }

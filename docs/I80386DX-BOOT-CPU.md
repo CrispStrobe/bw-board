@@ -722,11 +722,17 @@ The built-in floppy BIOS installs a serial teletype when the board has
 to the wired COM1 UART at 9600 baud, 8N1. The handler waits for the UART
 and preserves the caller's registers and flags. The CLI includes bytes
 already transmitted in its `serial` field even if execution later faults.
-The same COM1 configuration provides character input for INT 16h. AH=00h and AH=10h wait for a byte.
-AH=01h and AH=11h set ZF when no byte is ready and otherwise return the
-pending byte without consuming it. The services return the character
-in AL and zero in AH because COM1 carries characters. The raw-image CLI
-accepts a UTF-8 input string through `--serial-input`. To queue a menu
+The same COM1 configuration provides character input for INT 16h.
+AH=00h and AH=10h wait for a byte. AH=01h and AH=11h set ZF when no byte
+is ready and otherwise return the pending byte without consuming it.
+These services return the character in AL and zero in AH. The AH=02h
+and AH=12h queries return zero shift flags and preserve queued input.
+COM1 carries character bytes, so it has no modifier-key state.
+[Keyboard shift flags](https://fd.lod.bz/rbil/interrup/bios/1602.html).
+[Extended shift flags](https://fd.lod.bz/rbil/interrup/bios/1612.html).
+
+The raw-image CLI accepts a UTF-8 input string through `--serial-input`.
+To queue a menu
 choice when the prompt appears, use these arguments with the raw floppy
 command and a phase budget that reaches the menu.
 
@@ -993,12 +999,20 @@ when COM1 is present. It also records the COM1 base port in the BIOS
 data area. INT 12h uses the same word-reading routine for its separate
 memory-size field. [BIOS equipment word](https://fd.lod.bz/rbil/interrup/bios/11.html).
 
-INT 14h AH=00h accepts a baud and format byte for COM1. Its ROM routine
-sets the UART divisor, line format, interrupt enable and modem control
-registers through I/O cycles, then returns the UART line and modem
-status in AH and AL. The serial initializer occupies ROM offset
-`0B00h`, leaving the INT 16h keyboard handler at `0A00h`. Requests for an absent port return AH=80h without
-programming COM1. [Serial initialization service](https://fd.lod.bz/rbil/interrup/io_serial/1400.html).
+The INT 14h handler at ROM offset `0B00h` serves COM1. AH=00h programs
+the divisor, line format, interrupt enable and modem control registers.
+AH=03h reads status without removing a queued byte. Both calls return
+line status in AH and modem status in AL.
+[Serial initialization](https://fd.lod.bz/rbil/interrup/io_serial/1400.html).
+[Serial status](https://fd.lod.bz/rbil/interrup/io_serial/1403.html).
+
+AH=01h transmits AL, and AH=02h receives a byte into AL. Both poll the
+wired UART and return line status in AH. After 128 unsuccessful status
+reads, the handler sets the timeout bit in AH. The poll limit also works
+on boards without a PIT. Calls for ports other than COM1 return
+AX=8000h before accessing the UART.
+[Serial transmit](https://fd.lod.bz/rbil/interrup/io_serial/1401.html).
+[Serial receive](https://fd.lod.bz/rbil/interrup/io_serial/1402.html).
 
 The FreeDOS BIOS-call wrapper also uses a memory-destination POP and a
 near RET with caller-argument cleanup. The wired adapter checks both

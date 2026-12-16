@@ -1,3 +1,11 @@
+## Wired 386DX BIOS serial and keyboard services — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `f78d5413`. Branch: `fix/wired-386dx-bios-console`.
+Scope: INT 14h COM1 transmit, receive and status and INT 16h shift flags.
+Tests boot a guest on both wired solvers and check COM1 data, status,
+pending keyboard input, receive timeout and the existing raw floppy
+CLI serial markers.
+
 ## Wired 386DX reset boot phase cost — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `27f8fd68`. Branch: `feat/wired-386dx-freedos-menu-reset`.
