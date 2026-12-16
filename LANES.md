@@ -60,12 +60,17 @@ An original FreeDOS 1.4 checkpoint accepted N and Enter over COM1
 and echoed the choice through the wired board. The raw report retains
 terminal commands.
 
-## Standalone 386 unsaved ATA writes — ACTIVE, 2026-12-16
+## Standalone 386 unsaved ATA writes — DONE, 2026-12-16
 
 Owner: Codex. Base: `1c1fef6`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-ata-guard.E3eAOK/board`.
 Scope: expose ATA master write revisions and protect pending or unsaved
 hard-disk writes during guest replacement in the standalone player.
 Own the related device accounting, Worker state, player controls and tests.
+Verification: 123 focused Node checks and eight offline installed-package
+checks passed. The ATA tests cover pending writes, commits across sectors,
+master versus slave writes and reset. Windowless WebKit checked pending and
+unsaved boot refusal, actual exported bytes, revocation of stale discard
+permission and an explicitly authorized boot. Hosted CI was skipped.
 
 ## Standalone 386 unsaved floppy writes — DONE, 2026-12-16
 

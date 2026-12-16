@@ -342,12 +342,17 @@ test('ATA Worker export refuses an active transfer and copies the completed gues
     const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + program.indexOf(0xef)});
     await pc.resume();
     assert.equal((await pc.snapshotAtaMaster()).refused.code, 'snapshot-running');
-    assert.equal((await pc.advance(1_000_000)).haltReason.bp, bp);
+    const pending = await pc.advance(1_000_000);
+    assert.equal(pending.haltReason.bp, bp);
+    assert.equal(pending.ataWritePending, true);
+    assert.equal(pending.ataMasterWriteRevision, 0);
     assert.equal((await pc.snapshotAtaMaster()).refused.code, 'snapshot-ata-busy');
     await pc.clearBreakpoint(bp);
     await pc.resume();
     await pc.advance(1_000_000);
-    await pc.pause();
+    const committed = await pc.pause();
+    assert.equal(committed.ataWritePending, false);
+    assert.equal(committed.ataMasterWriteRevision, 1);
     const snapshot = await pc.snapshotAtaMaster();
     assert.equal(snapshot.refused, undefined);
     assert.equal(snapshot.byteLength, hdd.length);
@@ -359,6 +364,9 @@ test('ATA Worker export refuses an active transfer and copies the completed gues
     assert.ok(hdd.every(byte => byte === 0xcc));
     snapshot.bytes[0] = 0xff;
     assert.equal((await pc.snapshotAtaMaster()).bytes[0], 0x42);
+    const reset = await pc.reset();
+    assert.equal(reset.ataMasterWriteRevision, 1);
+    assert.equal(reset.ataWritePending, false);
 });
 
 test('the functional VGA Worker exposes boot order to the guest after reset', async t => {

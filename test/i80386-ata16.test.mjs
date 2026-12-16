@@ -119,12 +119,17 @@ test('experimental ATA raises and acknowledges each multi-sector PIO block', () 
   assert.equal(ata.readRegister(7), 0x58);
   for (let word = 0; word < 256; word++) ata.readData16();
   assert.equal(ata.readRegister(7), 0x50);
+  assert.equal(ata.masterWriteRevision, 0, 'reads leave the master write revision unchanged');
 
   irq.length = 0;
   select(2);
   ata.writeRegister(7, 0x30);
   assert.deepEqual(irq, [], 'first write block is polled without an interrupt');
+  assert.equal(ata.writePending, true);
+  assert.equal(ata.masterWriteRevision, 0, 'an unfinished sector has not been committed');
   for (let word = 0; word < 256; word++) ata.writeData16(0x1100 | word);
+  assert.equal(ata.masterWriteRevision, 1);
+  assert.equal(ata.writePending, true, 'the second write block is pending during BSY');
   assert.deepEqual(irq, [], 'write also enters a visible inter-sector busy phase');
   assert.equal(ata.readRegister(7, {alternate: true}), 0x80);
   ata.advance(8192);
@@ -134,6 +139,10 @@ test('experimental ATA raises and acknowledges each multi-sector PIO block', () 
   assert.deepEqual(irq, [true, false, true], 'write command completion interrupts');
   ata.readRegister(7);
   assert.deepEqual(irq, [true, false, true, false]);
+  assert.equal(ata.masterWriteRevision, 2);
+  assert.equal(ata.writePending, false);
+  ata.reset();
+  assert.equal(ata.masterWriteRevision, 2, 'reset does not undo committed disk contents');
 });
 
 test('inter-sector service remains busy across an intervening timer handler', () => {

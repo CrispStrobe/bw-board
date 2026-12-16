@@ -25,7 +25,9 @@ for(const kind of kinds)test(`ATA ${kind} master/slave inputs and media copies a
  command(ata,0x20,true);assert.equal(ata.readData16(),0x1234);for(let i=1;i<256;i++)ata.readData16();
  command(ata,0x30,true);for(let i=0;i<256;i++)ata.writeData16(0xa000|i);
  assert.equal(ata.slaveImage[0],0);assert.equal(ata.slaveImage[1],0xa0);assert.equal(ata.image[1],1);
+ assert.equal(ata.masterWriteRevision,0,'a slave write does not advance the master revision');
  command(ata,0x30);for(let i=0;i<256;i++)ata.writeData16(0xb000|i);
+ assert.equal(ata.masterWriteRevision,1);
  assert.deepEqual([...master.backing],[...callerMaster]);assert.deepEqual([...slave.backing],[...callerSlave]);assert.deepEqual(master.neighbours(),ms);assert.deepEqual(slave.neighbours(),ss);
  const a=ata.mediaBytes(),b=ata.mediaBytes();assert.equal(a.constructor,Uint8Array);assert.equal(a.length,1024);assert.notEqual(a.buffer,b.buffer);assert.notEqual(a.buffer,ata.image.buffer);
  a[0]=0x55;assert.equal(ata.image[0],0);assert.equal(b[0],0);ata.image[1]=0x77;assert.equal(b[1],0xb0);
@@ -40,7 +42,11 @@ for(const kind of kinds)test(`adapter ${kind} initial and replacement media are 
  const a=createI80386Adapter(),first=input(kind,4*17*512);a.attachAtaImage(first.view);const ata=a.machine.ata;
  assert.equal(ata.image.constructor,Uint8Array);first.view[0]=0xee;assert.equal(ata.image[0],0);
  command(ata,0x20);assert.equal(ata.readData16(),0x0100);
+ command(ata,0x30);for(let i=0;i<256;i++)ata.writeData16(0x1234);
+ assert.equal(ata.masterWriteRevision,1);
+ command(ata,0x30);assert.equal(ata.writePending,true);
  const next=input(kind,4*17*512);next.view[0]=0x42;a.attachAtaImage(next.view);assert.equal(a.machine.ata,ata);assert.equal(ata.image[0],0x42);
+ assert.equal(ata.masterWriteRevision,0);assert.equal(ata.writePending,false);
  next.view[0]=0x99;assert.equal(ata.image[0],0x42);assert.equal(ata.readRegister(7)&0x88,0);
  const copy=ata.mediaBytes();copy[0]=0x55;assert.equal(ata.image[0],0x42);ata.image[0]=0x66;assert.equal(next.view[0],0x99);
  assert.deepEqual(next.neighbours(),new Array(next.offset+17).fill(0xcc));

@@ -13,6 +13,7 @@ const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
 const discardFloppyWrites = element('discard-floppy-writes');
+const discardAtaWrites = element('discard-hdd-writes');
 const newFloppyFiles = element('new-floppy-files');
 const swapFloppyProtect = element('swap-floppy-protect');
 const swapFloppyFile = element('swap-floppy-file');
@@ -38,6 +39,18 @@ function requireFloppyDiscardAllowed(active) {
     if (hasUnsavedFloppyWrites(active) && !discardFloppyWrites.checked) {
         throw new Error('The floppy has unsaved writes. Save floppy or allow the writes to be discarded.');
     }
+}
+
+function hasUnsavedAtaWrites(active) {
+    return Boolean(active?.hdd && (active.ataWritePending || active.ataRevision !== active.savedAtaRevision));
+}
+
+function requireAtaDiscardAllowed(active) {
+    if (!hasUnsavedAtaWrites(active) || discardAtaWrites.checked) return;
+    if (active.ataWritePending) {
+        throw new Error('The hard disk has a write in progress. Resume to finish it or allow the writes to be discarded.');
+    }
+    throw new Error('The hard disk has unsaved writes. Save hard disk or allow the writes to be discarded.');
 }
 
 function controls() {
@@ -69,6 +82,9 @@ function controls() {
     if (element('floppy-status').textContent !== floppyStatus) element('floppy-status').textContent = floppyStatus;
     element('save').disabled = busy || !owner?.floppy;
     element('save-hdd').disabled = busy || !owner?.hdd;
+    const ataUnsaved = hasUnsavedAtaWrites(owner);
+    element('hdd-write-guard').hidden = !ataUnsaved;
+    discardAtaWrites.disabled = busy || !ataUnsaved;
     serialPanel.hidden = !owner?.session;
     element('mouse-hint').hidden = !owner?.session?.inputCapabilities.mouse;
     const typing = Boolean(owner?.session?.inputCapabilities.keyboard);
@@ -99,6 +115,12 @@ function update(active, state) {
     if (state.floppyWriteRevision !== undefined && state.floppyWriteRevision !== active.floppyRevision) {
         active.floppyRevision = state.floppyWriteRevision;
         discardFloppyWrites.checked = false;
+    }
+    if (state.ataMasterWriteRevision !== undefined &&
+        (state.ataMasterWriteRevision !== active.ataRevision || state.ataWritePending !== active.ataWritePending)) {
+        active.ataRevision = state.ataMasterWriteRevision;
+        active.ataWritePending = state.ataWritePending;
+        discardAtaWrites.checked = false;
     }
     if (Object.hasOwn(state, 'frame')) applyFrame(state.frame);
     if (state.serial?.length || state.droppedSerialBytes) {
@@ -156,6 +178,7 @@ function close() {
     const previous = owner;
     owner = undefined;
     discardFloppyWrites.checked = false;
+    discardAtaWrites.checked = false;
     showFloppyFiles(null);
     newFloppyFiles.value = '';
     swapFloppyFile.value = '';
@@ -190,9 +213,10 @@ async function readMedia() {
 async function boot(demo = false) {
     if (element('boot').disabled) return;
     const previous = owner;
-    if (previous?.session && previous.floppy) {
+    if (previous?.session && (previous.floppy || previous.hdd)) {
         const allowed = await performAction(active => withPausedGuest(active, () => {
             requireFloppyDiscardAllowed(active);
+            requireAtaDiscardAllowed(active);
             return true;
         }));
         if (!allowed || owner !== previous) return;
@@ -200,7 +224,8 @@ async function boot(demo = false) {
     close();
     const active = {
         controller: new AbortController(), demo, busy: false, held: new Set(), releases: [],
-        pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0
+        pointer: createPcPointer(), serial: '', raf: null, floppyRevision: 0, savedFloppyRevision: 0,
+        ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
     };
     owner = active;
     startedOnce = true;
@@ -421,16 +446,21 @@ action('save', async active => {
         active.savedFloppyRevision = active.floppyRevision;
     }
 });
-action('save-hdd', active => saveDisk(active, async session => {
-    const snapshot = await session.snapshotAtaMaster();
-    if (snapshot?.refused) {
-        const {code, reason} = snapshot.refused;
-        throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
-    }
-    return snapshot?.bytes;
-}, active.ataGeometry
-    ? `386-hard-disk-${active.ataGeometry.heads}x${active.ataGeometry.sectors}.img`
-    : '386-hard-disk.img'));
+action('save-hdd', async active => {
+    discardAtaWrites.checked = false;
+    const filename = active.ataGeometry
+        ? `386-hard-disk-${active.ataGeometry.heads}x${active.ataGeometry.sectors}.img`
+        : '386-hard-disk.img';
+    const saved = await saveDisk(active, async session => {
+        const snapshot = await session.snapshotAtaMaster();
+        if (snapshot?.refused) {
+            const {code, reason} = snapshot.refused;
+            throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
+        }
+        return snapshot?.bytes;
+    }, filename);
+    if (saved) active.savedAtaRevision = active.ataRevision;
+});
 
 function queueTypedKeys(bytes) {
     if (element('typing-controls').disabled) return false;

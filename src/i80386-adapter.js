@@ -290,7 +290,9 @@ export function createI80386Adapter(opts = {}) {
       }
       const expected = machine.ata.geometry.cylinders * machine.ata.geometry.heads * machine.ata.geometry.sectors * 512;
       if (image.length !== expected) throw new Error(`ATA image is ${image.length} bytes; expected ${expected}`);
-      machine.ata.image = new Uint8Array(image); machine.ata.reset();
+      machine.ata.image = new Uint8Array(image);
+      machine.ata.masterWriteRevision = 0;
+      machine.ata.reset();
     },
     attachFloppyImage,
     replaceFloppy(bytes, writeProtected = false) {
