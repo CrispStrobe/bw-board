@@ -397,3 +397,104 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual(board.exportFloppyImage(), new Uint8Array(image.length).fill(0x76));
     });
 }
+
+function checkDiskBIOS(call, status, failed = false) {
+    return `
+        mov ax,${call << 8}
+        ${failed ? 'clc' : 'stc'}
+        int 13h
+        ${failed ? 'jnc' : 'jc'} unexpected_status
+        cmp ax,${status << 8}
+        jne unexpected_status
+    `;
+}
+
+for (const netBackend of ['reference', 'compiled']) {
+    test(`${netBackend}: BIOS reports a mounted disk change once and an empty drive as not ready`, () => {
+        const image = imageWithBootSector(custom, `
+            xor dx,dx
+            ${checkDiskBIOS(0x15, 2)}
+            ${checkDiskBIOS(0x16, 6, true)}
+            ${checkDiskBIOS(1, 6, true)}
+            ${checkDiskBIOS(0x16, 0)}
+            ${checkDiskBIOS(1, 0)}
+            jmp far 0000h:7d00h
+        unexpected_status:
+            mov al,0e1h
+            out 80h,al
+            hlt
+        `);
+        image.set(assembleRaw(`
+            ${checkDiskBIOS(0x16, 0x80, true)}
+            ${checkDiskBIOS(0x15, 2)}
+            mov dx,1
+            ${checkDiskBIOS(0x16, 0x80, true)}
+            xor dx,dx
+            jmp far 0000h:7d40h
+        unexpected_status:
+            mov al,0e2h
+            out 80h,al
+            hlt
+        `, 0x7d00), 0x100);
+        image.set(assembleRaw(`
+            ${checkDiskBIOS(0x16, 6, true)}
+            ${checkDiskBIOS(0x16, 0)}
+            ${checkDiskBIOS(1, 0)}
+            mov ax,0201h
+            mov bx,8000h
+            mov cx,2
+            int 13h
+            jc unexpected_status
+            mov al,[8000h]
+            out 80h,al
+            hlt
+        unexpected_status:
+            mov al,0e3h
+            out 80h,al
+            hlt
+        `, 0x7d40), 0x140);
+        const board = createI80386DXMemoryBoard({
+            ...baseOptions, netBackend, floppyImage: image, floppyGeometry: custom, atDMA: true
+        });
+        board.stepPhase({reset: true});
+
+        const initial = advanceTo(board, 22000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7d00});
+        assert.equal(initial.cpu.interruptCount, 2);
+        assert.equal(initial.isa8237.transferred, 512);
+        assert.equal(initial.floppy.resultRemaining, 0);
+        assert.equal(board.ejectFloppy(), true);
+
+        const empty = advanceTo(board, 10000, event => event.reason === 'breakpoint', {cs: 0, eip: 0x7d40});
+        assert.equal(empty.cpu.interruptCount, initial.cpu.interruptCount);
+        assert.equal(empty.isa8237.transferred, 512);
+        assert.equal(board.replaceFloppy(new Uint8Array(image.length).fill(0x8e)), true);
+
+        const result = board.runPhases(24000);
+        assert.equal(result.cpu.status, 'halted');
+        assert.equal(result.postByte, 0x8e);
+        assert.equal(result.cpu.interruptCount, 5);
+        assert.equal(result.isa8237.transferred, 1024);
+        assert.equal(result.floppy.resultRemaining, 0);
+    });
+}
+
+test('compiled: the BIOS reports the compatibility type for a single-cylinder drive', () => {
+    const geometry = {...custom, cylinders: 1};
+    const image = imageWithBootSector(geometry, `
+        xor dx,dx
+        ${checkDiskBIOS(0x15, 1)}
+        ${checkDiskBIOS(0x16, 6, true)}
+        mov al,59h
+        out 80h,al
+        hlt
+    unexpected_status:
+        mov al,0ffh
+        out 80h,al
+        hlt
+    `);
+    const {result} = run(image, {netBackend: 'compiled', floppyGeometry: geometry, atDMA: true});
+    assert.equal(result.cpu.status, 'halted');
+    assert.equal(result.postByte, 0x59);
+    assert.equal(result.cpu.interruptCount, 1);
+    assert.equal(result.isa8237.transferred, 512);
+});

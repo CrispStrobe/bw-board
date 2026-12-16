@@ -1,3 +1,11 @@
+## Wired 386DX BIOS disk change detection — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `05f7abd3`. Branch: `fix/wired-386dx-bios-disk-change`.
+Scope: INT 13h drive type and media-change status from the wired floppy
+controller on known multi-cylinder layouts. Guest tests check one-shot
+reporting, empty and absent drives, replacement reads and compatibility
+on single-cylinder media.
+
 ## Wired 386DX floppy media replacement — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `9c7ce981`. Branch: `fix/wired-386dx-floppy-media-swap`.

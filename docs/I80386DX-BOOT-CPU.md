@@ -1215,11 +1215,16 @@ Booting from reset to the DOS prompt remains unverified.
 
 ## BIOS drive discovery
 
-INT 13h AH=15h reports drive A as a floppy without a media-change line
-and reports other drive numbers as absent. AH=16h reports unavailable
-change detection for drive A and an absent drive for other numbers.
-Both calls return through the saved FLAGS on the guest stack.
-The queries leave the floppy controller and DMA idle.
+INT 13h AH=15h reports type 02h for drive A when the ROM knows the
+geometry and can seek between cylinders. Use AH=16h to check for a disk
+change. The BIOS returns AH=06h with carry set on a change and steps the
+head to clear the controller latch. The next check returns AH=00h with
+carry clear. An empty or absent drive returns AH=80h with carry set.
+These queries transfer no data through DMA.
+
+ROMs built without geometry and single-cylinder test layouts report
+type 01h. AH=16h returns AH=06h for drive A on these configurations.
+AH=15h reports type 00h for other drive numbers.
 [BIOS drive type](https://fd.lod.bz/rbil/interrup/bios/1315.html).
 [BIOS disk-change detection](https://fd.lod.bz/rbil/interrup/bios/1316.html).
 

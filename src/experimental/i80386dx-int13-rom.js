@@ -47,6 +47,7 @@ export function assembleWiredFloppyIRQ(entry) {
 export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
     const dmaPages = sramBytes >>> 16;
     const lastSector = diskette ? diskette.cx & 0x3f : 63;
+    const supportsDiskChange = diskette !== null && (diskette.cx >>> 8) > 0;
     const lastHead = diskette ? diskette.dx >>> 8 : 0;
     const formatGap = diskette?.table[7] ?? 0x6c;
     const formatFill = diskette?.table[8] ?? 0xf6;
@@ -243,8 +244,13 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         mov al,[0542h]
         and al,0fbh
         cmp al,20h
-        je transfer_sectors
+        je seek_complete
         jmp bad_seek
+    seek_complete:
+        ${supportsDiskChange ? `
+        cmp byte ptr [0546h],0      ; A change-line seek has no DMA mode
+        jne transfer_sectors
+        jmp report_disk_change` : ''}
 
     transfer_sectors:
         ${clearFloppyIRQ}
@@ -507,15 +513,45 @@ export function assembleWiredInt13(diskette = null, sramBytes = 0x10000) {
         cmp dl,0
         mov ax,0
         jne save_disk_type
-        mov ax,0100h                ; Drive A has no media-change line
+        mov ax,${supportsDiskChange ? '0200h' : '0100h'}
     save_disk_type:
         mov [0532h],ax
         jmp clear_carry
 
     get_disk_change:
         cmp dl,0
-        mov ax,0600h                ; Media-change detection is unavailable
         jne drive_not_ready
+        ${supportsDiskChange ? `
+        mov dx,03f2h
+        mov al,1ch                  ; Enable the motor and select drive A
+        out dx,al
+        mov dx,03f7h
+        in al,dx
+        test al,80h                 ; DIR.DISK_CHANGE
+        jnz sense_changed_drive
+        xor ax,ax
+        jmp success
+
+    sense_changed_drive:
+        mov dx,03f5h
+        mov al,4                   ; SENSE DRIVE STATUS
+        out dx,al
+        xor al,al
+        out dx,al
+        in al,dx
+        test al,20h                ; ST3.RDY
+        jz drive_not_ready
+        test al,10h                ; ST3.T0
+        mov al,0
+        jz change_seek
+        mov al,1                   ; A step away from track zero clears the latch
+    change_seek:
+        mov [053eh],al
+        mov byte ptr [0539h],0
+        mov byte ptr [0546h],0
+        jmp seek_cylinder` : ''}
+    report_disk_change:
+        mov ax,0600h
         jmp fail
     drive_not_ready:
         mov ax,8000h                ; Drive not ready or absent
