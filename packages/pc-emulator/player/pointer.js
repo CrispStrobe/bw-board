@@ -8,6 +8,7 @@ export function createPcPointer() {
     let lastPoint;
     let buttons = 0;
     let sentButtons = 0;
+    let inputRevision = 0;
 
     function record(dx, dy, nextButtons) {
         if (dx === 0 && dy === 0 && buttons === nextButtons) return;
@@ -32,15 +33,23 @@ export function createPcPointer() {
         },
         release(discard = false) {
             lastPoint = undefined;
-            if (discard) queue.length = 0;
+            if (discard) {
+                queue.length = 0;
+                inputRevision++;
+            }
             record(0, 0, 0);
         },
         async flush(send) {
             const packet = queue.shift() ?? (buttons !== sentButtons ? {dx: 0, dy: 0, buttons} : null);
             if (!packet) return;
-            // A refusal applies only to the sample submitted to the guest.
-            // New motion and button edges can arrive while awaiting the reply.
-            if (await send(packet)) sentButtons = packet.buttons;
+            const revision = inputRevision;
+            const result = await send(packet, {reportBusy: true});
+            if (result === true) sentButtons = packet.buttons;
+            // Keep the original order when the controller can accept the
+            // packet later. A discard or full host queue still drops it.
+            if (result === 'busy' && revision === inputRevision && queue.length < limit) {
+                queue.unshift(packet);
+            }
         }
     };
 }

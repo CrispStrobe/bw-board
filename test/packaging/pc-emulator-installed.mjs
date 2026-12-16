@@ -109,6 +109,39 @@ test('a refused in-flight mouse packet leaves newer motion and click edges queue
     ]);
 });
 
+test('a busy mouse retries the same click before later events', async () => {
+    const {createPcPointer} = await import(pathToFileURL(resolve(packageRoot, 'player/pointer.js')));
+    const pointer = createPcPointer();
+    pointer.sample(0, 0, 1);
+    pointer.sample(0, 0, 0);
+    const packets = [];
+    const send = async (packet, options) => {
+        assert.equal(options?.reportBusy, true);
+        packets.push(packet);
+        return packets.length === 1 ? 'busy' : true;
+    };
+    for (let i = 0; i < 4; i++) await pointer.flush(send);
+    assert.deepEqual(packets, [
+        {dx: 0, dy: 0, buttons: 1}, {dx: 0, dy: 0, buttons: 1}, {dx: 0, dy: 0, buttons: 0}
+    ]);
+});
+
+test('discarding pending pointer input cancels a late retry', async () => {
+    const {createPcPointer} = await import(pathToFileURL(resolve(packageRoot, 'player/pointer.js')));
+    const pointer = createPcPointer();
+    pointer.sample(0, 0, 1);
+    let resolveSend;
+    const inFlight = pointer.flush(() => new Promise(resolve => { resolveSend = resolve; }));
+    pointer.release(true);
+    resolveSend('busy');
+    await inFlight;
+    const packets = [];
+    const send = async packet => { packets.push(packet); return true; };
+    await pointer.flush(send);
+    await pointer.flush(send);
+    assert.deepEqual(packets, [{dx: 0, dy: 0, buttons: 0}]);
+});
+
 test('the installed Worker and CLI can copy a mounted ATA disk with WASM enabled', async t => {
     const ataGeometry = {cylinders: 2, heads: 8, sectors: 32};
     const disk = Buffer.alloc(2 * 8 * 32 * 512, 0x4d);

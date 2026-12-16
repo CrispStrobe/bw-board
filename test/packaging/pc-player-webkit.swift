@@ -93,6 +93,8 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let holdNextMouse = false;
         let sendHeldMouse;
         let heldMouseResult;
+        let busyNextMouse = false;
+        let askedToReportBusy = false;
         let pacingFrames;
         let pacingSlices = [];
         Worker.prototype.postMessage = function (message, ...rest) {
@@ -132,6 +134,14 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     this.addEventListener('message', receive);
                     post.call(this, message, ...rest);
                 };
+                return;
+            }
+            if (busyNextMouse && message.command === 'mouse') {
+                busyNextMouse = false;
+                askedToReportBusy = message.args.reportBusy;
+                this.dispatchEvent(new MessageEvent('message', {
+                    data: {id: message.id, result: 'busy'}
+                }));
                 return;
             }
             return post.call(this, message, ...rest);
@@ -425,9 +435,12 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(heldMouseResult === false, 'the disabled device refused the older mouse sample');
         const packet = (...bytes) => String.fromCharCode(...bytes);
         await wait(() => serialText().includes(packet(0x28, 2, 0xfd)), 'relative mouse packet');
+        busyNextMouse = true;
         pointer('pointerdown', 12, 13, 1);
         pointer('pointerup', 12, 13, 0);
-        await wait(() => serialText().includes(packet(9, 0, 0, 8, 0, 0)), 'short click preserves press and release');
+        await wait(() => serialText().includes(packet(9, 0, 0, 8, 0, 0)),
+            'short click preserves press and release after a busy packet');
+        assert(askedToReportBusy, 'player requests the worker busy status');
         pointer('pointerdown', 12, 13, 2);
         await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button packet');
         const releaseStart = serialText().length;

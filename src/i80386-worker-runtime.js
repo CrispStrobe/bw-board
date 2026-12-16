@@ -119,7 +119,7 @@ export function attachI80386Worker(port) {
             return target.sendSerial(args.byte);
         case 'mouse':
             if (!validInput(args)) throw new RangeError('386 mouse input requires integer motion and a button mask');
-            return deliverInput(args);
+            return adapter.mouseIn(args, {reportBusy: args.reportBusy === true});
         case 'snapshotAtaMaster':
             return target.snapshotAtaMaster();
         case 'replaceFloppy':
