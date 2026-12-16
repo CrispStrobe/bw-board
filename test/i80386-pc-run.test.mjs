@@ -83,3 +83,33 @@ test('headless 386 rejects out-of-window input, floppy capture without a disk an
         assert.match(result.stderr.toString(), expected);
     }
 });
+
+test('headless 386 reopens a raw ATA copy with the same explicit layout', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'bw-pc-layout-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const path = name => join(dir, name);
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
+    bios[0x100] = 0xf4;
+    const disk = Buffer.alloc(2 * 8 * 32 * 512, 0x5a);
+    await writeFile(path('bios.bin'), bios);
+    await writeFile(path('source.img'), disk);
+    const base = ['--bios', path('bios.bin'), '--guest-ms', '1'];
+    for (const [arguments_, message] of [
+        [['--ata-layout', '8x32'], /requires --hdd/],
+        [['--hdd', path('source.img')], /not divisible by the default 4x17 geometry/],
+        [['--hdd', path('source.img'), '--ata-layout', '8x17'], /does not match the 8x17 layout/],
+        [['--hdd', path('source.img'), '--ata-layout', '17x32'], /1–16 heads/]
+    ]) {
+        const refused = run([...base, ...arguments_]);
+        assert.ifError(refused.error);
+        assert.equal(refused.status, 1);
+        assert.match(refused.stderr.toString(), message);
+    }
+    for (const [input, output] of [['source.img', 'first.img'], ['first.img', 'second.img']]) {
+        const saved = run([...base, '--hdd', path(input), '--ata-layout', '8x32', '--save-hdd', path(output)]);
+        assert.ifError(saved.error);
+        assert.equal(saved.status, 0, saved.stderr.toString());
+        assert.deepEqual(await readFile(path(output)), disk);
+    }
+});

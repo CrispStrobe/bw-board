@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
 import {pcKeyBytes} from './keyboard.js';
@@ -148,8 +149,10 @@ form.addEventListener('submit', async event => {
     try {
         const media = await readMedia();
         if (owner !== active) return;
+        const layout = element('ata-layout').value.trim();
+        const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
         const pc = await createI80386Worker({
-            profile: profile.value === 'at' ? undefined : 'freedos-vga', media
+            profile: profile.value === 'at' ? undefined : 'freedos-vga', media, ataGeometry
         }, {signal: active.controller.signal});
         if (owner !== active) {
             pc.close();
@@ -157,6 +160,7 @@ form.addEventListener('submit', async event => {
         }
         active.floppy = Boolean(media.floppy);
         active.hdd = Boolean(media.hdd);
+        active.ataGeometry = ataGeometry;
         active.session = createI80386WorkerSession(pc, {onUpdate: state => update(active, state)});
         await active.session.resume();
         if (owner === active) schedule(active);
@@ -176,6 +180,9 @@ function configureProfile() {
     form.elements.namedItem('vga-rom').disabled = !show;
 }
 profile.addEventListener('change', configureProfile);
+form.elements.namedItem('hdd').addEventListener('change', event => {
+    element('ata-layout-slot').hidden = !event.currentTarget.files.length;
+});
 configureProfile();
 
 function action(id, operation) {
@@ -245,7 +252,9 @@ action('save-hdd', active => saveDisk(active, async session => {
         throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
     }
     return snapshot?.bytes;
-}, '386-hard-disk.img'));
+}, active.ataGeometry
+    ? `386-hard-disk-${active.ataGeometry.heads}x${active.ataGeometry.sectors}.img`
+    : '386-hard-disk.img'));
 
 element('serial-form').addEventListener('submit', event => {
     event.preventDefault();

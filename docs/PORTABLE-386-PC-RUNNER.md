@@ -14,8 +14,10 @@ npm run pc:run -- --profile freedos-vga \
 
 The `at` profile is the default and has a CGA display. The `freedos-vga`
 profile adds the VGA configuration and permits a VGA option ROM. BIOS and
-disk files stay on the host. A raw hard disk must match the default 4-head,
-17-sector geometry. The floppy copy reflects guest writes and opens a new
+disk files stay on the host. A raw hard disk defaults to 4 heads and
+17 sectors. Use `--ata-layout HEADSxSECTORS` for another known layout. The
+runner infers cylinders from the file size and rejects a partial cylinder.
+In the VGA profile the explicit layout is also provided to the BIOS. The floppy copy reflects guest writes and opens a new
 file. Use `--save-hdd FILE` to pause and copy the idle ATA master after
 execution. An in-progress transfer fails the export. Existing output paths
 and source media are protected from overwrite.
@@ -55,5 +57,17 @@ runs the same Worker with local BIOS and disk files, a canvas display, keyboard
 input, COM1 output and floppy export. Version 0.3 adds ASCII line input
 to COM1 and retries full-buffer refusals from the Worker. Version 0.4 adds
 PS/2 pointer input for VGA guests. Version 0.5 adds ATA master export to the
-player, Worker API and CLI. Support for other
+player, Worker API and CLI. Version 0.6 supports explicit raw ATA layouts. Support for other
 PC generations, native installers and registry publishing remain open.
+
+
+### BIOS layout check
+
+The authored `test/fixtures/pc-ata-layout-boot.asm` fixture queries the
+layout with BIOS INT 13h and reads a marker from cylinder 0, head 1,
+sector 1. Assemble it with NASM for the requested `HEADS` and `SECTORS`
+(default 8 and 32), then put the resulting sector at the beginning of a
+raw image. Put byte `0x5a` at offset `SECTORS * 512`. Boot in the VGA
+profile with the Bochs BIOS and the same `--ata-layout`. The fixture emits
+`+` on COM1 after both checks succeed. The qualified cases used six cylinders,
+tested 8x32 and 16x63, and booted a saved 8x32 copy again.

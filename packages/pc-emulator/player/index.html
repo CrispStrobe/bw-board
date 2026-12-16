@@ -22,6 +22,9 @@
         <label id="vga-slot" hidden>VGA ROM <input type="file" name="vga-rom" disabled></label>
         <label>Floppy <input type="file" name="floppy"></label>
         <label>ATA disk <input type="file" name="hdd"></label>
+        <label id="ata-layout-slot" hidden>ATA heads × sectors
+          <input id="ata-layout" placeholder="4x17" maxlength="6" autocomplete="off" spellcheck="false">
+        </label>
       </fieldset>
       <button id="boot" type="submit" disabled>Boot</button>
     </form>
