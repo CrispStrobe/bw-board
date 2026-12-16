@@ -1,3 +1,10 @@
+## Wired 386DX BIOS text window scrolling — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `7092bb19`. Branch: `fix/wired-386dx-bios-window-scroll`.
+Scope: INT 10h scrolling up and down in text windows, including clipped
+bounds, exposed rows, and matching COM1 output. Preserve full-page
+terminal scrolling and verify overlapping copies on both wired solvers.
+
 ## Wired 386DX BIOS text colors — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `9ffe0339`. Branch: `fix/wired-386dx-bios-text-colors`.

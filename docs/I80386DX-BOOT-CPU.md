@@ -1722,19 +1722,21 @@ with AX=`4C00h`. The replay captured AL at the interrupt handler.
 
 ## FreeDOS welcome scroll and confirmation prompt
 
-The serial BIOS handles nonzero INT 10h AH=06h counts for the full
-80-by-25 page. The ROM moves character and attribute pairs forward
-from the source rows, fills the exposed rows with spaces using BH,
-and preserves the cursor. Counts above 25 clear the page. COM1 emits
-the corresponding scroll-up sequence using the requested color.
-With a zero scroll count, the BIOS clears the selected rectangle
-or page using BH. The terminal mirror selects the fill color
-before erasing and restores the caller's cursor and rendition
-afterward. The mirror uses the terminal's background-color erase
-behavior.
-[Background-color erase](https://invisible-island.net/xterm/xterm.faq.html).
+The serial BIOS implements INT 10h AH=06h and AH=07h for scroll up and
+scroll down. It clips the window to the 80-by-25 page, moves characters
+with their attributes, and fills the exposed rows using BH. A zero
+count clears the window. Counts that span the window clear its cells.
+The BIOS preserves the guest cursor and flags.
+
+Full-page scrolling emits an ANSI scroll command over COM1. Rectangular
+scrolling repaints the affected window from video SRAM, including its
+attributes. Clears select the requested fill color before erasing and
+restore the caller's cursor and rendition afterward, using the
+terminal's background-color erase behavior.
 [BIOS scroll-up service](https://fd.lod.bz/rbil/interrup/video/1006.html).
-[Terminal scroll-up control](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+[BIOS scroll-down service](https://fd.lod.bz/rbil/interrup/video/1007.html).
+[Terminal scroll controls](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+[Background-color erase](https://invisible-island.net/xterm/xterm.faq.html).
 
 Staged replays start after the English text has been read from the
 FreeDOS 1.4 language file. `VECHO` starts with its cursor on the bottom

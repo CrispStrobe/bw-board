@@ -79,29 +79,11 @@ export function assembleWiredVideo(com1Base) {
         push dx
         cmp ah,2
         je set_cursor
-        cmp al,0
-        jne scroll_window
-        jmp clear_window
+        jmp window_bounds
     set_cursor:
         mov [${WIRED_CURSOR_POSITION}],dx
         mov cx,dx
         call cursor
-        jmp done
-
-    scroll_window:
-        cmp al,${TEXT_ROWS}
-        jbe scroll_count_ready
-        mov al,${TEXT_ROWS}
-    scroll_count_ready:
-        call scroll_text_page
-        mov dl,al
-        call save_fill_attributes
-        call csi
-        mov al,dl
-        call decimal
-        mov al,'S'
-        call serial_byte
-        call restore_terminal
         jmp done
 
     read_cursor:
@@ -359,7 +341,7 @@ export function assembleWiredVideo(com1Base) {
         ; VGA orders the color bits as blue, green, red.
         db '0','4','2','6','1','5','3','7'
 
-    clear_window:
+    window_bounds:
         cmp dh,${TEXT_ROWS - 1}
         jbe clip_column
         mov dh,${TEXT_ROWS - 1}
@@ -368,6 +350,61 @@ export function assembleWiredVideo(com1Base) {
         jbe window_clipped
         mov dl,${TEXT_COLUMNS - 1}
     window_clipped:
+        test al,al
+        jz clear_window
+
+        cmp ah,6
+        jne scroll_rectangle
+        cmp cx,0
+        jne scroll_rectangle
+        cmp dx,${((TEXT_ROWS - 1) << 8) | (TEXT_COLUMNS - 1)}
+        jne scroll_rectangle
+        cmp al,${TEXT_ROWS}
+        jbe scroll_page
+        mov al,${TEXT_ROWS}
+    scroll_page:
+        call scroll_text_page
+        jmp mirror_page_scroll
+
+    scroll_rectangle:
+        push ax
+        push bx
+        mov bl,al
+        mov al,dh
+        sub al,ch
+        inc al
+        cmp bl,al
+        pop bx
+        pop ax
+        jb shift_rectangle
+        jmp clear_window
+    shift_rectangle:
+        call scroll_text_window
+        call fill_scrolled_rows
+        cmp cx,0
+        jne mirror_rectangle
+        cmp dx,${((TEXT_ROWS - 1) << 8) | (TEXT_COLUMNS - 1)}
+        jne mirror_rectangle
+    mirror_page_scroll:
+        mov dl,al
+        mov dh,ah
+        call save_fill_attributes
+        call csi
+        mov al,dl
+        call decimal
+        mov al,'S'
+        cmp dh,7
+        jne emit_page_scroll
+        mov al,'T'
+    emit_page_scroll:
+        call serial_byte
+        call restore_terminal
+        jmp done
+    mirror_rectangle:
+        call repaint_text_window
+        jmp done
+
+    clear_window:
         call clear_text_window
         call save_fill_attributes
         cmp cx,0
@@ -464,6 +501,144 @@ export function assembleWiredVideo(com1Base) {
         pop dx
         pop cx
         pop ax
+        ret
+
+    ; The row order keeps overlapping source rows intact. BL is the signed
+    ; source-row displacement, CH the destination row, and DH its limit.
+    scroll_text_window:
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        push ds
+        push es
+        mov bl,al
+        cmp ah,7
+        jne scroll_rows_ready
+        xchg ch,dh
+        xor al,al
+        sub al,bl
+        mov bl,al
+    scroll_rows_ready:
+        mov al,dh
+        sub al,bl
+        mov dh,al
+        call text_segment
+        push es
+        pop ds
+        cld
+    copy_scroll_row:
+        push cx
+        push dx
+        mov dx,cx
+        call text_offset
+        push di
+        add dh,bl
+        call text_offset
+        mov si,di
+        pop di
+        pop dx
+        call window_width
+        mov cx,ax
+        rep movsw
+        pop cx
+        cmp ch,dh
+        je copy_scroll_done
+        test bl,80h
+        jnz previous_scroll_row
+        inc ch
+        jmp copy_scroll_row
+    previous_scroll_row:
+        dec ch
+        jmp copy_scroll_row
+    copy_scroll_done:
+        pop es
+        pop ds
+        pop di
+        pop si
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+    window_width:
+        mov al,dl
+        sub al,cl
+        inc al
+        xor ah,ah
+        ret
+
+    fill_scrolled_rows:
+        push ax
+        push bx
+        push cx
+        push dx
+        mov bl,al
+        cmp ah,7
+        je fill_top_rows
+        mov al,dh
+        sub al,bl
+        inc al
+        mov ch,al
+        jmp fill_rows
+    fill_top_rows:
+        mov al,ch
+        add al,bl
+        dec al
+        mov dh,al
+    fill_rows:
+        call clear_text_window
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+    repaint_text_window:
+        push bx
+        push di
+        push es
+        call text_segment
+        call save_terminal
+    paint_scroll_row:
+        call cursor
+        push dx
+        mov dx,cx
+        call text_offset
+        pop dx
+        push cx
+        call window_width
+        mov cx,ax
+        mov ax,es:[di]
+    paint_scroll_color:
+        mov bl,ah
+        push ax
+        call text_attributes
+        pop ax
+    paint_scroll_cell:
+        call write_glyph
+        inc di
+        inc di
+        dec cx
+        jz paint_scroll_row_done
+        mov ax,es:[di]
+        cmp ah,bl
+        je paint_scroll_cell
+        jmp paint_scroll_color
+    paint_scroll_row_done:
+        pop cx
+        cmp ch,dh
+        je repaint_done
+        inc ch
+        jmp paint_scroll_row
+    repaint_done:
+        call restore_terminal
+        pop es
+        pop di
+        pop bx
         ret
 
     scroll_text_page:

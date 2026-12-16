@@ -597,3 +597,153 @@ for (const backend of ['reference', 'compiled']) {
             '\x1b7\x1b[0;93;44mé\x1b[0;97;42méé\x1b8');
     });
 }
+
+for (const backend of ['reference', 'compiled']) {
+    test(`${backend}: BIOS scrolls a text rectangle in both directions and repaints its cells`, () => {
+        const {board} = boot(backend, `
+            mov ax,0b800h
+            mov es,ax
+            xor di,di
+            mov ax,074ch
+            mov es:[di],ax
+            mov di,2
+            mov ax,1741h
+            mov es:[di],ax
+            mov di,4
+            mov es:[di],ax
+            mov di,162
+            mov ax,2742h
+            mov es:[di],ax
+            mov di,164
+            mov es:[di],ax
+            mov di,322
+            mov ax,4743h
+            mov es:[di],ax
+            mov di,324
+            mov es:[di],ax
+            mov di,326
+            mov ax,0752h
+            mov es:[di],ax
+
+            xor bx,bx
+            mov dx,0405h
+            mov ax,0200h
+            int 10h
+            mov cx,0001h
+            mov dx,0202h
+            mov bx,1e00h
+            mov ax,0601h
+            std
+            stc
+            int 10h
+            jnc failed
+            cmp ax,0601h
+            jne failed
+            cmp bx,1e00h
+            jne failed
+            cmp cx,0001h
+            jne failed
+            cmp dx,0202h
+            jne failed
+            pushf
+            pop ax
+            test ax,0400h
+            jz failed
+
+            mov bx,2f00h
+            mov ax,0701h
+            int 10h
+            cmp cx,0001h
+            jne failed
+            cmp dx,0202h
+            jne failed
+
+            mov bx,3a00h
+            mov cx,0405h
+            mov dx,0405h
+            mov ax,0700h
+            int 10h
+            mov bx,4e00h
+            mov cx,184fh
+            mov dx,0ffffh
+            mov ax,0602h
+            int 10h
+            xor bx,bx
+            mov ax,0300h
+            int 10h
+            cmp dx,0405h
+            jne failed
+
+            mov al,5ah
+            out 80h,al
+            cli
+            hlt
+        failed:
+            mov al,0ffh
+            out 80h,al
+            cli
+            hlt
+        `);
+        const result = board.runPhases(64000);
+        assert.equal(result.cpu.status, 'halted', JSON.stringify(result.cpu));
+        assert.equal(result.postByte, 0x5a);
+        const lanes = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+        const cell = (row, column) => {
+            const offset = 0x8000 + (row * 80 + column) * 2;
+            return [lanes[offset & 3][offset >>> 2], lanes[(offset + 1) & 3][(offset + 1) >>> 2]];
+        };
+        assert.deepEqual(cell(0, 0), [0x4c, 7]);
+        assert.deepEqual(cell(2, 3), [0x52, 7]);
+        for (const column of [1, 2]) {
+            assert.deepEqual(cell(0, column), [0x20, 0x2f]);
+            assert.deepEqual(cell(1, column), [0x42, 0x27]);
+            assert.deepEqual(cell(2, column), [0x43, 0x47]);
+        }
+        assert.deepEqual(cell(4, 5), [0x20, 0x3a]);
+        assert.deepEqual(cell(24, 79), [0x20, 0x4e]);
+        assert.equal(Buffer.from(board.drainSerial()).toString('utf8'),
+            '\x1b[05;06H' +
+            '\x1b7\x1b[01;02H\x1b[0;37;42mBB\x1b[02;02H\x1b[0;37;41mCC\x1b[03;02H\x1b[0;93;44m  \x1b8' +
+            '\x1b7\x1b[01;02H\x1b[0;97;42m  \x1b[02;02H\x1b[0;37;42mBB\x1b[03;02H\x1b[0;37;41mCC\x1b8' +
+            '\x1b7\x1b[0;92;46m\x1b[05;06H\x1b[01X\x1b8' +
+            '\x1b7\x1b[0;93;41m\x1b[25;80H\x1b[01X\x1b8');
+    });
+}
+
+test('compiled: the BIOS scrolls a full page down without repainting every cell over COM1', () => {
+    const {board} = boot('compiled', `
+        mov ax,0b800h
+        mov es,ax
+        xor di,di
+        mov ax,1741h
+        mov es:[di],ax
+        mov di,0efeh
+        mov ax,2742h
+        mov es:[di],ax
+        mov di,0f9eh
+        mov ax,4743h
+        mov es:[di],ax
+
+        xor cx,cx
+        mov dx,184fh
+        mov bx,1e00h
+        mov ax,0701h
+        int 10h
+        mov al,5ah
+        out 80h,al
+        cli
+        hlt
+    `);
+    const result = board.runPhases(80000);
+    assert.equal(result.cpu.status, 'halted', JSON.stringify(result.cpu));
+    assert.equal(result.postByte, 0x5a);
+    const lanes = Array.from({length: 4}, (_, lane) => board.inspectMemory(`text${lane}`).bytes);
+    const cell = (row, column) => {
+        const offset = 0x8000 + (row * 80 + column) * 2;
+        return [lanes[offset & 3][offset >>> 2], lanes[(offset + 1) & 3][(offset + 1) >>> 2]];
+    };
+    assert.deepEqual(cell(0, 0), [0x20, 0x1e]);
+    assert.deepEqual(cell(1, 0), [0x41, 0x17]);
+    assert.deepEqual(cell(24, 79), [0x42, 0x27]);
+    assert.equal(Buffer.from(board.drainSerial()).toString('utf8'), '\x1b7\x1b[0;93;44m\x1b[01T\x1b8');
+});
