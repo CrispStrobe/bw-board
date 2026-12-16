@@ -1,3 +1,9 @@
+## Standalone 386 windowless WebKit probe diagnostics — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `0b38e3e`.
+Scope: bound and identify standalone player probe failures, and qualify
+the installed package on a windowless WebKit process.
+
 ## Portable 386 native read through masks and shifts — DONE, 2026-12-16
 
 Owner: Codex. Base: `102defb`.
