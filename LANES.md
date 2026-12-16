@@ -1,3 +1,11 @@
+## Wired 386DX DMA arbitration and net settlement — DONE CANDIDATE, 2026-12-16
+
+Owner: Codex. Base: `f3076157`. Branch: `perf/wired-386dx-dma-arbitration`.
+Scope: skip redundant request updates in the wired 8237s, scan priority
+in place and reduce compiled net resolution and watcher work. Both
+300,000-phase FreeDOS pairs matched the reported state and reduced host
+CPU time by 9–14%. All 169 focused tests passed.
+
 ## Wired 386DX bound read words — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `0445fcb9`. Branch: `perf/wired-386dx-phase-io`.
@@ -206,6 +214,7 @@ terminal commands.
 ## Portable 386 interpreter fetch — ACTIVE, 2026-12-16
 
 ## Portable 386 native decode retry — ACTIVE, 2026-12-16
+
 ## Standalone 386 pointer input queued during refusal — ACTIVE, 2026-12-16
 
 Owner: Codex. Base: `de22e51`.

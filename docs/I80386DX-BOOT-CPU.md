@@ -1522,6 +1522,24 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The wired 8237s sample the settled DREQ pins and update arbitration
+when a request changes. Register writes and transfer completion still
+reevaluate eligibility, including when a masked channel already has a
+request. The compiled solver omits high-impedance drivers from the
+resolved-level mask and allocates watcher sets only for subscribed nets.
+
+Two pairs ran the first 300,000 phases of the original FreeDOS 1.4
+floppy with 640 KiB of SRAM and the compiled PGA model. Each run
+reported the same guest and device state at the cutoff, including
+9,961 bytes transferred through DMA.
+
+| Order | Host CPU before | Host CPU after | Elapsed before | Elapsed after |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline first | 8.98 s | 7.71 s | 23.09 s | 11.69 s |
+| Revised first | 9.03 s | 8.20 s | 16.95 s | 13.71 s |
+
+Host CPU time fell by 9–14%. Elapsed times varied with load on the Mac.
+
 The 386DX CPU and DMA master read ordinary acknowledged bus words from
 prebound data pins in the compiled solver. All 32 pins still require a
 defined level, including unused byte lanes. Scheduled memory banks also
