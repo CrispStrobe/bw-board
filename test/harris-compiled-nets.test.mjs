@@ -300,7 +300,7 @@ test('a stable memory group skips polling and wakes for writes, overrides and po
     settle();
     assert.equal(polls, initialPolls);
 
-    drive({csb: 0, web: 0, a0: 1});
+    drive({csb: 0, web: 0, d1: 0});
     assert.equal(memory.inspect().writes, 0);
     drive({d1: 1});
     drive({web: 1});

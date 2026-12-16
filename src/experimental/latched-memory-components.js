@@ -4,6 +4,7 @@ import {decode286Status} from './harris-80c286-contract.js';
 
 const MEMORY_ADDRESS_PINS = Object.freeze(bitPins('a', 15));
 const MEMORY_DATA_PINS = Object.freeze(bitPins('d', 8));
+const MEMORY_CONTROL_PINS = Object.freeze(['vcc', 'gnd', 'oeb', 'web']);
 const IDLE_MEMORY_PREVIEW = Object.freeze({changed:false,drives:null,commit:()=>{}});
 
 const requireLevel = (read, pin) => {
@@ -125,7 +126,7 @@ export class DigitalBusMemoryAdapter {
     part() { return {id: this.id, pins: [...this.model.terminals], outputs: bitPins('d', 8)}; }
     scheduledBinding(binding) {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
-        const controlPins = ['vcc', 'gnd', 'oeb', 'web', this.select];
+        const controlPins = [...MEMORY_CONTROL_PINS, this.select];
         const controls = binding.watch(controlPins);
         const all=binding.watch(this.model.terminals);
         const controlReaders = binding.pinReader ?
@@ -202,7 +203,7 @@ export function createScheduledBusMemorySettlement(circuit, memories) {
     const bindings = memories.map(memory => memory.scheduledBinding(circuit.bind(memory.id)));
     const controls = [], bus = [];
     for (const memory of memories) {
-        const controlPins = ['vcc', 'gnd', 'oeb', 'web', memory.select];
+        const controlPins = [...MEMORY_CONTROL_PINS, memory.select];
         for (const pin of memory.model.terminals) {
             (controlPins.includes(pin) ? controls : bus).push([memory.id, pin]);
         }
@@ -215,6 +216,8 @@ export function createScheduledBusMemorySettlement(circuit, memories) {
         circuit.settle();
         const changedControl = controlsChanged();
         const changedBus = busChanged();
+        // Idle banks still depend on power and select signals, but have no
+        // address or data to sample until a read or a write begins.
         if (stable && !changedControl && (!active || !changedBus) &&
             models.every(model => model.eventDrivenUpdate === model.update)) return;
         stable = false;
