@@ -119,6 +119,18 @@ for (const backend of ['reference', 'compiled']) {
         assert.throws(() => board.runPhases(240), /CONTENTION: pic\.ir0/);
     });
 
+    test(`${backend}: rewired PIT select still detects overlap with SRAM`, () => {
+        const board = createBoard(backend, [0xb0, 0x3c, 0xa2, 0x40, 0x00], {
+            com1: true,
+            editWires: wires => wires.map(link => link.to !== 'pit' || link.toTerminal !== 'm_io' ? link : {
+                ...link, from: 'inputs', fromTerminal: 'gnd'
+            })
+        });
+        board.stepPhase({reset: true});
+        assert.throws(() => board.runPhases(240), /IO_SELECT_OVERLAP: pit/);
+        assert.equal(board.inspectMemory('ram0').bytes[0x40 >>> 2], 0);
+    });
+
     test(`${backend}: selecting another counter faults before it changes the wired output`, () => {
         const board = createBoard(backend, write(control, 0x54));
         board.stepPhase({reset: true});

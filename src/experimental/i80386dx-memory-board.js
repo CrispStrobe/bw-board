@@ -50,7 +50,9 @@ const PIC_BASE = 0x20;
 const PIC_IRQ = bitPins('ir', 8);
 const PIT_BASE = 0x40;
 const PIT_CLOCK_HALF_PERIOD = 4;
-const BYTE_IO_PINS = [...ADDRESS, ...ENABLE, 'm_io', 'w_r', ...DATA];
+const IO_SELECT_PINS = [...ADDRESS, ...ENABLE, 'm_io'];
+const BYTE_IO_PINS = [...IO_SELECT_PINS, 'w_r', ...DATA];
+const BYTE_ENABLE_LANES = [0b1110, 0b1101, 0b1011, 0b0111];
 const INTA_INPUTS = [...ADDRESS, ...ENABLE, 'm_io', 'd_c', 'lock_n'];
 const RELEASED_DATA = Object.fromEntries(DATA.map(pin => [pin, 'Z']));
 const wire = (from, fromTerminal, to, toTerminal = fromTerminal) => ({from, fromTerminal, to, toTerminal});
@@ -491,14 +493,10 @@ export function createI80386DXTimerInterruptROM() {
     return rom;
 }
 
-function byteIOAccess(read, base, size) {
+function byteIOAddress(read) {
     if (read('m_io') !== 0) return null;
     const address = readBits(ADDRESS, read);
-    if (address === null) return null;
-    const offset = address * 4 - base;
-    if (offset < 0 || offset >= size) return null;
-    const lane = [0b1110, 0b1101, 0b1011, 0b0111].indexOf(readBits(ENABLE, read));
-    return lane < 0 ? null : {register: offset + lane, lane};
+    return address === null ? null : address * 4;
 }
 
 function validateTimerAccess(register, write, value) {
@@ -866,6 +864,12 @@ export function createI80386DXMemoryBoard({
         const {id} = device;
         device.readPin = compiled ? circuit.bind(id).read : pin => circuit.read(id, pin);
     }
+    // Authored wiring can put a device's select pins on different nets.
+    // Share decoding only when the physical inputs really are identical.
+    const firstByteDevice = byteDevices[0];
+    const shareIOSelect = compiled && byteDevices.length > 1 && byteDevices.every(({id}) =>
+        IO_SELECT_PINS.every(pin => circuit.root(`${id}.${pin}`) === circuit.root(`${firstByteDevice.id}.${pin}`)));
+    const sharedIORead = shareIOSelect ? firstByteDevice.readPin : null;
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc, request} = stream;
         stream.readRequest = bindInput(id, request);
@@ -934,6 +938,8 @@ export function createI80386DXMemoryBoard({
     let burstChannel = null;
     // Release every device data bus once, then only drivers used in the previous phase.
     const dataDriversToRelease = new Set([...byteDevices.map(({id}) => id), ...[...streams.values()].map(({part}) => part)]);
+    const deviceDataOutputs = compiled ? new Map([...dataDriversToRelease].map(id =>
+        [id, bindBusOutput(circuit.bind(id), DATA)])) : null;
     let releaseDMAPins = true;
     let drivenReset = null;
     let busPhase = 0, phases = 0, fault = null;
@@ -942,8 +948,36 @@ export function createI80386DXMemoryBoard({
     let cascadeLines = {dreq4: 0, hold: 0, dack4_n: 1};
     let signals = {posting: false, writingRam: false};
 
+    function selectByteDevice() {
+        const sharedAddress = sharedIORead ? byteIOAddress(sharedIORead) : null;
+        if (sharedIORead && sharedAddress === null) return null;
+        let selected = null, sharedLane;
+        for (const device of byteDevices) {
+            const {id, base, size, readPin} = device;
+            const address = sharedIORead ? sharedAddress : byteIOAddress(readPin);
+            if (address === null) continue;
+            const offset = address - base;
+            if (offset < 0 || offset >= size) continue;
+            const lane = sharedIORead ?
+                (sharedLane ??= BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, sharedIORead))) :
+                BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, readPin));
+            const register = offset + lane;
+            if (lane < 0 || (device.matches && !device.matches(register))) continue;
+            if (selected || signals.posting || signals.writingRam) {
+                throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
+            }
+            selected = {register, lane, device};
+        }
+        return selected;
+    }
+
     function driveDeviceData(id, levels) {
         circuit.drive(id, levels);
+        dataDriversToRelease.add(id);
+    }
+
+    function driveDeviceWord(id, word, release = 0) {
+        deviceDataOutputs.get(id)(word, release);
         dataDriversToRelease.add(id);
     }
 
@@ -994,23 +1028,22 @@ export function createI80386DXMemoryBoard({
             const value = (dmaJob.value >>> (8 * dmaJob.completed)) % 2 ** (8 * width);
             dmaBus.submit({kind: dmaJob.kind, address, width, value});
         }
-        let pins;
+        let dataDrive;
         if (dmaBinding) {
             const {address, data, controlValue, controlZ} = dmaBus.beginPhase(readDMA, 'vector');
             driveDMAAddress(address ?? 0, address === null ? 0x3fffffff : 0);
             driveDMAData(isaDMA ? 0 : data ?? 0, isaDMA || data === null ? 0xffffffff : 0);
             driveDMAControl(controlValue, controlZ);
             // ISA peripherals drive the write lanes under their own DACK#.
-            if (isaDMA && !streams.get(dmaJob.channel).model.floppy && data !== null) pins = bitDrives(DATA, data);
-            else pins = RELEASED_DATA;
+            dataDrive = data;
         } else {
             const {hlda: _unused, ...levels} = dmaBus.beginPhase(readDMA);
             circuit.drive('dma', isaDMA ? {...levels, ...RELEASED_DATA} : levels);
-            pins = levels;
+            dataDrive = levels;
         }
         releaseDMAPins = true;
         circuit.settle();
-        return pins;
+        return dataDrive;
     }
 
     function driveISAHandshake(dmaDrive, active, acknowledge) {
@@ -1032,10 +1065,17 @@ export function createI80386DXMemoryBoard({
         }
         if (handshake[ack] === 0 && dmaJob.kind === 'memory-write') {
             const lane = (dmaJob.address & 3) * 8;
-            const pins = DATA.slice(lane, lane + dmaJob.width * 8);
-            const drive = selected.model.floppy ? bitDrives(pins, selected.model.writeUnit) :
-                Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]]));
-            driveDeviceData(part, drive);
+            const width = dmaJob.width * 8;
+            if (deviceDataOutputs) {
+                const word = selected.model.floppy ? (selected.model.writeUnit << lane) >>> 0 : dmaDrive;
+                const release = word === null ? 0xffffffff : ~((2 ** width - 1) << lane) >>> 0;
+                driveDeviceWord(part, word ?? 0, release);
+            } else {
+                const pins = DATA.slice(lane, lane + width);
+                const drive = selected.model.floppy ? bitDrives(pins, selected.model.writeUnit) :
+                    Object.fromEntries(pins.map(pin => [pin, dmaDrive[pin]]));
+                driveDeviceData(part, drive);
+            }
             circuit.settle();
         }
     }
@@ -1109,7 +1149,10 @@ export function createI80386DXMemoryBoard({
             if (uart && reset) uart.reset();
             if (diskette && reset) diskette.reset();
             if (floppyIRQ) driveFloppyIRQ(Number(diskette.irq));
-            for (const id of dataDriversToRelease) circuit.drive(id, RELEASED_DATA);
+            for (const id of dataDriversToRelease) {
+                if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
+                else circuit.drive(id, RELEASED_DATA);
+            }
             dataDriversToRelease.clear();
             if (timer) driveTimerOutput(pitOutput);
             if (uartIRQ) driveUARTInterrupt();
@@ -1212,7 +1255,8 @@ export function createI80386DXMemoryBoard({
             if (hold) holdAcknowledge = circuit.read('hlda_probe', 'in');
             const dmaDrive = beginDMA(held, reset);
             const verifyActive = dmaDrive === 'verify';
-            const dmaActive = Boolean(dmaDrive) && !verifyActive;
+            // An active cycle can carry zero data or leave the lanes at Z.
+            const dmaActive = dmaDrive !== false && !verifyActive;
             const busActive = !held || dmaActive;
             const write = busActive && readWrite() === 1;
             signals = {
@@ -1242,7 +1286,8 @@ export function createI80386DXMemoryBoard({
                 circuit.settle();
                 if (intaBeat === 2 && circuit.require('pic', 'inta_n') === 0) {
                     if (wiredVector === null) throw new CircuitFault('INTA_ORDER', 'second INTA requires the first acknowledgement');
-                    driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
+                    if (deviceDataOutputs) driveDeviceWord('pic', wiredVector, 0xffffff00);
+                    else driveDeviceData('pic', bitDrives(DATA.slice(0, 8), wiredVector));
                 }
             }
             driveReady(Number(!acknowledge));
@@ -1263,15 +1308,7 @@ export function createI80386DXMemoryBoard({
                 if (size !== 1) {
                     throw new CircuitFault('UNSUPPORTED_INPUT', 'this memory board only has 32-bit banks');
                 }
-                for (const device of byteDevices) {
-                    const {id, base, size, readPin} = device;
-                    const access = byteIOAccess(readPin, base, size);
-                    if (!access || (device.matches && !device.matches(access.register))) continue;
-                    if (deviceAccess || signals.posting || signals.writingRam) {
-                        throw new CircuitFault('IO_SELECT_OVERLAP', `${id} and another bus target both selected`);
-                    }
-                    deviceAccess = {...access, device};
-                }
+                deviceAccess = selectByteDevice();
                 if (deviceAccess) {
                     const {register, lane, device: {id, core, peek, preview, validate}} = deviceAccess;
                     if (circuit.require(id, 'w_r') !== Number(write)) {
@@ -1283,7 +1320,9 @@ export function createI80386DXMemoryBoard({
                     if (!write) {
                         if (!peek) preview.setState(core.getState());
                         const value = peek ? peek(register) : preview.read(register);
-                        driveDeviceData(id, bitDrives(DATA, value * 256 ** lane));
+                        const word = (value * 256 ** lane) >>> 0;
+                        if (deviceDataOutputs) driveDeviceWord(id, word);
+                        else driveDeviceData(id, bitDrives(DATA, word));
                         circuit.settle();
                     }
                 } else if (signals.posting) nextPost = readBits(DATA.slice(0, 8), pin => circuit.require('post', pin));

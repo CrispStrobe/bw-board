@@ -90,6 +90,16 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(final.isa8237.channel2.curAddr, 0x507);
     });
 
+    test(`${backend}: channel 2 acknowledges a zero data byte`, () => {
+        const board = boot(backend);
+        assert.equal(board.stageDMA8237(new Uint8Array(4)), true);
+        const first = until(board, receipt => receipt?.master === 'dma');
+        assert.equal(first.address, 0x503);
+        assert.equal(first.width, 1);
+        assert.equal(board.runPhases(240).isa8237.transferred, 4);
+        assert.equal(board.snapshot().postByte, 0);
+    });
+
     test(`${backend}: DACK2# is low for every beat and TC is high only on the last acknowledgement`, () => {
         const board = boot(backend);
         board.stageDMA8237(payload);
