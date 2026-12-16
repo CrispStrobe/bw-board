@@ -48,6 +48,7 @@ export class I80386DXPGA {
     #cpu;
     #idleInputs;
     #boundRead;
+    #boundSignalRead;
     #watchPackageInputs;
     #packageInputsValid = false;
 
@@ -60,11 +61,18 @@ export class I80386DXPGA {
     }
 
     // The compiled solver invalidates this check when any watched net changes.
-    bindPackageInputs(binding) {
+    bindPackageInputs(binding, bindPin) {
         const idlePins = this.#idleInputs.map(({pin}) => pin);
         this.#watchPackageInputs = binding.watch([...VCC, ...VSS, i80386DXPackagePin('clk2'), ...idlePins]);
         this.#boundRead = binding.require;
+        const readers = bindPin && Object.fromEntries([...SIGNAL_PIN].map(([signal, pin]) => [signal, bindPin(pin)]));
+        this.#boundSignalRead = readers && (signal => readers[signal]());
         this.#packageInputsValid = false;
+    }
+
+    #signalReader(read) {
+        if (read === this.#boundRead && this.#boundSignalRead) return this.#boundSignalRead;
+        return signal => level(read, i80386DXPackagePin(signal));
     }
 
     part(id = 'cpu') {
@@ -87,7 +95,7 @@ export class I80386DXPGA {
 
     beginPhase(read, packed = false) {
         this.#checkPins(read);
-        const drive = this.#cpu.beginPhase(signal => level(read, i80386DXPackagePin(signal)), packed);
+        const drive = this.#cpu.beginPhase(this.#signalReader(read), packed);
         if (packed === 'vector') return drive;
         const pins = Object.fromEntries(Object.entries(packed ? drive.controls : drive)
             .map(([signal, value]) => [i80386DXPackagePin(signal), value]));
@@ -96,7 +104,7 @@ export class I80386DXPGA {
 
     endPhase(read, readDataWord) {
         this.#checkPins(read);
-        return this.#cpu.endPhase(signal => level(read, i80386DXPackagePin(signal)), readDataWord);
+        return this.#cpu.endPhase(this.#signalReader(read), readDataWord);
     }
 
     #checkPins(read) {

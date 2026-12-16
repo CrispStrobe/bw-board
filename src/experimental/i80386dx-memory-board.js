@@ -871,7 +871,7 @@ export function createI80386DXMemoryBoard({
     const settleMemory = compiled ? createScheduledBusMemorySettlement(circuit, chips) :
         () => settleBusMemories(circuit, chips);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
-    if (pga && cpuPins) cpu.bindPackageInputs(cpuPins);
+    if (pga && cpuPins) cpu.bindPackageInputs(cpuPins, cpuPins.pinReader);
     // The compiled board exclusively owns these output groups. Other
     // drivers can still change their shared nets while the group holds.
     const bindBusOutput = (binding, pins) => {

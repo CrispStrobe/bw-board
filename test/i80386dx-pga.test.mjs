@@ -156,9 +156,17 @@ for (const [phase, signal, level, error] of [
             if (pin === 'A1') supplyChecks++;
             return binding.require(pin);
         };
-        cpu.bindPackageInputs({...binding, require: read});
+        const sampled = new Set();
+        cpu.bindPackageInputs({...binding, require: read}, pin => {
+            const readPin = binding.pinReader(pin);
+            return () => {
+                sampled.add(pin);
+                return readPin();
+            };
+        });
         cpu.beginPhase(read);
         cpu.endPhase(read);
+        assert.ok(sampled.has(i80386DXPackagePin('reset')), 'phase reads use the bound physical pins');
         assert.equal(supplyChecks, 1, 'settled, unchanged package pins are checked once');
         if (phase === 'endPhase') cpu.beginPhase(read);
 

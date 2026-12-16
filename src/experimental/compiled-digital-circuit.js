@@ -11,7 +11,7 @@ const keyOf=(part,pin)=>`${part}.${String(pin).toLowerCase()}`;
 
 export class CompiledDigitalCircuit {
     #roots; #rootIndices; #bindings=new Map(); #bound=new Map();
-    #driverNames; #driverNets; #netDrivers;
+    #driverNames; #driverNets; #netDriverOffsets; #netDriverIds;
     #drivers; #defined; #publishedDrivers;
     #levels; #conflicts; #publishedLevels; #publishedConflicts;
     #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[]; #driverDirty=[];
@@ -31,17 +31,26 @@ export class CompiledDigitalCircuit {
         this.#driverNames=[...this.outputs];
         const driverIndices=new Map(this.#driverNames.map((name,i)=>[name,i]));
         this.#driverNets=new Uint32Array(this.#driverNames.length);
-        this.#netDrivers=this.#roots.map(()=>[]);
+        const netDrivers=this.#roots.map(()=>[]);
         this.#drivers=new Uint8Array(this.#driverNames.length);this.#drivers.fill(3);
         this.#defined=new Uint8Array(this.#driverNames.length);
         this.#netPending=new Uint8Array(this.#roots.length);
         this.#driverPending=new Uint8Array(this.#driverNames.length);
         for(let d=0;d<this.#driverNames.length;d++) {
             const name=this.#driverNames[d],n=this.#rootIndices.get(this.parent.get(name));
-            this.#driverNets[d]=n;this.#netDrivers[n].push(d);
+            this.#driverNets[d]=n;netDrivers[n].push(d);
             if(reference.drives.has(name)){this.#defined[d]=1;this.#drivers[d]=encode(reference.drives.get(name));}
         }
-        for(const drivers of this.#netDrivers)drivers.sort((a,b)=>this.#driverNames[a].localeCompare(this.#driverNames[b]));
+        // Each net owns one contiguous range in canonical diagnostic order.
+        this.#netDriverOffsets=new Uint32Array(netDrivers.length+1);
+        this.#netDriverIds=new Uint32Array(this.#driverNames.length);
+        for(let n=0;n<netDrivers.length;n++) {
+            const drivers=netDrivers[n];
+            drivers.sort((a,b)=>this.#driverNames[a].localeCompare(this.#driverNames[b]));
+            const offset=this.#netDriverOffsets[n];
+            this.#netDriverIds.set(drivers,offset);
+            this.#netDriverOffsets[n+1]=offset+drivers.length;
+        }
         this.#publishedDrivers=this.#drivers.slice();
         this.#levels=new Uint8Array(this.#roots.length);this.#conflicts=new Uint8Array(this.#roots.length);
         for(let n=0;n<this.#roots.length;n++) {
@@ -154,7 +163,8 @@ export class CompiledDigitalCircuit {
     #resolveDirty() {
         for(const n of this.#dirty) {
             let mask=0;
-            for(const d of this.#netDrivers[n])mask|=1<<this.#drivers[d];
+            const end=this.#netDriverOffsets[n+1];
+            for(let i=this.#netDriverOffsets[n];i<end;i++)mask|=1<<this.#drivers[this.#netDriverIds[i]];
             mask&=7; // Z contributes no driven level.
             const conflict=Number((mask&3)===3),value=!mask?3:conflict||(mask&4)?2:(mask&1)?0:1;
             if(this.#levels[n]!==value&&this.#netEvaluators[n].length)this.#evalDirty.add(n);
@@ -167,7 +177,11 @@ export class CompiledDigitalCircuit {
     #state(n,published) {
         const levels=published?this.#publishedLevels:this.#levels,conflicts=published?this.#publishedConflicts:this.#conflicts;
         const values=published?this.#publishedDrivers:this.#drivers,drivers=[];
-        for(const d of this.#netDrivers[n])if(values[d]!==3)drivers.push({pin:this.#driverNames[d],value:decode[values[d]]});
+        const end=this.#netDriverOffsets[n+1];
+        for(let i=this.#netDriverOffsets[n];i<end;i++) {
+            const d=this.#netDriverIds[i];
+            if(values[d]!==3)drivers.push({pin:this.#driverNames[d],value:decode[values[d]]});
+        }
         return {value:decode[levels[n]],conflict:!!conflicts[n],drivers};
     }
     // Diagnostics are materialized only when requested, never per settled clock.
@@ -300,11 +314,13 @@ export class CompiledDigitalCircuit {
             vectorReader:pins=>{
                 if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
                 const infos=pins.map(lookup);
+                const nets=Uint32Array.from(infos,info=>info.net);
+                const levels=this.#publishedLevels;
                 return ()=>{
                     let word=0;
-                    for(let i=0;i<infos.length;i++) {
-                        const info=infos[i],value=this.#publishedLevels[info.net];
-                        if(value>1)this.#require(info);
+                    for(let i=0;i<nets.length;i++) {
+                        const value=levels[nets[i]];
+                        if(value>1)this.#require(infos[i]);
                         word|=value<<i;
                     }
                     return word>>>0;
