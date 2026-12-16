@@ -74,6 +74,63 @@ test('packed program copies the same IR and preserves event exits',async()=>{
   assert.throws(()=>bridge.setPackedProgram(new Uint32Array(10)),RangeError);
 });
 
+test('prepared instruction blocks are uploaded once until the program buffer changes', async () => {
+  const ramBridge = await createI80386RamBridge();
+  const native = await createI80386BlockSpike({ramBridge});
+  const sibling = await createI80386BlockSpike({ramBridge});
+  const isolated = await createI80386BlockSpike();
+  const load = value => [{op: 11, dst: 0, src: value, width: 32, length: 5}];
+  const instructions = load(7);
+  const prepared = native.prepareProgram(instructions);
+  const other = sibling.prepareProgram(load(9));
+  instructions[0].src = 8; // Preparation owns its own copy.
+
+  const execute = (runner, expected) => {
+    runner.setState({regs: [0, 0, 0, 0, 0, 0, 0, 0]});
+    assert.deepEqual(runner.run(0, 1, 1), {reason: 'done', completed: 1});
+    assert.equal(runner.state().regs[0], expected);
+  };
+  assert.equal(native.loadPreparedProgram(prepared), true);
+  assert.equal(native.loadPreparedProgram(prepared), false);
+  assert.equal(sibling.loadPreparedProgram(prepared), false);
+  assert.equal(isolated.loadPreparedProgram(prepared), true);
+  execute(native, 7);
+  execute(isolated, 7);
+
+  assert.equal(sibling.loadPreparedProgram(other), true);
+  execute(native, 9);
+  assert.equal(native.loadPreparedProgram(prepared), true);
+
+  sibling.setProgram(load(10));
+  execute(native, 10);
+  assert.equal(native.loadPreparedProgram(prepared), true);
+  execute(sibling, 7);
+
+  const raw = sibling.packProgram(load(11));
+  sibling.setPackedProgram(raw);
+  raw[2] = 12;
+  sibling.setPackedProgram(raw);
+  execute(native, 12);
+  assert.equal(native.loadPreparedProgram(prepared), true);
+  execute(native, 7);
+  assert.throws(() => native.loadPreparedProgram({}), TypeError);
+});
+
+test('custom WASM instances conservatively disable instruction block reuse on shared memory', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const bytes = await readFile(new URL('../wasm/i80386-block-spike.wasm', import.meta.url));
+  const ramBridge = await createI80386RamBridge();
+  const bundled = await createI80386BlockSpike({ramBridge});
+  const program = bundled.prepareProgram([{op: 0}]);
+  assert.equal(bundled.loadPreparedProgram(program), true);
+  assert.equal(bundled.loadPreparedProgram(program), false);
+  const custom = await createI80386BlockSpike({ramBridge, wasmBytes: bytes});
+  assert.equal(bundled.loadPreparedProgram(program), true);
+  assert.equal(bundled.loadPreparedProgram(program), true);
+  assert.equal(custom.loadPreparedProgram(program), true);
+  assert.equal(custom.loadPreparedProgram(program), true);
+});
+
 test('event horizon and fault boundary stop before the next guest instruction',async()=>{
   const bridge=await createI80386BlockSpike();
   bridge.setState({regs:[0x12345678,0,0,0xabcd0000,0,0,0,0],eip:0x100,cycles:9});
