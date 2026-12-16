@@ -1,3 +1,9 @@
+## Portable 386 native read through MOV prefixes — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `a68b08c`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-mov-window.JUIGZQ/board`.
+Scope: admit 386 native loads after preceding register MOVs while retaining
+runtime address checks, focused tests, portable package and notes.
+
 ## Portable 386 native block read recovery — DONE, 2026-12-16
 
 Owner: Codex. Base: `e2e2d5f`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-block-tail.KNio8d/board`.
