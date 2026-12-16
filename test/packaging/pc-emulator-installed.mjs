@@ -169,3 +169,15 @@ test('the installed launcher serves only browser assets and stops on request', a
     if (process.platform !== 'win32') assert.deepEqual([code, signal], [0, null]);
     await assert.rejects(fetch(url));
 });
+
+test('the installed text keyboard encodes printable ASCII as bounded US scan codes', async () => {
+    const {pcTextBytes, pcKeyTap, maxPcTextLength} =
+        await import(pathToFileURL(resolve(packageRoot, 'player/keyboard.js')));
+    assert.deepEqual(pcTextBytes('aC?', true),
+        [0x1e, 0x9e, 0x2a, 0x2e, 0xae, 0xaa, 0x2a, 0x35, 0xb5, 0xaa, 0x1c, 0x9c]);
+    assert.deepEqual(pcKeyTap('ArrowLeft'), [0xe0, 0x4b, 0xe0, 0xcb]);
+    for (let code = 32; code <= 126; code++) assert.ok(pcTextBytes(String.fromCharCode(code))?.length, code);
+    assert.equal(pcTextBytes('é'), null);
+    assert.equal(pcTextBytes('x'.repeat(maxPcTextLength + 1)), null);
+    assert.equal(pcTextBytes('!'.repeat(maxPcTextLength), true).length, 254);
+});

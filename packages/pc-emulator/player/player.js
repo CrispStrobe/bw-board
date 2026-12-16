@@ -3,7 +3,7 @@ import {parseAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession} from '../src/i80386-worker-session.js';
-import {pcKeyBytes} from './keyboard.js';
+import {maxPcTextLength, pcKeyBytes, pcKeyTap, pcTextBytes} from './keyboard.js';
 import {createPcPointer} from './pointer.js';
 
 const element = id => document.getElementById(id);
@@ -12,6 +12,8 @@ const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
 const serialPanel = element('serial-panel');
+const typingInput = element('typing-input');
+typingInput.maxLength = maxPcTextLength;
 const decoder = new TextDecoder('windows-1252');
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
 
@@ -37,6 +39,9 @@ function controls() {
     element('save-hdd').disabled = busy || !owner?.hdd;
     serialPanel.hidden = !owner?.session;
     element('mouse-hint').hidden = !owner?.session?.inputCapabilities.mouse;
+    const typing = Boolean(owner?.session?.inputCapabilities.keyboard);
+    element('typing-panel').hidden = !typing;
+    element('typing-controls').disabled = !typing || !running || busy;
     const queued = Boolean(owner?.serialInput);
     element('serial-send').disabled = busy || queued;
     element('serial-discard').disabled = !queued;
@@ -143,6 +148,7 @@ async function boot(demo = false) {
     startedOnce = true;
     serialPanel.open = false;
     element('serial-input').value = '';
+    typingInput.value = '';
     element('serial').textContent = '';
     applyFrame(null);
     error();
@@ -231,6 +237,7 @@ action('reset', async active => {
     active.serial = '';
     active.serialInput = null;
     element('serial-input').value = '';
+    typingInput.value = '';
     element('serial').textContent = '';
     applyFrame(null);
     await active.session.reset();
@@ -267,6 +274,32 @@ action('save-hdd', active => saveDisk(active, async session => {
 }, active.ataGeometry
     ? `386-hard-disk-${active.ataGeometry.heads}x${active.ataGeometry.sectors}.img`
     : '386-hard-disk.img'));
+
+function queueTypedKeys(bytes) {
+    if (element('typing-controls').disabled) return false;
+    releaseAll(owner);
+    if (owner.releases.length || !owner.session.keySequence(bytes)) {
+        error('The keyboard queue is busy. Try again after the guest catches up.');
+        return false;
+    }
+    error();
+    return true;
+}
+
+element('typing-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (element('typing-controls').disabled) return;
+    const bytes = pcTextBytes(typingInput.value, event.submitter?.value === 'enter');
+    if (!bytes) {
+        error(`Enter up to ${maxPcTextLength} printable ASCII characters`);
+        return;
+    }
+    if (bytes.length && queueTypedKeys(bytes)) typingInput.value = '';
+});
+
+element('typing-controls').querySelectorAll('[data-pc-key]').forEach(button => {
+    button.addEventListener('click', () => queueTypedKeys(pcKeyTap(button.dataset.pcKey)));
+});
 
 element('serial-form').addEventListener('submit', event => {
     event.preventDefault();
