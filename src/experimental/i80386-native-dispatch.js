@@ -13,6 +13,23 @@ const isRepeatBlock = block =>
   block?.instructions?.[0]?.op === REP_MOVSD ||
   block?.instructions?.[0]?.op === REP_STOSB;
 
+const ramBridgeInitializations = new WeakMap();
+
+function sharedRamBridge(machine) {
+  if (machine._experimentalRamBridge) return machine._experimentalRamBridge;
+  let pending = ramBridgeInitializations.get(machine);
+  if (!pending) {
+    // All dispatchers for the board must use the same mounted WASM RAM.
+    pending = createI80386RamBridge().then(bridge => {
+      bridge.attach(machine);
+      machine._experimentalRamBridge = bridge;
+      return bridge;
+    }).finally(() => ramBridgeInitializations.delete(machine));
+    ramBridgeInitializations.set(machine, pending);
+  }
+  return pending;
+}
+
 export async function createI80386NativeDispatcher(machine, {
   memoryBytes = machine?.memoryBytes,
   maxCachedBlocks = 4096,
@@ -35,11 +52,7 @@ export async function createI80386NativeDispatcher(machine, {
       typeof successorObserver?.observe !== 'function')
     throw new TypeError('native successor observer needs observe(record)');
 
-  const ramBridge = machine._experimentalRamBridge ?? await createI80386RamBridge();
-  if (!machine._experimentalRamBridge) {
-    ramBridge.attach(machine);
-    machine._experimentalRamBridge = ramBridge;
-  }
+  const ramBridge = await sharedRamBridge(machine);
   const runner = await createI80386NativeByteRunner(machine, ramBridge);
   const blocks = new Map();
   // A small direct-mapped front cache avoids hot Map lookups. Entries remain
@@ -47,17 +60,25 @@ export async function createI80386NativeDispatcher(machine, {
   const front = new Array(256).fill(null);
   const frontIndex = key => (key ^ (key >>> 12)) & 255;
   const missesByPage = new Map();
-  // Writes can replace code while leaving its translation intact. Evict
-  // misses on the changed page; positive blocks already validate their bytes.
-  (machine._nativeRamWriteObservers ??= new Set()).add(page => {
-    const misses = missesByPage.get(page);
-    if (!misses) return;
+  function evictMisses(page, misses) {
     for (const entry of misses) {
       blocks.delete(entry.key);
       const slot = frontIndex(entry.key);
       if (front[slot] === entry) front[slot] = undefined;
     }
     missesByPage.delete(page);
+  }
+
+  // Writes can replace code while leaving its translation intact. Evict
+  // misses on the changed page; positive blocks already validate their bytes.
+  (machine._nativeRamWriteObservers ??= new Set()).add(page => {
+    const misses = missesByPage.get(page);
+    if (misses) evictMisses(page, misses);
+  });
+  // An old physical page no longer identifies the guest code after a TLB
+  // invalidation. Cold misses already follow a translation's first fill.
+  (machine.cpu._nativeTranslationObservers ??= new Set()).add(() => {
+    for (const [page, misses] of missesByPage) evictMisses(page, misses);
   });
 
   function untrackMiss(entry) {
@@ -111,10 +132,7 @@ export async function createI80386NativeDispatcher(machine, {
 
   function decodeEntry(cpu, key, slot, entry) {
     let block = runner.decode(decodeInstructions);
-    // A cold translation can be populated by the first interpreted step.
-    // With a known translation, observe writes to the rejected code page.
     const codeWindow = block?.codeWindow ?? prevalidateI80386ReadWindow(machine, key, 1);
-    const retryCodeTranslation = cpu._translationCacheEnabled && !codeWindow;
     if (block && (block.instructions.length >= 2 || isRepeatBlock(block))) {
       stats.decoded++;
       if (block.instructions[0]?.op === REP_STOSD) stats.repStosDecoded++;
@@ -129,6 +147,7 @@ export async function createI80386NativeDispatcher(machine, {
       if (front[oldestSlot]?.key === oldest) front[oldestSlot] = undefined;
       blocks.delete(oldest);
     }
+    const retryCodeTranslation = cpu._translationCacheEnabled && !codeWindow;
     const missPage = !block && codeWindow ? codeWindow.physicalPage >>> 12 : undefined;
     const next = {key, cs: cpu.cs, cr3: cpu.cr3, cr4: cpu.cr4, block, missPage,
       retryCodeTranslation,

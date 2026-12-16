@@ -18,7 +18,12 @@ async function moduleBytes() {
 export async function createI80386BlockSpike({wasmBytes, ramBridge} = {}) {
   const module = wasmBytes
     ? await WebAssembly.compile(wasmBytes)
-    : await (bundledModule ??= WebAssembly.compile(await moduleBytes()));
+    : await (bundledModule ??= moduleBytes()
+      .then(bytes => WebAssembly.compile(bytes))
+      .catch(error => {
+        bundledModule = undefined;
+        throw error;
+      }));
   const memory = ramBridge?.memory ?? new WebAssembly.Memory({initial: MEMORY_PAGES, maximum: MEMORY_PAGES});
   if (!(memory instanceof WebAssembly.Memory) || memory.buffer.byteLength !== MEMORY_PAGES * 65536)
     throw new TypeError('i80386 block spike needs the fixed shared memory layout');

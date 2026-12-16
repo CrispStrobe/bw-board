@@ -16,7 +16,12 @@ async function moduleBytes() {
 export async function createI80386RamBridge({wasmBytes} = {}) {
   const module = wasmBytes
     ? await WebAssembly.compile(wasmBytes)
-    : await (bundledModule ??= WebAssembly.compile(await moduleBytes()));
+    : await (bundledModule ??= moduleBytes()
+      .then(bytes => WebAssembly.compile(bytes))
+      .catch(error => {
+        bundledModule = undefined;
+        throw error;
+      }));
   const {exports: wasm} = await WebAssembly.instantiate(module);
   if (wasm.ram_bridge_version?.() !== 1)
     throw new Error('i80386 RAM bridge ABI mismatch');

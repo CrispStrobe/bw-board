@@ -108,7 +108,9 @@ Reads in the VGA aperture, MP tables and memory-mapped device windows
 keep their existing device decoding. Version 0.26 invalidates cached WASM
 decode misses after a guest writes to their mapped code page. A program
 that replaces code in place can use the new instructions in a WASM batch
-on its next visit.
+on its next visit. Version 0.27 also retries cached decode misses when the
+guest remaps that address. Concurrent starts share the board's WASM RAM
+initialization, and a failed WASM asset read or compilation can be retried.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch

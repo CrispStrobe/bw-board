@@ -950,6 +950,7 @@ export class ExperimentalI80386 {
       this._translations = new Array(512);
       this._translationGeneration = 1;
       this._translationTablePages = new Set();
+      this.#notifyTranslationInvalidated();
     }
     for (const r of REG_NAMES) this[r] = 0;
     this.eip = 0;
@@ -1811,6 +1812,11 @@ export class ExperimentalI80386 {
     if (!this._translationCacheEnabled) return;
     this._translationGeneration++;
     this._translationTablePages.clear();
+    this.#notifyTranslationInvalidated();
+  }
+  #notifyTranslationInvalidated() {
+    if (this._nativeTranslationObservers)
+      for (const observe of this._nativeTranslationObservers) observe();
   }
   _pageFault(linear, write, user, protection) {
     this.cr2 = linear >>> 0;
