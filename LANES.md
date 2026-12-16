@@ -1,3 +1,10 @@
+## Standalone 386 cancel boot — ACTIVE, 2026-12-16
+
+Owner: Codex. Base: `6c7d630`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-cancel-boot.IZTW0i/board`.
+Scope: cancel a pending player boot during media loading or Worker startup,
+preserving the current guest. Own the player controls, lifecycle, package
+metadata, operator notes and windowless WebKit checks.
+
 ## Standalone 386 replacement boot rollback — DONE, 2026-12-16
 
 Owner: Codex. Base: `7534ad0`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-boot-rollback.8dMMnA/board`.
