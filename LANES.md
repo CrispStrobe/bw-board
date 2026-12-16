@@ -1,8 +1,12 @@
-## Portable 386 native read through address arithmetic — ACTIVE, 2026-12-16
+## Portable 386 native read through address arithmetic — DONE, 2026-12-16
 
 Owner: Codex. Base: `073455c`. Worktree: `/Volumes/PortableSSD/agent-work/bw-pc-lea-window.BrxFLK/board`.
 Scope: admit 386 native loads after supported address arithmetic with
 runtime address checks, focused tests, portable package and notes.
+Verification: 276 focused Node checks and eight offline installed-package
+checks passed. The installed player passed the windowless WebKit disk and
+input workflows and executed the two-page LEA/ADD probe in one WASM batch.
+Hosted CI was skipped.
 
 ## Portable 386 native read through MOV prefixes — DONE, 2026-12-16
 

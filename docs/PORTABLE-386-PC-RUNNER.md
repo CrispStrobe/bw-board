@@ -118,7 +118,9 @@ decoder still leaves page walks and faults to the interpreter. Version
 the preceding instructions preserve its address registers. Refreshing a
 cached block reuses its slot at cache capacity. Version 0.30 uses
 immediate and register MOV instructions to select the RAM page for a later
-load in the same block. WASM checks the actual address at execution time.
+load in the same block. Version 0.31 extends that projection to
+`LEA` and immediate `ADD`, including scaled indexes and 32-bit wraparound.
+WASM checks the actual address at execution time.
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf)
 
 ### Experimental 32-bit WASM dispatch
@@ -175,6 +177,11 @@ from each preceding MOV reduced WASM calls from 199,981 to 12,628.
 Median wall time over seven alternating samples fell from 183.3 ms to
 29.5 ms, with identical final registers and cycle counts. The measurement
 covers this synthetic loop through the in-process functional target.
+
+A 400,000-step loop alternating loads whose addresses use LEA and ADD
+reduced its WASM calls from 171,446 to 11,871. The median of seven
+alternating in-process samples fell from 148.2 ms to 29.8 ms, with identical
+final registers and cycle counts. The benchmark covers this synthetic loop.
 
 ### Interpreter ROM and RAM read throughput
 

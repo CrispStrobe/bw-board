@@ -664,17 +664,22 @@ test('growing a partial block at cache capacity keeps the unrelated entry', asyn
   assert.equal(dispatcher.stats.decoded, 3);
 });
 
-for (const [description, prefix, read, entryRegisters, cold] of [
-  ['an immediate address on a cold page', [0xbe, 0x00, 0x10, 0x12, 0x80], [0x06], {}, true],
-  ['a register copy', [0x89, 0xfe], [0x06], {edi: CODE + 0x1000}],
-  ['chained register copies', [0x89, 0xd7, 0x89, 0xfe], [0x06], {edx: CODE + 0x1000}],
+for (const [description, prefix, prefixSteps, read, entryRegisters, cold] of [
+  ['an immediate address on a cold page', [0xbe, 0x00, 0x10, 0x12, 0x80], 1, [0x06], {}, true],
+  ['a register copy', [0x89, 0xfe], 1, [0x06], {edi: CODE + 0x1000}],
+  ['chained register copies', [0x89, 0xd7, 0x89, 0xfe], 2, [0x06], {edx: CODE + 0x1000}],
   ['a scaled index with a constant base',
-    [0xbe, 0, 0, 0x12, 0x80, 0xbf, 0, 8, 0, 0], [0x04, 0x7e], {}],
+    [0xbe, 0, 0, 0x12, 0x80, 0xbf, 0, 8, 0, 0], 2, [0x04, 0x7e], {}],
+  ['LEA with a scaled index',
+    [0x8d, 0x74, 0x93, 0x10], 1, [0x06], {ebx: CODE + 0x1000 - 20, edx: 1}],
+  ['LEA and negative ADD on a cold page',
+    [0x8d, 0x74, 0x93, 0x10, 0x83, 0xc6, 0xf0], 2, [0x06], {ebx: CODE + 0x1000 - 4, edx: 1}, true],
+  ['an overflowing ADD',
+    [0xbe, 0xf0, 0xff, 0xff, 0xff, 0x81, 0xc6, 0x10, 0x10, 0x12, 0x80], 2, [0x06], {}],
 ]) {
-  test(description + ' admits the data page established by preceding MOVs', async () => {
+  test(description + ' admits the data page established by the register prefix', async () => {
     const fast = fixture(), slow = fixture();
     const data = CODE + 0x1000;
-    const prefixSteps = prefix.length === 4 || prefix.length === 10 ? 2 : 1;
     for (const machine of [fast, slow]) {
       const put = (address, bytes) =>
         bytes.forEach((byte, i) => machine._write386(address + i, byte));
@@ -734,10 +739,10 @@ test('two loads following different MOV addresses share one guarded block', asyn
   assert.deepEqual(state(fast), state(slow));
 });
 
-test('an arithmetic dependency leaves a cold read to its own block', () => {
-  for (const addRegister of [0xc6, 0xc7]) { // ADD ESI/EDI,1.
+test('an unmodelled address change leaves a cold read to its own block', () => {
+  for (const andRegister of [0xe6, 0xe7]) { // AND ESI/EDI,1.
     const machine = fixture();
-    const code = [0x83, addRegister, 1, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
+    const code = [0x83, andRegister, 1, 0x90, 0x8b, 0x04, 0x3e]; // MOV EAX,[ESI+EDI].
     code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
     machine.cpu.esi = CODE + 0x1000;
     machine.cpu.edi = 0;
@@ -745,6 +750,26 @@ test('an arithmetic dependency leaves a cold read to its own block', () => {
     assert.equal(decodeI80386NativeByteBlock(machine, 8, miss).instructions.length, 2);
     assert.equal(miss.retryRead, undefined);
   }
+});
+
+test('LEA following a memory load leaves the loaded address unknown at decode', () => {
+  const machine = fixture();
+  const code = [
+    0x8b, 0x35, 0x00, 0x10, 0x12, 0x80, // MOV ESI,[data].
+    0x8d, 0x76, 4, // LEA ESI,[ESI+4].
+    0x8b, 0x06, // MOV EAX,[ESI].
+  ];
+  code.forEach((byte, i) => machine._write386(PHYSICAL + i, byte));
+  [7, 0x10, 0x12, 0].forEach((byte, i) => machine._write386(0x4484 + i, byte));
+  machine.cpu._translate(CODE);
+  machine.cpu._translate(CODE + 0x1000);
+  machine.cpu.esi = CODE + 0x2000;
+  machine.cpu.read = () => { throw new Error('address projection must not read guest memory'); };
+  const miss = {};
+  const block = decodeI80386NativeByteBlock(machine, 8, miss);
+  assert.equal(block.instructions.length, 2);
+  assert.equal(block.readWindows.length, 1);
+  assert.equal(miss.retryRead, undefined);
 });
 
 test('a deferred native operand leaves an absent data page to the interpreter', async () => {
