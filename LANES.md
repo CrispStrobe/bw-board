@@ -8,6 +8,9 @@ plus 11 offline installed-package checks passed. The old installed
 player sent input from a stale frame after Pause. The fixed player
 kept serial input queued and sent it and the mouse release before
 the first guest slice after Resume in the targeted WebKit probe.
+The probe now waits for Worker requests before measuring their order,
+so buffered console output cannot satisfy the wait. The full rerun
+timed out at the busy-click fixture before reaching the pause check.
 Hosted CI was skipped.
 
 ## Standalone 386 retries mouse packets when the 8042 queue is full — DONE, 2026-12-16
