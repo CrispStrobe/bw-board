@@ -333,7 +333,7 @@ test('worker delivers a PS/2 pointer packet after the guest enables 2:1 scaling 
     const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.equal(pc.inputCapabilities.mouse, true);
-    assert.equal(await pc.mouseIn({dx: 2, dy: 4, buttons: 1}), false);
+    assert.equal(await pc.mouseIn({dx: 2, dy: 4, buttons: 1}), true);
     const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0115});
     await pc.resume();
     assert.equal((await pc.advance(100000)).haltReason.bp, bp);
@@ -359,7 +359,7 @@ test('worker reports mouse backpressure and accepts the retried packet after dra
     const first = {dx: 1, dy: 0, buttons: 0};
     const second = {dx: 2, dy: 3, buttons: 1};
     const options = {reportBusy: true};
-    assert.equal(await pc.mouseIn(first, options), false);
+    assert.equal(await pc.mouseIn(first, options), true);
     const beforeFirst = await pc.setBreakpoint({kind: 'code', addr: 0xf010b});
     const beforeSecond = await pc.setBreakpoint({kind: 'code', addr: 0xf0117});
     await pc.resume();
@@ -377,31 +377,33 @@ test('worker reports mouse backpressure and accepts the retried packet after dra
     assert.deepEqual([...await pc.readMemory(0x500, 6)], [8, 1, 0, 9 | 0x20, 2, 0xfd]);
 });
 
-test('guest remote-mode polling reads accumulated host pointer input through the Worker', async t => {
-    const bios = new Uint8Array(0x10000);
-    bios.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
-    const poll = [
-        0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xeb, 0xe6, 0x60, // Read Data through the controller.
-        0xb9, 4, 0, 0xe4, 0x60, 0xaa, 0xe2, 0xfb // Store ACK and packet.
-    ];
-    bios.set([
-        0xfa, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf0, 0xe6, 0x60, 0xe4, 0x60, // Remote mode, read ACK.
-        0xfc, 0xbf, 0, 5, ...poll, ...poll, 0xf4
-    ], 0x100);
-    const config = {...PCAT80386_EXPERIMENTAL,
-        a20: {...PCAT80386_EXPERIMENTAL.a20, mouse: true, inputBusyCycles: 0}};
-    const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
-    t.after(pc.close);
-    const beforePoll = await pc.setBreakpoint({kind: 'code', addr: 0xf010b});
-    await pc.resume();
-    assert.equal((await pc.advance(100000)).haltReason.bp, beforePoll);
-    await pc.clearBreakpoint(beforePoll);
-    assert.equal(await pc.mouseIn({dx: 10, dy: -7, buttons: 1}), true);
-    assert.equal(await pc.mouseIn({dx: -2, dy: 4, buttons: 2}), true);
-    await pc.resume();
-    await pc.advance(100000);
-    assert.deepEqual([...await pc.readMemory(0x500, 8)], [0xfa, 0x0a, 8, 3, 0xfa, 0x0a, 0, 0]);
-});
+for (const [mode, command] of [['remote mode', 0xf0], ['disabled streaming', 0xf5]]) {
+    test(`guest polling in ${mode} reads accumulated pointer input through the Worker`, async t => {
+        const bios = new Uint8Array(0x10000);
+        bios.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
+        const poll = [
+            0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xeb, 0xe6, 0x60, // Read Data through the controller.
+            0xb9, 4, 0, 0xe4, 0x60, 0xaa, 0xe2, 0xfb // Store ACK and packet.
+        ];
+        bios.set([
+            0xfa, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, command, 0xe6, 0x60, 0xe4, 0x60, // Configure polling, read ACK.
+            0xfc, 0xbf, 0, 5, ...poll, ...poll, 0xf4
+        ], 0x100);
+        const config = {...PCAT80386_EXPERIMENTAL,
+            a20: {...PCAT80386_EXPERIMENTAL.a20, mouse: true, inputBusyCycles: 0}};
+        const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
+        t.after(pc.close);
+        const beforePoll = await pc.setBreakpoint({kind: 'code', addr: 0xf010b});
+        await pc.resume();
+        assert.equal((await pc.advance(100000)).haltReason.bp, beforePoll);
+        await pc.clearBreakpoint(beforePoll);
+        assert.equal(await pc.mouseIn({dx: 10, dy: -7, buttons: 1}), true);
+        assert.equal(await pc.mouseIn({dx: -2, dy: 4, buttons: 2}), true);
+        await pc.resume();
+        await pc.advance(100000);
+        assert.deepEqual([...await pc.readMemory(0x500, 8)], [0xfa, 0x0a, 8, 3, 0xfa, 0x0a, 0, 0]);
+    });
+}
 
 test('guest PS/2 wrap diagnostics echo aux bytes and resume streaming through the Worker', async t => {
     const bios = new Uint8Array(0x10000);

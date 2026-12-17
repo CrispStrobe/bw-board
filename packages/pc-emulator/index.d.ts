@@ -79,8 +79,9 @@ export interface PcWorker {
     keyIn(byte: number): Promise<boolean>;
     /** Returns false if COM1 cannot accept the byte. Retry after the guest advances. */
     sendSerial(byte: number): Promise<boolean>;
+    /** True means a report was queued or the sample was saved for polling. */
     mouseIn(event: PcMouseInput, options?: {reportBusy?: false}): Promise<boolean>;
-    /** With reportBusy, retry 'busy' after advancing the guest. False means reporting is unavailable. */
+    /** With reportBusy, retry 'busy' after advancing the guest. False means the mouse cannot accept the input. */
     mouseIn(event: PcMouseInput, options: {reportBusy: boolean}): Promise<boolean | 'busy'>;
     readMemory(address: number, length: number): Promise<Uint8Array | Unsupported>;
     /** Requires an idle ATA drive, a paused guest, and WebCrypto. */
