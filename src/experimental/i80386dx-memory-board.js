@@ -621,7 +621,8 @@ export function createI80386DXMemoryBoard({
     const setPITGate = !timer ? null : nativePITModule ? level => timer.setGate(level) :
         level => timer.counters[0].setGate(level);
     const tickPIT = !timer ? null : nativePITModule ? () => timer.tick() : () => timer.counters[0].advance(1);
-    const controller = pic ? new I8259() : null;
+    let picOutputDirty = true;
+    const controller = pic ? new I8259({onInterrupt: () => { picOutputDirty = true; }}) : null;
     const byteDevices = [];
     if (uart) byteDevices.push({id: 'com1', base: COM1_BASE, size: 8, core: uart, peek: register => uart.peek(register)});
     if (timer) byteDevices.push({id: 'pit', base: PIT_BASE, size: 4, core: timer,
@@ -930,6 +931,7 @@ export function createI80386DXMemoryBoard({
     const readDMA = dmaBinding?.require ?? (pin => circuit.require('dma', pin));
     const driveReady = bindOutput('control', 'ready_n');
     const driveWriteEnable = bindOutput('control', 'ram_we_n');
+    let writeEnableInitialized = false;
     const driveINTA = interrupts ? bindOutput('control', 'inta_n') : null;
     const driveTimerClock = timer ? bindOutput('pit_clock', 'clk') : null;
     const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
@@ -1022,6 +1024,11 @@ export function createI80386DXMemoryBoard({
         // The PC adapter gates IRQ with OUT2. Internal loopback leaves the
         // physical OUT2 pin inactive even when the MCR shadow bit is set.
         return driveUARTIRQ(Number(uart.irqAsserted && (uart.mcr & 0x18) === 0x08));
+    }
+
+    function publishPICInterrupt() {
+        picOutputDirty = false;
+        if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
     }
 
     function samplePIC() {
@@ -1171,7 +1178,12 @@ export function createI80386DXMemoryBoard({
                 inputsChanged = true;
             }
             inputsChanged = driveReady(1) || inputsChanged;
-            inputsChanged = driveWriteEnable(1) || inputsChanged;
+            // A completed write pulse releases WE# before leaving this
+            // phase. Initialise it once, including after checkpoint replay.
+            if (!writeEnableInitialized) {
+                inputsChanged = driveWriteEnable(1) || inputsChanged;
+                writeEnableInitialized = true;
+            }
             if (nmi) inputsChanged = driveNMI(Number(nmiLevel && !reset)) || inputsChanged;
             if (dma) {
                 if (reset) {
@@ -1265,17 +1277,15 @@ export function createI80386DXMemoryBoard({
                 pitClock = clock;
             }
             if (controller) {
-                if (timer) {
-                    if (driveTimerOutput(pitOutput)) circuit.settle();
-                }
+                if (timer && driveTimerOutput(pitOutput)) circuit.settle();
                 if (readPICReset()) {
+                    // Reset bypasses the PIC's normal INT change callback.
+                    picOutputDirty ||= controller.intActive;
                     controller.reset();
                     previousIRQ = 0;
                     sampleAfterPICReset = true;
                 } else samplePIC();
-                if (interrupts) {
-                    if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
-                }
+                if (interrupts && picOutputDirty) publishPICInterrupt();
             }
             if (cascade) {
                 const dreq4 = reset ? 0 : readCascadeRequest();
@@ -1409,11 +1419,19 @@ export function createI80386DXMemoryBoard({
                     // remains asserted. Recheck after programming a DMA port.
                     if (core === isaDMA?.core || core === cascade?.port) resampleDMARequests = true;
                 } else if (peek) core.read(register);
-                else core.setState(preview.getState());
+                else {
+                    core.setState(preview.getState());
+                    // A previewed PIC poll can acknowledge an interrupt.
+                    // Installing its state bypasses the INT change callback.
+                    if (core === controller) picOutputDirty = true;
+                }
                 if (core === diskette) peripheralOutputsDirty = true;
             }
             if (timer) {
-                if (driveTimerOutput(pitOutput)) circuit.settle();
+                // With a PIC, the timer's clock and gate effects were
+                // driven before sampling its IRQ. Only a PIT register
+                // access can change OUT again before the end of the phase.
+                if ((!controller || deviceAccess?.device.core === timer) && driveTimerOutput(pitOutput)) circuit.settle();
                 timerLevel = readTimerProbe();
             }
             if (controller) {
@@ -1423,7 +1441,7 @@ export function createI80386DXMemoryBoard({
                     circuit.settle();
                     samplePIC();
                 } else if (timer && write && accessed === timer) samplePIC();
-                if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
+                if (picOutputDirty) publishPICInterrupt();
                 picLevel = readPICProbe();
             }
             if (nextPost !== null) {

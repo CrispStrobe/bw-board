@@ -1057,6 +1057,13 @@ bank keeps driving its data bus. Initial output, release, and drive
 after release still address all eight lanes. Other devices can drive
 the shared nets independently and the solver still resolves contention.
 
+The board sets RAM WE# high at the start of the first phase, including
+after checkpoint replay. Each write pulse then releases WE# when it
+completes. The PIC publishes INT after a state change, including reset
+and a committed poll read. PIT output changes reach the PIC before IRQ
+sampling. A late PIT register access can still update the wire at the
+end of the phase.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

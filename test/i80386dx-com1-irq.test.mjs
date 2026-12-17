@@ -53,6 +53,25 @@ for (const backend of ['reference', 'compiled']) {
         assert.deepEqual(board.drainSerial(), [0x5a]);
     });
 
+    test(`${backend}: a PIC poll clears the wired INT line on the acknowledged read`, () => {
+        const rom = createI80386DXCOM1InterruptROM();
+        const idle = rom.findIndex((byte, i) => byte === 0xfb && rom[i + 1] === 0xf4 &&
+            rom[i + 2] === 0xeb && rom[i + 3] === 0xfd);
+        assert.ok(idle > 0);
+        rom.set([0xfa, 0xb0, 0x0c, 0xe6, 0x20, 0xe4, 0x20, 0xf4], idle); // CLI; arm poll; read; HLT
+        const board = boot(backend, {rom});
+        until(board, t => t?.kind === 'code-read' && t.address === 0xf0000 + idle);
+        assert.equal(board.serialIn(0x41), true);
+
+        until(board, t => t?.kind === 'io-write' && t.address === 0x20);
+        assert.equal(board.snapshot().pic.int, 1);
+        const poll = until(board, t => t?.kind === 'io-read' && t.address === 0x20);
+        assert.equal(poll.value, 0x84);
+        assert.equal(board.snapshot().pic.int, 0);
+        assert.equal(board.snapshot().pic.isr, 1 << 4);
+        assert.equal(board.snapshot().cpu.interruptCount, 0);
+    });
+
     test(`${backend}: READY# holds a UART read while IRQ4 remains in service`, () => {
         const board = boot(backend);
         sleep(board);
