@@ -250,6 +250,7 @@ const FORMS = new Map([
     [0x8e5e, {length: 3, kind: 'memory-read', width: 2, bpDisplacement: 1}], // MOV DS, [BP+disp8]
     [0x9a, {length: 5, farCall: true}], // CALL FAR ptr16:16
     [0xff1e, {length: 4, kind: 'memory-read', width: 4, farCall: true}], // CALL FAR [disp16]
+    [0xff1f, {length: 2, kind: 'memory-read', width: 4, indexRegister: 'bx', farCall: true}], // CALL FAR [BX]
     [0xff5e, {length: 3, kind: 'memory-read', width: 4, bpDisplacement: 1, farCall: true}], // CALL FAR [BP+disp8]
     [0xff5f, {length: 3, kind: 'memory-read', width: 4, indexRegister: 'bx', indexDisplacement: 1, farCall: true}], // CALL FAR [BX+disp8]
     [0xff57, {length: 3, kind: 'memory-read', width: 2, indexRegister: 'bx', indexDisplacement: 1, stack: 'push'}], // CALL [BX+disp8]

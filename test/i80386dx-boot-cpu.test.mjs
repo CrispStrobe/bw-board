@@ -1348,6 +1348,35 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.deepEqual([f.readRam(0x1703), f.readRam(0x1704)], [0x34, 0x12]);
     });
 
+    test(`${netBackend}: CALL FAR [BX] reads an unaligned pointer from DS and returns to the caller`, () => {
+        const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
+            mov sp,0705h
+            mov ax,0100h
+            mov ds,ax
+            mov bx,0603h
+            db 0b8h
+            dw callee-0100h
+            mov [bx],ax
+            mov ax,0f010h
+            mov [bx+2],ax
+            db 0ffh,1fh       ; CALL FAR [BX]
+            mov al,66h
+            out 80h,al
+            hlt
+        callee:
+            mov al,51h
+            out 80h,al
+            retf
+        `, 0x100)});
+        f.run();
+        assert.deepEqual(f.output, [0x51, 0x66]);
+        assert.equal(f.snapshot().cs, 0xf000);
+        assert.deepEqual([f.readRam(0x703), f.readRam(0x704)], [0x00, 0xf0]);
+        assert.deepEqual(f.completed.filter(cycle => cycle.kind === 'memory-read' &&
+            cycle.address >= 0x1603 && cycle.address < 0x1607).map(({address, width}) => [address, width]),
+        [[0x1603, 1], [0x1604, 3]]);
+    });
+
     test(`${netBackend}: a CS override selects the far CALL pointer in the driver code segment`, () => {
         const f = fixture({netBackend, phaseBudget: 820, program: assembleRaw(`
             mov sp,0705h

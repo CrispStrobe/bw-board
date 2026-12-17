@@ -1034,6 +1034,29 @@ first progress record was at `1FE0:7DD0` after 1,048,576 phases with
 `0060:B585` with 58,880 DMA bytes. The run was stopped under host
 contention before the language menu or installer confirmation.
 
+On December 17, a headless compiled PGA run from reset with the
+original FreeDOS 1.4 floppy and 640 KiB of SRAM reached the language
+menu and selected English via COM1. At 34,080,195 phases it stopped
+inside IRQ0 on `CALL FAR [BX]` at `0070:0526`. Time from reset was
+122.6 seconds elapsed and 119.6 seconds of host CPU time. The wired
+decoder now accepts the indirect far call. Regression tests on both
+solvers cover an unaligned pointer in DS, the stack frame, and the
+return to the caller.
+
+With the fix, the same floppy printed the FreeCOM 0.86 banner by
+phase 46,137,344. The run reached its 65,000,000-phase budget without
+a circuit fault, after transferring 155,136 bytes through floppy DMA.
+It spent 290.8 seconds elapsed and 268.4 seconds of host CPU time.
+The installer confirmation and `A:\>` had yet to appear on COM1.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
+  --phase-budget=65000000 --progress-phases=1048576 --timing \
+  --serial-match=plain --serial-after='Select from Menu' --serial-input=1 \
+  --serial-after='[Y,N]?' --serial-input=$'n\r' --serial-until='A:\>'
+```
+
 ## Kernel startup in high conventional memory
 
 FreeDOS 1.4 reports progress through BIOS teletype calls as it starts
