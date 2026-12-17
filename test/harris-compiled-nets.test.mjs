@@ -635,7 +635,8 @@ test('reverse evaluator scheduling preserves part order, deduplicates and recove
     }
 });
 
-test('packed memory output drives zero as data and releases every pin on deselection', () => {
+for (const exclusiveDataDrivers of [false, true]) test(
+    `packed memory drives and releases physical data pins (exclusive=${exclusiveDataDrivers})`, () => {
     const memory = new DigitalBusMemoryAdapter({
         enabled: true, id: 'rom', kind: '28c256', model: getDevice('28c256'),
         contents: Uint8Array.of(0, 0xa6), readOnly: true, writeJournal: true
@@ -651,12 +652,12 @@ test('packed memory output drives zero as data and releases every pin on deselec
         ...binding,
         vectorDriver(pins) {
             const drive = binding.vectorDriver(pins);
-            return (byte, highImpedance = 0) => {
-                outputs.push([byte, highImpedance]);
-                drive(byte, highImpedance);
+            return (byte, highImpedance = 0, unknown = 0, changed = 0xff) => {
+                outputs.push([byte, highImpedance, changed]);
+                drive(byte, highImpedance, unknown, changed);
             };
         }
-    });
+    }, false, exclusiveDataDrivers);
     const readData = binding.vectorReader(memory.part().outputs);
     const drive = values => {
         net.drive('source', values);
@@ -667,13 +668,17 @@ test('packed memory output drives zero as data and releases every pin on deselec
     ])));
     drive({ceb: 0, oeb: 0});
     assert.equal(readData(), 0);
-    assert.deepEqual(outputs.at(-1), [0, 0]);
+    assert.deepEqual(outputs.at(-1), [0, 0, 0xff]);
     drive({a0: 1});
     assert.equal(readData(), 0xa6);
-    assert.deepEqual(outputs.at(-1), [0xa6, 0]);
+    assert.deepEqual(outputs.at(-1), [0xa6, 0, exclusiveDataDrivers ? 0xa6 : 0xff]);
     drive({ceb: 1});
-    assert.deepEqual(outputs.at(-1), [0, 0xff]);
+    assert.deepEqual(outputs.at(-1), [0, 0xff, 0xff]);
     assert.throws(readData, {code: 'FLOATING'});
+
+    drive({ceb: 0});
+    assert.equal(readData(), 0xa6);
+    assert.deepEqual(outputs.at(-1), [0xa6, 0, 0xff]);
 });
 
 test('masked memory settlement preserves a staged write when a later bank faults', () => {

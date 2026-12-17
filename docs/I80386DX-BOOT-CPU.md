@@ -1052,6 +1052,11 @@ back to an input still schedules the decoder through the shared net.
 Checkpoint replay recomputes the decoder once from the restored wires
 and then continues with input-only scheduling.
 
+The compiled board updates only changed bits of a byte while a memory
+bank keeps driving its data bus. Initial output, release, and drive
+after release still address all eight lanes. Other devices can drive
+the shared nets independently and the solver still resolves contention.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

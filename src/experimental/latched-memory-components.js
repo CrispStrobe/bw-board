@@ -124,7 +124,7 @@ export class DigitalBusMemoryAdapter {
         this.state = model.init(this.device); this.writes = 0;
     }
     part() { return {id: this.id, pins: [...this.model.terminals], outputs: bitPins('d', 8)}; }
-    scheduledBinding(binding, watchBanks = true) {
+    scheduledBinding(binding, watchBanks = true, exclusiveDataDrivers = false) {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
         const controlPins = [...MEMORY_CONTROL_PINS, this.select];
         const controls = watchBanks ? binding.watch(controlPins) : null;
@@ -145,6 +145,7 @@ export class DigitalBusMemoryAdapter {
         const driveData = drivePins && (byte => {
             if (!watchBanks && byte === drivenByte) return;
             if (byte < 0) drivePins(0, 0xff);
+            else if (exclusiveDataDrivers && drivenByte >= 0) drivePins(byte, 0, 0, byte ^ drivenByte);
             else drivePins(byte);
             drivenByte = byte;
         });
@@ -251,9 +252,9 @@ export function createScheduledBusMemorySettlement(circuit, memories) {
 
 // Clocked board memories share address and control nets. A changed-net mask
 // preflights just the affected banks while keeping all writes transactional.
-export function createMaskedBusMemorySettlement(circuit, memories) {
+export function createMaskedBusMemorySettlement(circuit, memories, {exclusiveDataDrivers = false} = {}) {
     if (memories.length > 32) return createScheduledBusMemorySettlement(circuit, memories);
-    const bindings = memories.map(bank => bank.scheduledBinding(circuit.bind(bank.id), false));
+    const bindings = memories.map(bank => bank.scheduledBinding(circuit.bind(bank.id), false, exclusiveDataDrivers));
     // Banks can share an address sample only if their ordered physical
     // address nets match. Keep each bank's checked reader for diagnostics.
     const addressGroups = new Map();

@@ -886,7 +886,9 @@ export function createI80386DXMemoryBoard({
         };
     }
     const chips = [...memories.values()];
-    const settleMemory = compiled ? createMaskedBusMemorySettlement(circuit, chips) :
+    // The board uses each bank's data drivers only through settlement after
+    // startup or checkpoint replay. Other parts still drive the shared nets.
+    const settleMemory = compiled ? createMaskedBusMemorySettlement(circuit, chips, {exclusiveDataDrivers: true}) :
         () => settleBusMemories(circuit, chips);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
     // The board drives each vector before opening another phase on that bus.
