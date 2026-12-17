@@ -518,3 +518,46 @@ test('raw floppy CLI matches a Unicode prompt written by BIOS string output', co
     const output = Buffer.from(report.serial, 'latin1').toString('utf8');
     assert.match(output, /é\x1b\[0;97;42m←\x1b8⌂/);
 });
+
+test('raw floppy CLI saves a serial boundary and resumes the same wired state', context => {
+    const directory = mkdtempSync(join(tmpdir(), 'wired-386dx-checkpoint-'));
+    context.after(() => rmSync(directory, {force: true, recursive: true}));
+    const path = join(directory, 'boot.img');
+    const checkpoint = join(directory, 'boot.chk');
+    const raw = Buffer.alloc(imageSize(GEOMETRIES['360k']));
+    raw.set(createI80386DXFloppyBootImage().floppyImage);
+    raw.set(assembleRaw(`
+        mov ax,0e3eh
+        int 10h
+        mov al,0b7h
+        out 80h,al
+        hlt
+    `, 0x7c00));
+    writeFileSync(path, raw);
+    const run = (...args) => spawnSync(process.execPath, [
+        cli, '--experimental', '--pga', '--compiled', `--floppy-image=${path}`, ...args
+    ], {encoding: 'utf8'});
+    const saved = run('--serial-until=>', `--save-checkpoint=${checkpoint}`);
+    assert.ifError(saved.error);
+    assert.equal(saved.status, 0, saved.stderr);
+    const boundary = JSON.parse(saved.stdout);
+    assert.equal(boundary.outcome, 'serial-marker');
+    assert.equal(boundary.serial, '>');
+    assert.ok(boundary.checkpointPhase >= boundary.phases);
+    const resume = run(`--resume-checkpoint=${checkpoint}`, '--timing');
+    assert.ifError(resume.error);
+    assert.equal(resume.status, 0, resume.stderr);
+    const result = JSON.parse(resume.stdout);
+    assert.equal(result.resumedFromPhase, boundary.checkpointPhase);
+    assert.equal(result.outcome, 'guest-halt');
+    assert.equal(result.postByte, 0xb7);
+    assert.equal(result.serial, '');
+    assert.equal(result.timing.phasesExecuted, result.phases - result.resumedFromPhase);
+
+    const terminal = run(`--resume-checkpoint=${checkpoint}`, '--terminal', '--phase-budget=1024');
+    assert.ifError(terminal.error);
+    assert.equal(terminal.status, 0, terminal.stderr);
+    assert.equal(terminal.stdout, '>');
+    assert.equal(JSON.parse(terminal.stderr).resumedFromPhase, boundary.checkpointPhase);
+    assert.deepEqual(readFileSync(path), raw);
+});

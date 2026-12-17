@@ -862,6 +862,83 @@ copy after a successful guest halt or serial stop, once the floppy
 transfer has finished. The output path must be new. A phase-budget
 stop or a fault leaves no saved image.
 
+### Save and resume a wired boot
+
+At a serial marker or phase-budget stop, `--save-checkpoint=state.chk`
+saves a new file at the following resumable instruction boundary. The
+wired DMA master and FDC must have released the bus and finished the
+transfer. The report's `checkpointPhase` records the exact saved phase,
+including any extra phases needed to reach that boundary. The original
+floppy stays read-only unless you explicitly request a writable copy.
+Checkpoint files are local Node/V8 data. Use a checkpoint you produced
+with this runner and keep the original disk image, RAM size, board
+package, net backend and write-protection settings for restore.
+
+The following run boots the official FreeDOS 1.4 1.44 MB floppy, picks
+English, declines installation and looks for the command prompt.
+Allow time for hundreds of millions of physical phases.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
+  --phase-budget=380000000 --progress-phases=4194304 --timing \
+  --serial-match=plain --serial-after='Select from Menu' --serial-input=1 \
+  --serial-after='[Y,N]?' --serial-input=$'n\r' --serial-until='A:\>' \
+  --save-checkpoint=/path/to/wired-dos.chk
+```
+
+If the run exhausts its phase budget, inspect `outcome` and resume the
+same checkpoint with an additional budget. Use a fresh output filename
+when saving a later checkpoint. Once the prompt has been reached,
+resume it and attach the terminal to the wired COM1 UART.
+
+```sh
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
+  --resume-checkpoint=/path/to/wired-dos.chk --terminal
+```
+
+The terminal sends Enter as carriage return, replays the captured COM1
+screen and streams new guest bytes on stdout. End input to close the
+terminal. For automated command tests, pair `--serial-input=$'ver\r'`
+with `--serial-until='A:\>'` instead. Watch `resumedFromPhase` to
+confirm the process loaded the saved board before running new phases.
+
+### Try the native wired kernel
+
+Build the freestanding kernel with a Wasm-capable Clang and LLD.
+
+```sh
+mkdir -p /path/to/kernel-build
+CLANG=/path/to/wasm32-clang node scripts/build-wired-net-kernel.mjs /path/to/kernel-build
+HARRIS_NET_WASM=/path/to/kernel-build/wired-net-kernel.wasm node --test \
+  test/i80386dx-native-bus.test.mjs test/i80386dx-native-memory-region.test.mjs \
+  test/i80386dx-native-uart.test.mjs test/i80386dx-native-pit.test.mjs
+```
+
+On the populated floppy board, `--native-bus=kernel.wasm` selects
+the CPU and DMA bus sequencers, `--native-uart=kernel.wasm` selects
+COM1 and `--native-pit=kernel.wasm` selects the wired 8254 counter 0.
+These optional engines share the board's checkpoint format with
+their JavaScript equivalents. The populated floppy board resolves
+the complete circuit on the JavaScript phase scheduler.
+
+For independent transfers, `board.createNativeMemoryRegion(wasmBytes)`
+admits a fresh signal-pin board with ROM, SRAM, COM1 and the wired
+8254 timer. COM1 and the timer are optional. After `resetMemoryBus()`,
+use `submitMemory(transfer)` and `runMemory(phases, {holdReady})`
+to drive the physical pins through a wait. `runIdle(phases)` advances
+the clock while the host has no transfer to submit.
+
+`runMemoryBatch(transfers)` accepts up to 1,024 independent requests
+and returns their receipts in order. It yields at a COM1 output byte
+or an edge on the PIT probe. If the result includes `pendingTransfer`,
+finish that transfer with `runMemory()` before submitting the
+remaining requests. Otherwise resume with the requests after the
+last receipt. The region uses the actual net map, including edited
+wires. CPU instruction execution and PIC, 8237 and floppy timing
+remain with the populated board scheduler.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

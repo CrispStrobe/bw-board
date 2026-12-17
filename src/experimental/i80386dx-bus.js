@@ -46,6 +46,10 @@ export function decodeI80386DXInterruptAcknowledge(read) {
     return address === 1 ? 1 : 2;
 }
 
+export function describeI80386DXBus(id, hold) {
+    return {id, pins: [...INPUTS, ...(hold ? ['hold'] : []), ...OUTPUTS], outputs: [...OUTPUTS]};
+}
+
 /** Non-pipelined 32/16-bit bus phase model. See docs/I80386DX-BUS.md. */
 export class I80386DXBus {
     #state = 'reset-required';
@@ -64,12 +68,31 @@ export class I80386DXBus {
     }
 
     part(id = 'cpu') {
-        const inputs = this.#holdEnabled ? [...INPUTS, 'hold'] : INPUTS;
-        return {id, pins: [...inputs, ...OUTPUTS], outputs: [...OUTPUTS]};
+        return describeI80386DXBus(id, this.#holdEnabled);
     }
 
     get canSubmit() {
         return this.#state === 'idle' && this.#phase === 1 && !this.#open;
+    }
+
+    saveState() {
+        if (this.#open) throw new CircuitFault('CHECKPOINT_BUSY', 'finish the open bus phase');
+        return structuredClone({
+            state: this.#state, phase: this.#phase, cycle: this.#cycle,
+            writeHold: this.#writeHold, interruptBeat: this.#interruptBeat,
+            interruptGap: this.#interruptGap, locked: this.#locked
+        });
+    }
+
+    restoreState(state) {
+        this.#state = state.state;
+        this.#phase = state.phase;
+        this.#open = false;
+        this.#cycle = state.cycle;
+        this.#writeHold = state.writeHold;
+        this.#interruptBeat = state.interruptBeat;
+        this.#interruptGap = state.interruptGap;
+        this.#locked = state.locked;
     }
 
     get locked() { return this.#locked; }

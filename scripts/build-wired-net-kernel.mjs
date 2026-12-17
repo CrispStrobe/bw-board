@@ -16,7 +16,8 @@ if(process.env.NATIVE_STAGE_PROFILE_NAMING!==undefined&&process.env.NATIVE_STAGE
 const stageAttribution=process.env.NATIVE_STAGE_ATTRIBUTION==='1';
 const stageProfileNames=process.env.NATIVE_STAGE_PROFILE_NAMING==='1';
 const sourceNames=['src/experimental/wired-kernel/net-resolver.c','src/experimental/wired-kernel/memory-banks.c','src/experimental/wired-kernel/memory-circuit.c','src/experimental/wired-kernel/phase-components.c','src/experimental/wired-kernel/phase-circuit.c','src/experimental/wired-kernel/phase-schedule.c','src/experimental/wired-kernel/incremental-nets.c','src/experimental/wired-kernel/bus-sequencer.c'];
-sourceNames.push('src/experimental/wired-kernel/bus-circuit.c');
+sourceNames.push('src/experimental/wired-kernel/bus-circuit.c', 'src/experimental/wired-kernel/i80386dx-bus.c', 'src/experimental/wired-kernel/i80386dx-memory-region.c',
+    'src/experimental/wired-kernel/i80386dx-uart.c', 'src/experimental/wired-kernel/i80386dx-pit.c');
 const sources=sourceNames.map(p=>fileURLToPath(new URL('../'+p,import.meta.url)));
 const args=['--target=wasm32','-O3','-nostdlib','-fno-builtin','-Werror','-Wall','-Wextra',
     ...(stageAttribution?['-DNATIVE_STAGE_ATTRIBUTION=1']:[]),
@@ -40,6 +41,13 @@ const args=['--target=wasm32','-O3','-nostdlib','-fno-builtin','-Werror','-Wall'
     '-Wl,--export=memory_pass_counters_version','-Wl,--export=memory_pass_counters_ptr','-Wl,--export=reset_memory_pass_counters',
     '-Wl,--export=write_owned_driver','-Wl,--export=write_owned_driver_tagged',
     ...['bus_circuit_version','begin_bus_memory_clock','end_bus_memory_clock','run_bus_memory_until_completion'].map(n=>`-Wl,--export=${n}`),
+    ...['version','state_ptr','state_bytes','rows_ptr','drives_ptr','receipt_ptr','initialize',
+        'fault','available','locked','unlock','submit','begin_inputs','begin','end_inputs',
+        'phase_open','second_beat','end','run'].map(name=>`-Wl,--export=dx_bus_${name}`),
+    ...['version','result_ptr','initialize','reset','submit','run','commands_ptr',
+        'receipts_ptr','batch_ptr','run_batch','idle'].map(name=>`-Wl,--export=dx_region_${name}`),
+    ...['version','state_ptr','reset','rx','read','write'].map(name=>`-Wl,--export=dx_uart_${name}`),
+    ...['version','state_ptr','reset','gate','tick','read','write'].map(name=>`-Wl,--export=dx_pit_${name}`),
     '-Wl,--export-memory',...sources,'-o',output];
 const version=execFileSync(clang,['--version'],{encoding:'utf8'}).trim();
 execFileSync(clang,args,{stdio:'inherit'});

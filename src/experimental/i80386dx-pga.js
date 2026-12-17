@@ -83,6 +83,15 @@ export class I80386DXPGA {
         };
     }
 
+    get canCheckpoint() { return this.#cpu.canCheckpoint; }
+
+    saveState() { return this.#cpu.saveState(); }
+
+    restoreState(state) {
+        this.#cpu.restoreState(state);
+        this.#packageInputsValid = false;
+    }
+
     get nmiPending() { return this.#cpu.nmiPending; }
 
     get haltedWithoutWake() { return this.#cpu.haltedWithoutWake; }

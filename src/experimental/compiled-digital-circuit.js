@@ -251,6 +251,29 @@ export class CompiledDigitalCircuit {
                 this.#publish();
                 return delta;
             }
+            // A single word evaluator has distinct output drivers. It can
+            // validate and apply directly without staging a second batch.
+            if(this.#pendingEvaluators.length===1) {
+                const index=this.#pendingEvaluators[0];
+                const {evaluate,outputDrivers,outputLimit}=this.#evaluators[index];
+                if(outputDrivers) {
+                    this.#pendingEvaluators.length=0;
+                    this.#scheduled[index]=0;
+                    const word=evaluate();
+                    if(!Number.isInteger(word)||word<0||word>=outputLimit)
+                        throw new RangeError('invalid compiled output word');
+                    let changed=false;
+                    for(let i=0;i<outputDrivers.length;i++) {
+                        const driver=outputDrivers[i],value=(word>>>i)&1;
+                        if(this.#drivers[driver]===value)continue;
+                        this.#apply(driver,value);
+                        changed=true;
+                    }
+                    if(changed)continue;
+                    this.#publish();
+                    return delta;
+                }
+            }
             const staged=[],before=new Map(),scheduled=this.#pendingEvaluators;
             this.#pendingEvaluators=[];
             // Resolving changed nets already deduplicates their evaluators.
@@ -388,10 +411,24 @@ export class CompiledDigitalCircuit {
                     const info=lookup(pin);if(info.driver===undefined)throw new Error(`not an output ${info.key}`);return info.driver;
                 });
                 const max=2**pins.length-1;
-                return (value,zMask=0,xMask=0)=>{
-                    for(const v of [value,zMask,xMask])if(!Number.isInteger(v)||v<0||v>max)throw new RangeError('compiled vector value/mask');
+                return (value,zMask=0,xMask=0,changedMask=max)=>{
+                    if(!Number.isInteger(value)||value<0||value>max||
+                        !Number.isInteger(zMask)||zMask<0||zMask>max||
+                        !Number.isInteger(xMask)||xMask<0||xMask>max||
+                        !Number.isInteger(changedMask)||changedMask<0||changedMask>max)
+                        throw new RangeError('compiled vector value/mask');
                     if(zMask&xMask)throw new RangeError('overlapping X/Z masks');
-                    for(let i=0;i<drivers.length;i++)this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
+                    if(changedMask===max) {
+                        for(let i=0;i<drivers.length;i++)
+                            this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
+                        return;
+                    }
+                    // A caller which owns this group's drivers can update a
+                    // subset without scanning the held lanes.
+                    for(let mask=changedMask;mask;mask&=mask-1) {
+                        const i=31-Math.clz32(mask&-mask);
+                        this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
+                    }
                 };
             },
             vectorReader:pins=>vectorReader(pins,false),

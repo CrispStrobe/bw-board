@@ -162,6 +162,21 @@ export class Wired386DX8237 {
         return !wasTerminal && !endOfProcess && this.core.channels[this.channel].mode !== 1;
     }
 
+    saveStream() {
+        return structuredClone({
+            peripheral: this.#peripheral, requestEnabled: this.#requestEnabled,
+            moved: this.#moved, terminalCounts: this.#terminalCounts, externalEnds: this.#externalEnds
+        });
+    }
+
+    restoreStream(state) {
+        this.#peripheral = state.peripheral;
+        this.#requestEnabled = state.requestEnabled;
+        this.#moved = state.moved;
+        this.#terminalCounts = state.terminalCounts;
+        this.#externalEnds = state.externalEnds;
+    }
+
     output() {
         const device = this.#peripheral;
         if (device && !device.intoMemory) return device.data.slice(0, device.offset);

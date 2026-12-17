@@ -2,6 +2,7 @@ import {CircuitFault} from './digital-circuit.js';
 import {TEXT_COLUMNS, TEXT_ROWS} from './i80386dx-video-rom.js';
 import {ExperimentalI80386, SEG_CS, SEG_DS, SEG_ES, SEG_SS} from './i80386.js';
 import {I80386DXBus} from './i80386dx-bus.js';
+import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 
 // Keep leading-zero opcode pairs distinct from one-byte opcodes.
 const ZERO_OPCODE_TAG = 0x10000;
@@ -1126,13 +1127,14 @@ export class I80386DXBootCPU {
     #softwareInterruptCount = 0;
     #lastVector = null;
 
-    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false} = {}) {
+    constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, nativeBusModule} = {}) {
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
         this.#floppyBIOS = floppyBIOS;
         this.#hasNMI = nmi;
         this.#holdEnabled = hold;
-        this.#bus = new I80386DXBus({enabled, hold});
+        this.#bus = nativeBusModule === undefined ? new I80386DXBus({enabled, hold}) :
+            new NativeI80386DXBus({enabled, hold, module: nativeBusModule});
         const reject = () => {
             throw new CircuitFault('UNSUPPORTED_CPU_ACCESS', 'boot subset does not support this I/O operation');
         };
@@ -1178,6 +1180,39 @@ export class I80386DXBootCPU {
         if (this.#interrupts) part.pins.push('intr');
         if (this.#hasNMI) part.pins.push('nmi');
         return part;
+    }
+
+    get canCheckpoint() {
+        return this.#bus.canSubmit && this.#atInstructionBoundary();
+    }
+
+    saveState() {
+        if (!this.canCheckpoint) throw new CircuitFault('CHECKPOINT_BUSY', 'finish the CPU instruction');
+        const cpu = this.#cpu;
+        return structuredClone({
+            instruction: cpu._snapshotInstruction(), cycles: cpu.cycles,
+            cr0: cpu.cr0, cr2: cpu.cr2, cr3: cpu.cr3, cr4: cpu.cr4,
+            gdtr: cpu.gdtr, idtr: cpu.idtr, shutdown: cpu.shutdown,
+            bus: this.#bus.saveState(), status: this.#status,
+            nmiLevel: this.#nmiLevel, nmiPending: this.#nmiPending,
+            interruptCount: this.#interruptCount, softwareInterruptCount: this.#softwareInterruptCount,
+            lastVector: this.#lastVector
+        });
+    }
+
+    restoreState(state) {
+        const {instruction, cycles, cr0, cr2, cr3, cr4, gdtr, idtr, shutdown} = state;
+        this.#cpu._restoreInstruction(instruction);
+        Object.assign(this.#cpu, {cycles, cr0, cr2, cr3, cr4, gdtr, idtr, shutdown});
+        this.#cpu.invalidateTranslationCache();
+        this.#bus.restoreState(state.bus);
+        this.#status = state.status;
+        this.#nmiLevel = state.nmiLevel;
+        this.#nmiPending = state.nmiPending;
+        this.#interruptCount = state.interruptCount;
+        this.#softwareInterruptCount = state.softwareInterruptCount;
+        this.#lastVector = state.lastVector;
+        this.#publish();
     }
 
     get nmiPending() { return this.#nmiPending || this.#frame?.nmi === true; }

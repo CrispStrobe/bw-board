@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {constants, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {stdin, stdout} from 'node:process';
+import {deserialize, serialize} from 'node:v8';
+import {setImmediate as yieldPhaseBatch} from 'node:timers/promises';
+import {once} from 'node:events';
 import {CircuitFault} from '../src/experimental/digital-circuit.js';
 import {
     createI80386DX8237ROM, createI80386DX8237WordROM, createI80386DX8237WordWrapROM, createI80386DXFloppyDemoImage, createI80386DXFloppyROM,
@@ -86,6 +89,17 @@ if (!process.argv.includes('--experimental')) {
     const imagePath = imageOptions[0]?.slice('--floppy-image='.length);
     const saveOptions = process.argv.filter(arg => arg === '--save-floppy' || arg.startsWith('--save-floppy='));
     const saveFloppy = saveOptions[0]?.slice('--save-floppy='.length);
+    const checkpointOutput = process.argv.filter(arg => arg === '--save-checkpoint' || arg.startsWith('--save-checkpoint='));
+    const checkpointInput = process.argv.filter(arg => arg === '--resume-checkpoint' || arg.startsWith('--resume-checkpoint='));
+    const saveCheckpoint = checkpointOutput[0]?.slice('--save-checkpoint='.length);
+    const resumeCheckpoint = checkpointInput[0]?.slice('--resume-checkpoint='.length);
+    const nativeBusOptions = process.argv.filter(arg => arg === '--native-bus' || arg.startsWith('--native-bus='));
+    const nativeBusPath = nativeBusOptions[0]?.slice('--native-bus='.length);
+    const nativeUARTOptions = process.argv.filter(arg => arg === '--native-uart' || arg.startsWith('--native-uart='));
+    const nativeUARTPath = nativeUARTOptions[0]?.slice('--native-uart='.length);
+    const nativePITOptions = process.argv.filter(arg => arg === '--native-pit' || arg.startsWith('--native-pit='));
+    const nativePITPath = nativePITOptions[0]?.slice('--native-pit='.length);
+    const terminal = process.argv.includes('--terminal');
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
     const timing = process.argv.includes('--timing');
@@ -116,6 +130,23 @@ if (!process.argv.includes('--experimental')) {
         process.exitCode = 1;
     } else if (saveOptions.length && (!imagePath || saveOptions.length > 1 || !saveFloppy)) {
         console.error('Use one --save-floppy=path with --floppy-image.');
+        process.exitCode = 1;
+    } else if ((checkpointInput.length || checkpointOutput.length) &&
+        (!imagePath || checkpointInput.length > 1 || checkpointOutput.length > 1 ||
+            (checkpointInput.length && !resumeCheckpoint) || (checkpointOutput.length && !saveCheckpoint))) {
+        console.error('Use --save-checkpoint=path or --resume-checkpoint=path with --floppy-image.');
+        process.exitCode = 1;
+    } else if (nativeBusOptions.length && (!imagePath || nativeBusOptions.length > 1 || !nativeBusPath)) {
+        console.error('Use --native-bus=kernel.wasm with --floppy-image.');
+        process.exitCode = 1;
+    } else if (nativeUARTOptions.length && (!imagePath || nativeUARTOptions.length > 1 || !nativeUARTPath)) {
+        console.error('Use --native-uart=kernel.wasm with --floppy-image.');
+        process.exitCode = 1;
+    } else if (nativePITOptions.length && (!imagePath || nativePITOptions.length > 1 || !nativePITPath)) {
+        console.error('Use --native-pit=kernel.wasm with --floppy-image.');
+        process.exitCode = 1;
+    } else if (terminal && (!imagePath || serialOptions.length || markerOptions.length || untilOptions.length)) {
+        console.error('Use --terminal with --floppy-image for live input. Use scripted serial options in a separate run.');
         process.exitCode = 1;
     } else if (budgetOptions.length && (!imagePath || budgetOptions.length > 1 ||
             !Number.isSafeInteger(phaseBudget) || phaseBudget < 1 || phaseBudget >= Number.MAX_SAFE_INTEGER)) {
@@ -156,7 +187,10 @@ if (!process.argv.includes('--experimental')) {
     else if (floppyStage2 || floppyInt13 || floppyTrack || floppySeek) {
         runFloppyStage2(netBackend, cpuPackage, floppyInt13 || floppyTrack || floppySeek, floppyTrack, floppySeek);
     }
-    else if (imagePath) runFloppyImage(netBackend, cpuPackage, imagePath, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases});
+    else if (imagePath) await runFloppyImage(netBackend, cpuPackage, imagePath, {
+        phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases,
+        saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, terminal, terminalBudget: budgetOptions.length ? phaseBudget : Infinity
+    });
     else if (floppyWrite || floppyBIOSWrite) runFloppyWrite(netBackend, cpuPackage, floppyBIOSWrite);
     else if (floppyBoot) runFloppyBoot(netBackend, cpuPackage);
     else if (floppy) runFloppy(netBackend, cpuPackage);
@@ -167,7 +201,48 @@ if (!process.argv.includes('--experimental')) {
     else runPOST(netBackend, cpuPackage, hold);
 }
 
-function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases}) {
+async function runFloppyTerminal(board, initial, budget, replay, capture) {
+    const queue = [];
+    const transcript = [];
+    let closed = stdin.readableEnded;
+    let previousCR = false;
+    const onData = chunk => {
+        for (const byte of chunk) {
+            if (byte !== 10 || !previousCR) queue.push(byte === 10 ? 13 : byte);
+            previousCR = byte === 13;
+        }
+    };
+    const onEnd = () => { closed = true; };
+    stdin.on('data', onData);
+    stdin.on('end', onEnd);
+    stdin.resume();
+    let result = initial;
+    try {
+        if (replay && !stdout.write(Buffer.from(replay, 'latin1'))) await once(stdout, 'drain');
+        while ((!closed || queue.length) && result.phases - initial.phases < budget) {
+            while (queue.length && board.serialIn(queue[0], {waitForRoom: true})) queue.shift();
+            const before = result.phases;
+            result = board.runPhases(Math.min(1024, budget - (before - initial.phases)));
+            const output = Buffer.from(board.drainSerial());
+            if (output.length) {
+                if (capture) transcript.push(output);
+                if (!stdout.write(output)) await once(stdout, 'drain');
+            }
+            if (result.phases === before) break;
+            await yieldPhaseBatch();
+        }
+    } finally {
+        stdin.off('data', onData);
+        stdin.off('end', onEnd);
+        stdin.pause();
+    }
+    return {result, serial: Buffer.concat(transcript).toString('latin1')};
+}
+
+async function runFloppyImage(netBackend, cpuPackage, path, {
+    phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases,
+    saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, terminal, terminalBudget
+}) {
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -180,13 +255,38 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
         process.exitCode = 1;
         return;
     }
-    const board = createI80386DXMemoryBoard({
-        enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true,
-        pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
-        floppyWritable: saveFloppy !== undefined
-    });
-    board.stepPhase({reset: true});
+    let board, restored;
+    try {
+        if (resumeCheckpoint && statSync(resumeCheckpoint).size > 8 * 1024 * 1024) {
+            throw new RangeError('wired checkpoint exceeds 8 MiB');
+        }
+        restored = resumeCheckpoint ? deserialize(readFileSync(resumeCheckpoint)) : undefined;
+        const modules = new Map();
+        const loadKernel = path => {
+            if (!path) return undefined;
+            if (!modules.has(path)) modules.set(path, new WebAssembly.Module(readFileSync(path)));
+            return modules.get(path);
+        };
+        board = createI80386DXMemoryBoard({
+            enabled: true, netBackend, cpuPackage, sramBytes: ramKiB * 1024, atDMA: true, floppy: true, pit: true,
+            pic: true, interrupts: true, com1: true, floppyBIOS: true, floppyImage, floppyGeometry,
+            floppyWritable: saveFloppy !== undefined, checkpoint: restored,
+            nativeBusModule: loadKernel(nativeBusPath),
+            nativeUARTModule: loadKernel(nativeUARTPath),
+            nativePITModule: loadKernel(nativePITPath)
+        });
+    } catch (error) {
+        console.error(`Could not initialize the wired 386DX board: ${error.message}`);
+        process.exitCode = 1;
+        return;
+    }
+    if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
+    if (phaseBudget > Number.MAX_SAFE_INTEGER - initial.phases) {
+        console.error('The phase budget exceeds the safe counter range after resume.');
+        process.exitCode = 1;
+        return;
+    }
     const startCPU = timing ? process.cpuUsage() : null;
     const started = timing ? performance.now() : 0;
     const measureTiming = state => {
@@ -199,14 +299,18 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
             hostCpuMilliseconds: (cpu.user + cpu.system) / 1000,
             phasesExecuted,
             phasesPerSecond: Math.round(phasesExecuted * 1000 / wallMilliseconds),
-            instructionsPerSecond: Math.round(state.cpu.retired * 1000 / wallMilliseconds)
+            instructionsPerSecond: Math.round((state.cpu.retired - initial.cpu.retired) * 1000 / wallMilliseconds)
         };
     };
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
         const serialControl = serialReplies.length > 0 || serialUntil !== undefined;
-        if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
+        if (terminal) {
+            ({result, serial} = await runFloppyTerminal(
+                board, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
+        }
+        else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
                 input: Buffer.from(input), marker: Buffer.from(after).toString('latin1')
@@ -275,16 +379,21 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
     let outcome = 'phase-budget';
     if (result.fault) outcome = 'fault';
     else if (serialMarkerReached) outcome = 'serial-marker';
+    else if (terminal) outcome = 'terminal-exit';
     else if (result.cpu.status === 'halted' && !(result.cpu.eflags & 0x200)) {
         outcome = result.cpu.csBase === 0xf0000 ? 'boot-rom-halt' : 'guest-halt';
     }
-    const succeeded = outcome === (serialUntil === undefined ? 'guest-halt' : 'serial-marker');
+    const succeeded = outcome === (terminal ? 'terminal-exit' : serialUntil === undefined ? 'guest-halt' : 'serial-marker');
     if (!succeeded) process.exitCode = 1;
     serial += Buffer.from(board.drainSerial()).toString('latin1');
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (serialReplies.length) report.serialInputBytes = serialInputBytes;
     if (serialUntil !== undefined) report.serialMarkerReached = serialMarkerReached;
     if (rates) report.timing = rates;
+    if (nativeBusPath) report.busEngine = 'wasm';
+    if (nativeUARTPath) report.uartEngine = 'wasm';
+    if (nativePITPath) report.pitEngine = 'wasm';
+    if (resumeCheckpoint) report.resumedFromPhase = initial.phases;
     if (succeeded && saveFloppy !== undefined) {
         try {
             if (result.floppy.phase === 'exec') throw new Error('floppy transfer is still in progress');
@@ -302,7 +411,30 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
             process.exitCode = 1;
         }
     }
-    console.log(JSON.stringify(report, null, 2));
+    if (saveCheckpoint && !result.fault) {
+        try {
+            // The serial marker may arrive partway through an instruction.
+            // Save at the next admitted boundary without changing its timing.
+            for (let i = 0; i < 65536 && !board.canCheckpoint(); i++) board.stepPhase();
+            const saved = board.saveCheckpoint();
+            saved.consoleReplay = (restored?.consoleReplay ?? '') + serial;
+            const staging = mkdtempSync(join(dirname(saveCheckpoint), '.wired-checkpoint-'));
+            try {
+                const state = join(staging, 'state');
+                writeFileSync(state, serialize(saved));
+                copyFileSync(state, saveCheckpoint, constants.COPYFILE_EXCL);
+            } finally {
+                rmSync(staging, {recursive: true, force: true});
+            }
+            report.savedCheckpoint = saveCheckpoint;
+            report.checkpointPhase = saved.phases;
+        } catch (error) {
+            console.error(`Could not save the wired checkpoint: ${error.message}`);
+            process.exitCode = 1;
+        }
+    }
+    if (terminal) console.error(JSON.stringify(report, null, 2));
+    else console.log(JSON.stringify(report, null, 2));
 }
 
 function runPOST(netBackend, cpuPackage, hold) {

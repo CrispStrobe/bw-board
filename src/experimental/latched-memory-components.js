@@ -251,16 +251,20 @@ export function settleBusMemories(circuit, memories, maxPasses = 8, bindings = n
 
 function settleResolvedBusMemories(circuit, memories, maxPasses, bindings) {
     for (let pass = 0; pass < maxPasses; pass++) {
-        const previews = memories.map((memory, i) => {
-            if(bindings?.[i].needsUpdate&&!bindings[i].needsUpdate())return null;
+        const previews = new Array(memories.length);
+        for (let i = 0; i < memories.length; i++) {
             const binding = bindings?.[i];
-            return memory.preview(binding ? binding.require : pin => circuit.require(memory.id, pin), binding);
-        });
+            if (binding?.needsUpdate && !binding.needsUpdate()) continue;
+            const memory = memories[i];
+            previews[i] = memory.preview(binding ? binding.require : pin => circuit.require(memory.id, pin), binding);
+        }
+        let changed = false;
         for (let i = 0; i < memories.length; i++) {
             const preview = previews[i];
             if (!preview) continue;
             const binding = bindings?.[i];
             preview.commit();
+            changed ||= preview.changed;
             binding?.didUpdate?.(preview.changed);
             if (preview.output !== undefined) binding.driveData(preview.output);
             else if (preview.drives) {
@@ -269,7 +273,7 @@ function settleResolvedBusMemories(circuit, memories, maxPasses, bindings) {
             }
         }
         circuit.settle();
-        if (!previews.some(p => p?.changed)) return;
+        if (!changed) return;
     }
     throw new CircuitFault('MEMORY_NON_CONVERGENT', `no fixpoint after ${maxPasses} passes`);
 }
