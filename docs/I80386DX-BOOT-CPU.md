@@ -1051,6 +1051,15 @@ a circuit fault, after transferring 155,136 bytes through floppy DMA.
 It spent 290.8 seconds elapsed and 268.4 seconds of host CPU time.
 The installer confirmation and `A:\>` had yet to appear on COM1.
 
+A longer headless run on the subsequent memory-scheduler revision
+used the same read-only floppy and selected English at phase
+20,556,800. The guest began emitting the FreeDOS logo over COM1 by
+phase 90,177,536. At the 150,000,000-phase limit it was still executing
+in FreeCOM at `1118:3850`, with 14,285,735 retired instructions,
+174,080 DMA bytes, and no circuit fault. Neither the installer
+confirmation nor a DOS prompt appeared. The run took 1,238.4
+seconds elapsed and 909.7 seconds of host CPU time.
+
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
