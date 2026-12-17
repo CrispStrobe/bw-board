@@ -12,6 +12,7 @@ const COUNT_WEIGHTS = Uint32Array.of(1, 1 << 10, 1 << 20, 0, 0);
 const encode=v=>v===0?0:v===1?1:v==='X'?2:v==='Z'?3:-1;
 const RESOLVE_PENDING = 1;
 const PUBLISH_PENDING = 2;
+const EVALUATOR_INPUT = 4;
 const keyOf=(part,pin)=>`${part}.${String(pin).toLowerCase()}`;
 
 // Read four resolved pins per iteration. A second bit set in any pin code
@@ -38,7 +39,7 @@ export class CompiledDigitalCircuit {
     #netCounts; #scanNet;
     #levels; #conflicts; #publishedLevels; #publishedConflicts;
     #dirty=[]; #pendingEvaluators=[]; #snapshotDirty=[];
-    #netPending;
+    #netPending; #dirtyEvaluatorInput=0;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #sharedWatchers=new Map(); #watchRevision=0;
     #wordEvaluators=new Map();
@@ -124,7 +125,10 @@ export class CompiledDigitalCircuit {
         this.#netEvaluators=this.#roots.map(()=>[]);
         this.#watchers=new Array(this.#roots.length);
         this.#scheduled=new Uint8Array(this.#evaluators.length);
-        for(let i=0;i<this.#evaluators.length;i++)for(const net of this.#evaluators[i].roots)this.#netEvaluators[net].push(i);
+        for(let i=0;i<this.#evaluators.length;i++)for(const net of this.#evaluators[i].roots) {
+            this.#netEvaluators[net].push(i);
+            this.#netPending[net]|=EVALUATOR_INPUT;
+        }
         this.capabilities=Object.freeze({experimental:true,indexedConnectivity:true,eventScheduling:false,analog:false,compileEvaluators,driveLayouts:this.#driveLayouts});
     }
 
@@ -146,9 +150,11 @@ export class CompiledDigitalCircuit {
             this.#drivers[driver]=value;
             const net=this.#driverNets[driver];
             this.#netCounts[net]+=COUNT_WEIGHTS[value]-COUNT_WEIGHTS[previous];
-            if(!(this.#netPending[net]&RESOLVE_PENDING)) {
-                this.#netPending[net]|=RESOLVE_PENDING;
+            const pending=this.#netPending[net];
+            if(!(pending&RESOLVE_PENDING)) {
+                this.#netPending[net]=pending|RESOLVE_PENDING;
                 this.#dirty.push(net);
+                this.#dirtyEvaluatorInput|=pending&EVALUATOR_INPUT;
             }
         }
     }
@@ -204,22 +210,26 @@ export class CompiledDigitalCircuit {
     }
     drive(part,values) {this.#drive(part,this.#bindings.get(part),values);}
 
+    #resolveCode(n) {
+        let low, high, unknown;
+        if(this.#scanNet?.[n]) {
+            // Very wide nets use a scan because a packed counter can overflow.
+            let mask=0;
+            const end=this.#netDriverOffsets[n+1];
+            for(let i=this.#netDriverOffsets[n];i<end;i++)mask|=1<<this.#drivers[this.#netDriverIds[i]];
+            low=mask&1;high=mask&2;unknown=mask&4;
+        } else {
+            // Count driven low, high and unknown levels separately.
+            // High-impedance and undriven pins contribute zero.
+            const counts=this.#netCounts[n];
+            low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
+        }
+        if(low&&high)return 6; // X plus a contention bit
+        return unknown?2:low?0:high?1:3;
+    }
     #resolveDirty() {
         for(const n of this.#dirty) {
-            let low, high, unknown;
-            if(this.#scanNet?.[n]) {
-                // Very wide nets use a scan because a packed counter can overflow.
-                let mask=0;
-                const end=this.#netDriverOffsets[n+1];
-                for(let i=this.#netDriverOffsets[n];i<end;i++)mask|=1<<this.#drivers[this.#netDriverIds[i]];
-                low=mask&1;high=mask&2;unknown=mask&4;
-            } else {
-                // Count driven low, high and unknown levels separately.
-                // High-impedance and undriven pins contribute zero.
-                const counts=this.#netCounts[n];
-                low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
-            }
-            const conflict=Number(Boolean(low&&high)),value=conflict||unknown?2:low?0:high?1:3;
+            const code=this.#resolveCode(n),value=code&3,conflict=code>>>2;
             if(this.#levels[n]!==value) {
                 for(const evaluator of this.#netEvaluators[n]) {
                     if(this.#scheduled[evaluator])continue;
@@ -229,9 +239,10 @@ export class CompiledDigitalCircuit {
             }
             this.#levels[n]=value;this.#conflicts[n]=conflict;
             if(!(this.#netPending[n]&PUBLISH_PENDING))this.#snapshotDirty.push(n);
-            this.#netPending[n]=PUBLISH_PENDING;
+            this.#netPending[n]=(this.#netPending[n]&EVALUATOR_INPUT)|PUBLISH_PENDING;
         }
         this.#dirty.length=0;
+        this.#dirtyEvaluatorInput=0;
     }
     #state(n,published) {
         const levels=published?this.#publishedLevels:this.#levels,conflicts=published?this.#publishedConflicts:this.#conflicts;
@@ -249,28 +260,50 @@ export class CompiledDigitalCircuit {
     get snapshot(){return new Map(this.#roots.map((root,n)=>[root,this.#state(n,true)]));}
     get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#drivers[d]!==UNDRIVEN?[[name,decode[this.#drivers[d]]]]:[]));}
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
-    #publish() {
-        const revision=++this.#watchRevision;
-        for(const n of this.#snapshotDirty) {
-            const watchers=this.#watchers[n];
-            if(watchers&&(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n]))
-                for(const watcher of watchers) {
-                    if(watcher.group)watcher.group.changed|=watcher.mask;
-                    else watcher.revision=revision;
-                }
-            this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
-            this.#netPending[n]&=~PUBLISH_PENDING;
-        }
+    #publishNet(n,level,conflict,revision) {
+        const watchers=this.#watchers[n];
+        if(watchers&&(this.#publishedLevels[n]!==level||this.#publishedConflicts[n]!==conflict))
+            for(const watcher of watchers) {
+                if(watcher.group)watcher.group.changed|=watcher.mask;
+                else watcher.revision=revision;
+            }
+        this.#publishedLevels[n]=level;this.#publishedConflicts[n]=conflict;
+        this.#netPending[n]&=~PUBLISH_PENDING;
+    }
+    #commitDrivers() {
         if(this.#publishEpoch===0xffffffff) {
             this.#driverEpoch.fill(0);
             this.#publishEpoch=1;
         } else this.#publishEpoch++;
+    }
+    #publish() {
+        const revision=++this.#watchRevision;
+        for(const n of this.#snapshotDirty)
+            this.#publishNet(n,this.#levels[n],this.#conflicts[n],revision);
+        this.#commitDrivers();
         this.#snapshotDirty.length=0;
+    }
+    #settlePassive() {
+        // With no evaluator to run, the current driver levels are already
+        // final. Resolve and publish each changed wire in the same pass.
+        const revision=++this.#watchRevision;
+        for(const n of this.#dirty) {
+            const code=this.#resolveCode(n),value=code&3,conflict=code>>>2;
+            this.#levels[n]=value;this.#conflicts[n]=conflict;
+            this.#netPending[n]=0;
+            this.#publishNet(n,value,conflict,revision);
+        }
+        this.#dirty.length=0;
+        this.#commitDrivers();
     }
     settle() {
         if(this.resolve!==CompiledDigitalCircuit.prototype.resolve)throw new CircuitFault('UNSUPPORTED_COMPILED_OVERRIDE','select reference backend for custom resolution');
         if(!this.#dirty.length&&!this.#pendingEvaluators.length&&!this.#snapshotDirty.length)return 0;
         for(let delta=0;delta<this.maxDeltas;delta++) {
+            if(!this.#dirtyEvaluatorInput&&!this.#pendingEvaluators.length&&!this.#snapshotDirty.length) {
+                this.#settlePassive();
+                return delta;
+            }
             this.#resolveDirty();
             // Some drives change only wires sampled by the board. Publish
             // those without allocating an evaluator batch.

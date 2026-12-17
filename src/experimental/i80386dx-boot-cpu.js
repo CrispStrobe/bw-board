@@ -1245,7 +1245,7 @@ export class I80386DXBootCPU {
             ...(this.#hasNMI ? {nmiPending: this.nmiPending} : {})};
     }
 
-    beginPhase(read, packed = false) {
+    beginPhase(read, packed = false, vector) {
         try {
             const reset = read('reset') === 1;
             if (reset) this.#reset();
@@ -1263,7 +1263,7 @@ export class I80386DXBootCPU {
                 if (this.#frame?.transfers?.length) this.#bus.submit(this.#frame.transfers[0]);
                 else if (!this.#frame && this.#status === 'running') this.#bus.submit(this.#nextTransfer());
             }
-            return this.#bus.beginPhase(read, packed);
+            return this.#bus.beginPhase(read, packed, vector);
         } catch (error) {
             this.#status = 'faulted';
             throw error;

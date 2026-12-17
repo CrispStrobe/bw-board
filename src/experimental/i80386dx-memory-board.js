@@ -889,6 +889,9 @@ export function createI80386DXMemoryBoard({
     const settleMemory = compiled ? createMaskedBusMemorySettlement(circuit, chips) :
         () => settleBusMemories(circuit, chips);
     const cpuPins = compiled ? circuit.bind('cpu') : null;
+    // The board drives each vector before opening another phase on that bus.
+    const cpuVector = {};
+    const dmaVector = {};
     if (pga && cpuPins) cpu.bindPackageInputs(cpuPins, cpuPins.pinReader);
     const driveAddress = bindBusOutput(cpuPins, ADDRESS.map(cpuTerminal));
     const cpuDataPins = DATA.map(cpuTerminal);
@@ -1062,7 +1065,7 @@ export function createI80386DXMemoryBoard({
         }
         let dataDrive;
         if (dmaBinding) {
-            const {address, data, controlValue, controlZ} = dmaBus.beginPhase(readDMA, 'vector');
+            const {address, data, controlValue, controlZ} = dmaBus.beginPhase(readDMA, 'vector', dmaVector);
             driveDMAAddress(address ?? 0, address === null ? 0x3fffffff : 0);
             driveDMAData(isaDMA ? 0 : data ?? 0, isaDMA || data === null ? 0xffffffff : 0);
             driveDMAControl(controlValue, controlZ);
@@ -1280,7 +1283,7 @@ export function createI80386DXMemoryBoard({
                 if (driveCascadeHold(cascadeLines.hold)) circuit.settle();
             }
             if (cpuPins) {
-                const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector');
+                const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector', cpuVector);
                 const addressChanged = driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
                 const dataChanged = driveData(data ?? 0, data === null ? 0xffffffff : 0);
                 const controlChanged = driveCPUControl(controlValue, controlZ);

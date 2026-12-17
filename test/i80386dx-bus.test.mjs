@@ -69,15 +69,17 @@ function fixture({disconnect, narrowRom = false, mappedAddress = RESET_VECTOR} =
     };
 }
 
-test('packed control vectors match named pins through HOLD, a locked 16-bit split and INTA', () => {
+for (const reuse of [false, true]) test(`packed vectors match named pins through HOLD, a locked split and INTA (reuse=${reuse})`, () => {
     const named = new I80386DXBus({enabled: true, hold: true});
     const vector = new I80386DXBus({enabled: true, hold: true});
+    const target = reuse ? {} : undefined;
     const inputs = {...INACTIVE, hold: 0};
     const read = pin => inputs[pin] ?? 0;
     const phase = changes => {
         Object.assign(inputs, changes);
         const expected = named.beginPhase(read, true);
-        const actual = vector.beginPhase(read, 'vector');
+        const actual = vector.beginPhase(read, 'vector', target);
+        if (reuse) assert.equal(actual, target);
         assert.equal(actual.address, expected.address);
         assert.equal(actual.data, expected.data);
         assert.deepEqual(Object.fromEntries(I80386DX_CONTROL_PINS.map((pin, index) => [

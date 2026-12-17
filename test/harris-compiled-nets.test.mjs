@@ -749,3 +749,40 @@ for (const driveLayouts of [false, true]) test(`compiled word output recovers af
     net.settle();
     assert.equal(net.require('decode', 'q'), 1);
 });
+
+test('passive nets publish directly but remain staged during a mixed evaluator batch', () => {
+    let net;
+    const observed = [];
+    net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            {id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']},
+            {id: 'gate', pins: ['p', 'out'], outputs: ['out'], evaluate: read => {
+                if (net) observed.push(net.read('source', 'q'));
+                return {out: read('p')};
+            }}
+        ],
+        wires: [wire('source', 'gate')]
+    });
+    net.drive('source', {p: 0, q: 0});
+    net.settle();
+    observed.length = 0;
+    const watch = net.watchPinGroups([[['source', 'q']], [['gate', 'out']]]);
+    assert.equal(watch(), 3);
+
+    net.drive('source', {q: 1});
+    assert.equal(net.read('source', 'q'), 0);
+    assert.equal(net.settle(), 0);
+    assert.deepEqual(observed, []);
+    assert.equal(watch(), 1);
+    assert.equal(net.require('source', 'q'), 1);
+
+    net.drive('source', {p: 1, q: 0});
+    net.resolve();
+    assert.equal(watch(), 0);
+    assert.equal(net.settle(), 1);
+    assert.deepEqual(observed, [1, 1]);
+    assert.equal(watch(), 3);
+    assert.equal(net.require('source', 'q'), 0);
+    assert.equal(net.require('gate', 'out'), 1);
+});

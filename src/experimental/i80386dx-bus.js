@@ -50,12 +50,24 @@ export function describeI80386DXBus(id, hold) {
     return {id, pins: [...INPUTS, ...(hold ? ['hold'] : []), ...OUTPUTS], outputs: [...OUTPUTS]};
 }
 
+export function writeBusVector(target, address, data, controlValue, controlZ) {
+    target.address = address;
+    target.data = data;
+    target.controlValue = controlValue;
+    target.controlZ = controlZ;
+    return target;
+}
+
 /** Non-pipelined 32/16-bit bus phase model. See docs/I80386DX-BUS.md. */
 export class I80386DXBus {
     #state = 'reset-required';
     #phase = 1;
     #open = false;
     #cycle = null;
+    #cycleBuffer = {
+        kind: null, address: 0, width: 0, lane: 0, write: 0, word: 0,
+        waits: 0, secondBeat: false, lowerWord: 0, controlValue: 0, data: null
+    };
     #writeHold = null;
     #interruptBeat = 0;
     #interruptGap = 0;
@@ -120,7 +132,9 @@ export class I80386DXBus {
             throw new RangeError('write value does not fit the byte lanes');
         }
         if (locked) this.#locked = true;
-        this.#startCycle({kind, address, width, value, write, memory, data});
+        const control = (write ? CONTROL_BITS.w_r : 0) |
+            (memory ? CONTROL_BITS.m_io : 0) | (data ? CONTROL_BITS.d_c : 0);
+        this.#startCycle(kind, address, width, value, control);
     }
 
     submitInterruptAcknowledge() {
@@ -132,29 +146,32 @@ export class I80386DXBus {
 
     #startInterruptBeat(beat) {
         this.#interruptBeat = beat;
-        this.#startCycle({
-            kind: INTERRUPT_ACKNOWLEDGE, address: beat === 1 ? 4 : 0,
-            width: 1, write: 0, memory: 0, data: 0
-        });
+        this.#startCycle(INTERRUPT_ACKNOWLEDGE, beat === 1 ? 4 : 0, 1, 0, 0);
     }
 
-    #startCycle({kind, address, width, value, write, memory, data}) {
+    #startCycle(kind, address, width, value, control) {
         const lane = address & 3;
         const enables = ((1 << width) - 1) << lane;
+        const write = Number(Boolean(control & CONTROL_BITS.w_r));
         const word = write ? value << (lane * 8) : 0;
-        this.#cycle = {
-            kind, address, width, lane, write, word, waits: 0, secondBeat: false, lowerWord: 0,
-            controlValue: (~enables & BYTE_ENABLE_MASK) |
-                (write ? CONTROL_BITS.w_r : 0) |
-                (memory ? CONTROL_BITS.m_io : 0) |
-                (data ? CONTROL_BITS.d_c : 0),
-            // Upper-only writes always mirror their bytes to the lower pins.
-            data: write ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null
-        };
+        const cycle = this.#cycleBuffer;
+        cycle.kind = kind;
+        cycle.address = address;
+        cycle.width = width;
+        cycle.lane = lane;
+        cycle.write = write;
+        cycle.word = word;
+        cycle.waits = 0;
+        cycle.secondBeat = false;
+        cycle.lowerWord = 0;
+        cycle.controlValue = (~enables & BYTE_ENABLE_MASK) | control;
+        // Upper-only writes always mirror their bytes to the lower pins.
+        cycle.data = write ? (lane >= 2 ? mirrorUpperWord(word) : word) >>> 0 : null;
+        this.#cycle = cycle;
         this.#state = 'T1';
     }
 
-    beginPhase(read, packed = false) {
+    beginPhase(read, packed = false, vector) {
         if (this.#open) throw new CircuitFault('CLOCK_ORDER', 'endPhase required');
         const reset = input(read, 'reset');
         if (reset) this.#reset();
@@ -178,7 +195,7 @@ export class I80386DXBus {
             (!this.#locked && this.#interruptBeat === 0 ? CONTROL_BITS.lock_n : 0);
         // Vector callers bind this pin order once, including the HOLD release mask.
         if (packed === 'vector') {
-            return {address, data, controlValue, controlZ: held ? CONTROL_BITS.hlda - 1 : 0};
+            return writeBusVector(vector ?? {}, address, data, controlValue, held ? CONTROL_BITS.hlda - 1 : 0);
         }
         const controls = held ? HELD_CONTROL : bitDrives(I80386DX_CONTROL_PINS, controlValue);
         if (packed) return {address, data, controls};

@@ -1035,6 +1035,16 @@ pairs. Output, final board reports and physical phase counts agreed
 in every pair. Two pairs at reset also matched through 750,000 phases,
 with median host CPU time falling from 2.03 to 1.98 seconds.
 
+The compiled solver now resolves and publishes changes in the same pass
+when none of the dirty wires feed an evaluator and no work is pending.
+The 386DX board also reuses its CPU and DMA output vectors. In three
+pairs from the original FreeDOS checkpoint, median elapsed time fell
+from 5.97 to 5.46 seconds for `DIR /B` and from 6.27 to 5.75 seconds
+for `COPY FDCONFIG.SYS NUL`. The output, board reports and physical
+phase counts matched for both commands. In two paired 750,000-phase
+starts, median host CPU time fell from 1.81 to 1.75 seconds with
+matching reports.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

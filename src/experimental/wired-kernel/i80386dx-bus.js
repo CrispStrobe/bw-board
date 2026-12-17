@@ -1,5 +1,5 @@
 import {CircuitFault, bitPins, bitDrives, readBits} from '../digital-circuit.js';
-import {describeI80386DXBus, I80386DX_CONTROL_PINS} from '../i80386dx-bus.js';
+import {describeI80386DXBus, writeBusVector, I80386DX_CONTROL_PINS} from '../i80386dx-bus.js';
 
 const ADDRESS = bitPins('a', 32).slice(2);
 const DATA = bitPins('d', 32);
@@ -84,7 +84,7 @@ export class NativeI80386DXBus {
         check(this.#exports.dx_bus_submit(6, 0, 0, 0, 0));
     }
 
-    beginPhase(read, packed = false) {
+    beginPhase(read, packed = false, vector) {
         const e = this.#exports;
         if (e.dx_bus_phase_open()) check(2, 'endPhase required');
         const reset = input(read, 'reset');
@@ -93,7 +93,7 @@ export class NativeI80386DXBus {
         const [flags, wordAddress, wordData, controlValue, controlZ] = this.#drives;
         const address = flags & 1 ? wordAddress : null;
         const data = flags & 2 ? wordData : null;
-        if (packed === 'vector') return {address, data, controlValue, controlZ};
+        if (packed === 'vector') return writeBusVector(vector ?? {}, address, data, controlValue, controlZ);
         const controls = controlZ ? HELD_CONTROL : bitDrives(I80386DX_CONTROL_PINS, controlValue);
         if (packed) return {address, data, controls};
         return {...(address === null ? RELEASED_ADDRESS : bitDrives(ADDRESS, address)),
