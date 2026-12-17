@@ -35,7 +35,7 @@ test('console CLI binds external bytes and records input acceptance without bund
   assert.equal(report.inputs.mouseEnabled,true);
   assert.equal(report.inputs.cmosEquipment,0x05);
   assert.equal(report.delivered.length,1);
-  assert.equal(report.delivered[0].accepted,false); // guest has not enabled mouse streaming
+  assert.equal(report.delivered[0].accepted,true); // accepted as a sample for Read Data
   assert.equal(report.steps,1);
   assert.equal(report.inputs.code16Loads,false);
   assert.equal(report.code16LoadExecutions,0);

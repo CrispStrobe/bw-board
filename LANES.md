@@ -1,3 +1,15 @@
+## PS/2 polling with automatic reports disabled — DONE, 2026-12-17
+
+Owner: Codex. Base: `bf4691b`.
+Scope: accept and retain mouse samples after F5 in Stream Mode so guests
+can read them through EB without generating unsolicited packets. Clear
+the accumulated motion when the guest enables reporting again.
+Verification: 81 focused checks, 13 installed package checks, and two
+installed Worker ROM probes passed. Both new disabled-stream regressions
+failed on the previous build. The windowless WebKit probe passed the
+pointer sequences and timed out later reopening an exported ATA disk.
+Hosted CI was skipped.
+
 ## PS/2 Wrap Mode diagnostics — DONE, 2026-12-17
 
 Owner: Codex. Base: `2d7a49c`.

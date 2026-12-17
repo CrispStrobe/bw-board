@@ -32,7 +32,7 @@ export class ATPS2Mouse {
         this.motionY = 0;
         this.motionOverflow = 0;
     }
-    sampleRemote(dx, dy, buttons) {
+    sampleMotion(dx, dy, buttons) {
         validateSample(dx, dy, buttons);
         const x = this.motionX + dx;
         const y = this.motionY + dy;
@@ -97,7 +97,7 @@ export class ATPS2Mouse {
             ? {motionX:this.motionX,motionY:this.motionY,motionOverflow:this.motionOverflow}
             : {})}; }
     setState(s) {
-        // Checkpoints written before remote-mode sampling have no counters.
+        // Older checkpoints without motion counters start with no pending motion.
         const {motionX=0,motionY=0,motionOverflow=0,wrapping=false}=s??{};
         if(!s||typeof s.reporting!=='boolean'||typeof s.remote!=='boolean'||
             typeof s.scaling21!=='boolean'||!Number.isInteger(s.resolution)||s.resolution<0||
@@ -109,7 +109,7 @@ export class ATPS2Mouse {
             !Number.isInteger(motionY)||Math.abs(motionY)>255||
             ![0,0x40,0x80,0xc0].includes(motionOverflow)||
             typeof wrapping!=='boolean'||(wrapping&&s.pending!==null)||
-            ((!s.remote||wrapping)&&(motionX||motionY||motionOverflow)))
+            ((wrapping||(!s.remote&&s.reporting))&&(motionX||motionY||motionOverflow)))
             throw new Error('AT PS/2 mouse state is invalid');
         Object.assign(this,s,{motionX,motionY,motionOverflow,wrapping});
     }

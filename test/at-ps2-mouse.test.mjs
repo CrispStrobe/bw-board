@@ -21,18 +21,20 @@ test('mouse is absent by default and opt-in aux bytes carry status bit 5 and IRQ
   assert.deepEqual(irq.slice(1),[true,false,true,false,true,false]);
   send(controller,0xf2);
   assert.deepEqual(drain(controller),[0xfa,0x00]);
-  assert.equal(controller.injectMouse({dx:1}),false);
+  assert.equal(controller.injectMouse({dx:1}),true);
+  assert.deepEqual(drain(controller),[]);
   send(controller,0xf4);
   assert.deepEqual(drain(controller),[0xfa]);
   assert.equal(controller.injectMouse({dx:5,dy:3,buttons:1}),true);
   assert.deepEqual(drain(controller),[0x29,5,0xfd]);
 });
 
-test('mouse queue pressure is distinct from disabled reporting when requested', () => {
+test('mouse queue pressure applies to automatic packets and preserves button state', () => {
   const controller = new AT8042A20({mouse: true, queueLimit: 3});
   const event = {dx: 2, dy: 3, buttons: 1};
   const options = {reportBusy: true};
-  assert.equal(controller.injectMouse(event, options), false);
+  assert.equal(controller.injectMouse({...event, buttons: 0}, options), true);
+  assert.deepEqual(drain(controller), []);
   send(controller, 0xf4);
   assert.equal(controller.injectMouse(event), false);
   assert.equal(controller.injectMouse(event, options), 'busy');
@@ -64,7 +66,8 @@ test('mouse commands and checkpoint preserve reporting, parameters and pending a
   send(restored,0xe9);
   assert.deepEqual(drain(restored),[0xfa,0x22,1,80]);
   send(restored,0xf5);drain(restored);
-  assert.equal(restored.injectMouse({dx:1}),false);
+  assert.equal(restored.injectMouse({dx:1}),true);
+  assert.deepEqual(drain(restored),[]);
   assert.throws(()=>new AT8042A20().setState(state),/state is invalid/);
   const corrupted=structuredClone(state);corrupted.mouse.buttons=8;
   assert.throws(()=>restored.setState(corrupted),/mouse state is invalid/);
@@ -82,7 +85,8 @@ test('mouse commands and checkpoint preserve reporting, parameters and pending a
   drain(restored);
   restored.reset();
   assert.equal(restored.getState().v,8);
-  assert.equal(restored.injectMouse({dx:1}),false);
+  assert.equal(restored.injectMouse({dx:1}),true);
+  assert.deepEqual(drain(restored),[]);
 });
 
 test('stream mode applies the PS/2 2:1 scaling curve and reports axis overflow', () => {
@@ -115,6 +119,34 @@ test('remote mode polls accumulated motion and current buttons without streaming
   assert.deepEqual(drain(controller), [0xfa, 0x0a, 8, 3]);
   send(controller, 0xeb);
   assert.deepEqual(drain(controller), [0xfa, 0x0a, 0, 0]);
+});
+
+test('disabled streaming keeps motion available for polling without emitting packets', () => {
+  const controller = new AT8042A20({mouse: true, queueLimit: 4});
+  send(controller, 0xf4);
+  send(controller, 0xf5);
+  assert.deepEqual(drain(controller), [0xfa, 0xfa]);
+  assert.equal(controller.injectMouse({dx: 8, dy: -5, buttons: 1}), true);
+  assert.equal(controller.injectMouse({dx: -2, dy: 1, buttons: 3}), true);
+  assert.deepEqual(drain(controller), []);
+
+  const restored = new AT8042A20({mouse: true, queueLimit: 4});
+  restored.setState(controller.getState());
+  restored.injectSet1(0x1e);
+  assert.throws(() => send(restored, 0xeb), /aux output queue full/);
+  assert.deepEqual(drain(restored), [0x1e]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x0b, 6, 4]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x0b, 0, 0]);
+
+  assert.equal(restored.injectMouse({dx: 3}), true);
+  send(restored, 0xf4);
+  assert.deepEqual(drain(restored), [0xfa]);
+  assert.equal(restored.injectMouse({dx: 1, buttons: 0}), true);
+  assert.deepEqual(drain(restored), [0x08, 1, 0]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x08, 0, 0]);
 });
 
 test('a refused remote reply and checkpoint restore preserve motion until a poll succeeds', () => {

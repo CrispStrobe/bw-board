@@ -429,7 +429,8 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         get('boot-floppy-protect').checked = false;
         assert(get('mouse-hint').hidden, 'CGA has no PS/2 pointer');
         bios.set([
-            0xfa, 0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.
+            0xfa, 0xb0, 0xa7, 0xe6, 0x64, // Inhibit the aux port until the guest sees B.
+            0xba, 0xf8, 0x03, 0xb0, 0x3e, 0xee, // Ready marker.
             0xe4, 0x64, 0xa8, 0x01, 0x74, 0xfa,
             0xe4, 0x60, 0x3c, 0x30, 0x75, 0xf4, // Wait for B before enabling the mouse.
             0xb0, 0xa8, 0xe6, 0x64, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60,
@@ -457,7 +458,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         key('keydown', 'KeyB');
         sendHeldMouse();
         await wait(() => serialText().includes('ú'), 'keyboard enables mouse reporting after a refused sample');
-        assert(heldMouseResult === false, 'the disabled device refused the older mouse sample');
+        assert(heldMouseResult === false, 'the disabled aux port refused the older mouse sample');
         const packet = (...bytes) => String.fromCharCode(...bytes);
         await wait(() => serialText().includes(packet(0x28, 2, 0xfd)), 'relative mouse packet');
         busyNextMouse = true;

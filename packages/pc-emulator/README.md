@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.2.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.3.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -88,7 +88,7 @@ retries when the receive buffer is full. Pause holds pending bytes until
 the guest resumes, and **Discard queued input** drops bytes still waiting
 to be sent. Reset and
 boot start with an empty input queue. In the VGA profile, move or click over
-the display to send relative PS/2 mouse input after the guest enables it. Starting in 0.35.1,
+the display to send relative PS/2 mouse input to the guest. Starting in 0.35.1,
 a refused mouse packet leaves newer motion and button events queued. Version
 0.35.2 also retries a packet when the 8042 queue is temporarily full, so
 a quick click keeps its press and release in order. Version 0.35.4 splits
@@ -96,7 +96,10 @@ large movements into several PS/2 packets and keeps their unsent motion
 ahead of later clicks within the bounded input queue. A guest that selects
 PS/2 Remote Mode can poll the accumulated motion and current button state
 with Read Data (0xEB). The mouse sends no unsolicited movement packets
-in that mode. Stream packets follow the PS/2 scaling curve when the guest
+in that mode. Disabling automatic reports in Stream Mode (0xF5) also leaves
+motion available to Read Data. An input call can succeed when a sample
+is saved for polling, even while the 8042 output queue is full.
+Stream packets follow the PS/2 scaling curve when the guest
 selects 2:1 scaling (0xE7). Read Data continues to return raw mouse counts.
 Guests can also use PS/2 Wrap Mode (0xEE) to test whether bytes are echoed.
 Reset Wrap Mode (0xEC) restores the prior Stream or Remote Mode.

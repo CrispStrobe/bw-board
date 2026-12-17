@@ -288,11 +288,12 @@ export class AT8042A20 {
     }
     injectMouse({dx=0,dy=0,buttons=this.mouse?.buttons??0}={}, {reportBusy=false}={}) {
         if(!this.mouse||this.mouse.wrapping||(this.commandByte&0x20))return false;
-        if(this.mouse.remote){
-            this.mouse.sampleRemote(dx,dy,buttons);
+        // Disabling reports suppresses automatic packets. Read Data can still poll motion.
+        if(this.mouse.remote||!this.mouse.reporting){
+            this.mouse.sampleMotion(dx,dy,buttons);
             return true;
         }
-        if(!this.mouse.reporting||this.queueLimit<3)return false;
+        if(this.queueLimit<3)return false;
         if(this.outputQueue.length+3>this.queueLimit)return reportBusy?'busy':false;
         return this._queueAux(this.mouse.packet(dx,dy,buttons,this.mouse.scaling21));
     }
