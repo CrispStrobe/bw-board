@@ -40,11 +40,12 @@ function hasUnsavedFloppyWrites(active) {
     return Boolean(active?.floppy && (active.floppyWritePending || active.floppyRevision !== active.savedFloppyRevision));
 }
 
-function requireFloppyDiscardAllowed(active) {
+function requireFloppyDiscardAllowed(active, {pendingOnly = false} = {}) {
     if (!hasUnsavedFloppyWrites(active) || discardFloppyWrites.checked) return;
     if (active.floppyWritePending) {
         throw new Error('The floppy has a write in progress. Resume to finish it or allow the writes to be discarded.');
     }
+    if (pendingOnly) return;
     throw new Error('The floppy has unsaved writes. Save floppy or allow the writes to be discarded.');
 }
 
@@ -52,11 +53,12 @@ function hasUnsavedAtaWrites(active) {
     return Boolean(active?.hdd && (active.ataWritePending || active.ataRevision !== active.savedAtaRevision));
 }
 
-function requireAtaDiscardAllowed(active) {
+function requireAtaDiscardAllowed(active, {pendingOnly = false} = {}) {
     if (!hasUnsavedAtaWrites(active) || discardAtaWrites.checked) return;
     if (active.ataWritePending) {
         throw new Error('The hard disk has a write in progress. Resume to finish it or allow the writes to be discarded.');
     }
+    if (pendingOnly) return;
     throw new Error('The hard disk has unsaved writes. Save hard disk or allow the writes to be discarded.');
 }
 
@@ -437,6 +439,11 @@ action('pause', active => {
     return active.session.pause();
 });
 action('reset', async active => {
+    // Let any in-flight guest slice finish before checking whether reset would cancel a write.
+    await active.session.snapshot({video: false});
+    if (owner !== active) return;
+    requireFloppyDiscardAllowed(active, {pendingOnly: true});
+    requireAtaDiscardAllowed(active, {pendingOnly: true});
     active.held.clear();
     active.releases.length = 0;
     active.pointer = createPcPointer();
