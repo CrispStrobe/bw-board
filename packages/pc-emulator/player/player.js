@@ -8,6 +8,8 @@ import {createPcPointer} from './pointer.js';
 
 const element = id => document.getElementById(id);
 const form = element('media');
+const screenPanel = element('screen-panel');
+const expand = element('expand');
 const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
@@ -37,24 +39,28 @@ function error(message = '') {
 }
 
 function hasUnsavedFloppyWrites(active) {
-    return Boolean(active?.floppy && active.floppyRevision !== active.savedFloppyRevision);
+    return Boolean(active?.floppy && (active.floppyWritePending || active.floppyRevision !== active.savedFloppyRevision));
 }
 
-function requireFloppyDiscardAllowed(active) {
-    if (hasUnsavedFloppyWrites(active) && !discardFloppyWrites.checked) {
-        throw new Error('The floppy has unsaved writes. Save floppy or allow the writes to be discarded.');
+function requireFloppyDiscardAllowed(active, {pendingOnly = false} = {}) {
+    if (!hasUnsavedFloppyWrites(active) || discardFloppyWrites.checked) return;
+    if (active.floppyWritePending) {
+        throw new Error('The floppy has a write in progress. Resume to finish it or allow the writes to be discarded.');
     }
+    if (pendingOnly) return;
+    throw new Error('The floppy has unsaved writes. Save floppy or allow the writes to be discarded.');
 }
 
 function hasUnsavedAtaWrites(active) {
     return Boolean(active?.hdd && (active.ataWritePending || active.ataRevision !== active.savedAtaRevision));
 }
 
-function requireAtaDiscardAllowed(active) {
+function requireAtaDiscardAllowed(active, {pendingOnly = false} = {}) {
     if (!hasUnsavedAtaWrites(active) || discardAtaWrites.checked) return;
     if (active.ataWritePending) {
         throw new Error('The hard disk has a write in progress. Resume to finish it or allow the writes to be discarded.');
     }
+    if (pendingOnly) return;
     throw new Error('The hard disk has unsaved writes. Save hard disk or allow the writes to be discarded.');
 }
 
@@ -84,8 +90,9 @@ function controls() {
     const unsaved = hasUnsavedFloppyWrites(owner);
     element('floppy-write-guard').hidden = !unsaved;
     discardFloppyWrites.disabled = busy || !unsaved;
+    const floppyWriteStatus = owner?.floppyWritePending ? ' · write in progress' : unsaved ? ' · unsaved writes' : '';
     const floppyStatus = floppy
-        ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}${unsaved ? ' · unsaved writes' : ''}`
+        ? `Mounted ${floppy.name}${floppy.writeProtected ? ' (write-protected)' : ''}${floppyWriteStatus}`
         : 'Drive A: empty';
     if (element('floppy-status').textContent !== floppyStatus) element('floppy-status').textContent = floppyStatus;
     element('save').disabled = busy || !owner?.floppy;
@@ -140,8 +147,10 @@ function update(active, state) {
         executionPanel.hidden = false;
         showExecution(active, state.status === 'halted' || state.execution.wasmSteps < previousSteps);
     }
-    if (state.floppyWriteRevision !== undefined && state.floppyWriteRevision !== active.floppyRevision) {
+    if (state.floppyWriteRevision !== undefined &&
+        (state.floppyWriteRevision !== active.floppyRevision || state.floppyWritePending !== active.floppyWritePending)) {
         active.floppyRevision = state.floppyWriteRevision;
+        active.floppyWritePending = state.floppyWritePending;
         discardFloppyWrites.checked = false;
     }
     if (state.ataMasterWriteRevision !== undefined &&
@@ -325,7 +334,7 @@ async function boot(demo = false) {
     const active = {
         controller: new AbortController(), demo, busy: false, held: new Set(), releases: [],
         pointer: createPcPointer(), serial: '', raf: null, lastFrameAt: null, floppyRevision: 0, savedFloppyRevision: 0,
-        ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
+        floppyWritePending: false, ataRevision: 0, savedAtaRevision: 0, ataWritePending: false
     };
     const attempt = {guest: active, wasRunning, rollingBack: false};
     const isCurrentBoot = () => pendingBoot === attempt && !attempt.rollingBack;
@@ -432,6 +441,11 @@ action('pause', active => {
     return active.session.pause();
 });
 action('reset', async active => {
+    // Let any in-flight guest slice finish before checking whether reset would cancel a write.
+    await active.session.snapshot({video: false});
+    if (owner !== active) return;
+    requireFloppyDiscardAllowed(active, {pendingOnly: true});
+    requireAtaDiscardAllowed(active, {pendingOnly: true});
     active.held.clear();
     active.releases.length = 0;
     active.pointer = createPcPointer();
@@ -449,14 +463,27 @@ action('reset', async active => {
     }
 });
 async function saveDisk(active, capture, filename) {
+    const {session} = active;
+    const wasRunning = session.state().intent === 'running';
     releaseAll(active);
     active.pointer.release(true);
-    await active.session.pause();
+    await session.pause();
     if (owner !== active) return false;
-    const bytes = await capture(active.session);
-    if (owner !== active) return false;
-    downloadFile(bytes, filename);
-    return true;
+    try {
+        const bytes = await capture(session);
+        if (owner !== active) return false;
+        downloadFile(bytes, filename);
+        return true;
+    } catch (failure) {
+        if (owner === active && wasRunning) {
+            try {
+                await session.resume();
+            } catch (resumeFailure) {
+                throw new Error(`${failure.message} The PC could not resume: ${resumeFailure.message}`, {cause: failure});
+            }
+        }
+        throw failure;
+    }
 }
 
 function downloadFile(bytes, filename) {
@@ -568,7 +595,7 @@ action('save-hdd', async active => {
         const snapshot = await session.snapshotAtaMaster();
         if (snapshot?.refused) {
             const {code, reason} = snapshot.refused;
-            throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
+            throw new Error(code === 'snapshot-ata-busy' ? 'Let the guest finish disk I/O, then try again. Resume the PC if it is paused.' : reason);
         }
         return snapshot?.bytes;
     }, filename);
@@ -641,15 +668,25 @@ screen.addEventListener('pointerdown', event => {
 });
 screen.addEventListener('pointermove', trackPointer);
 screen.addEventListener('pointerup', trackPointer);
-for (const type of ['pointerleave', 'pointercancel', 'lostpointercapture']) {
-    screen.addEventListener(type, () => owner?.pointer.release());
+for (const type of ['pointerleave', 'pointercancel']) {
+    screen.addEventListener(type, event => {
+        if (event.pointerType === 'mouse') owner?.pointer.release();
+    });
 }
+screen.addEventListener('lostpointercapture', event => {
+    // A normal pointerup has already recorded the release and the last position.
+    if (event.pointerType === 'mouse' && (event.buttons & 7)) owner?.pointer.release();
+});
 screen.addEventListener('contextmenu', event => {
     if (pointerIsActive()) event.preventDefault();
 });
 screen.addEventListener('keydown', event => {
     if (event.code === 'Escape' && event.shiftKey) {
-        screen.blur();
+        if (screenPanel.classList.contains('expanded')) {
+            expand.focus({preventScroll: true});
+        } else {
+            screen.blur();
+        }
         event.preventDefault();
         return;
     }
@@ -679,9 +716,23 @@ window.addEventListener('pagehide', () => {
     controls();
 });
 
-element('expand').addEventListener('click', event => {
-    const expanded = element('screen-panel').classList.toggle('expanded');
-    event.currentTarget.setAttribute('aria-pressed', String(expanded));
-    event.currentTarget.textContent = expanded ? 'Exit full screen' : 'Full screen';
+function setScreenExpanded(expanded) {
+    screenPanel.classList.toggle('expanded', expanded);
+    document.documentElement.classList.toggle('pc-fullscreen', expanded);
+    for (const section of screenPanel.parentElement.children) {
+        if (section !== screenPanel) section.inert = expanded;
+    }
+    expand.setAttribute('aria-pressed', String(expanded));
+    expand.textContent = expanded ? 'Exit full screen' : 'Full screen';
+    const focusTarget = expanded ? screen : expand;
+    focusTarget.focus({preventScroll: true});
+}
+
+expand.addEventListener('click', () => setScreenExpanded(!screenPanel.classList.contains('expanded')));
+expand.addEventListener('keydown', event => {
+    if (event.code === 'Escape' && screenPanel.classList.contains('expanded')) {
+        event.preventDefault();
+        setScreenExpanded(false);
+    }
 });
 controls();

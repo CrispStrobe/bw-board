@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.4.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.9.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -37,14 +37,22 @@ type into the PC. For a raw ATA image with a non-default layout, enter its
 heads and sectors as `8x32` or `16x63`. The player calculates cylinders from
 the file size. When the layout field is blank, reopening a player export
 such as `386-hard-disk-8x32.img` restores its layout from the filename. In the VGA profile the **Boot order**
-selector lets the BIOS try the hard disk before the floppy while both are mounted. **Shift+Esc** releases keyboard focus. **Save floppy**
+selector lets the BIOS try the hard disk before the floppy while both are mounted.
+**Full screen** focuses the guest display and keeps background controls out
+of the tab order. **Shift+Esc** releases guest keyboard focus and, in full
+screen, moves focus to **Exit full screen**. Press **Esc** on that button
+to leave full screen.
+**Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
-does the same for the ATA master. Open **Change floppy**, choose an image and select
+does the same for the ATA master. If a save is refused, the guest returns
+to its prior run or pause state. Open **Change floppy**, choose an image and select
 **Mount in A:** to change disks without rebooting. Use **Eject floppy** to
 leave the drive empty. Save the current floppy first if you need to keep
 its writes. The player pauses for the change and restores the previous run
-state. The guest sees a disk-change signal. Reset cancels any in-flight
-floppy I/O and keeps the drive as it is. The boot form still uses its
+state. The guest sees a disk-change signal. Reset keeps mounted disk images
+and their committed writes. If a floppy or hard-disk write is still in
+progress, finish it or explicitly allow discarding it before resetting.
+The boot form still uses its
 selected files. Select **Write-protect floppy** before booting or mounting
 to make the guest see a read-only floppy for that mount. The CLI equivalent
 is `--floppy-read-only` with `--floppy`. The original file stays on the host
@@ -62,7 +70,8 @@ DOS short name. Browse again to see later guest writes. **Save floppy**
 exports the full disk, including folders and long-name entries. After a guest
 writes to a floppy, the player asks you to use **Save floppy** or check
 **Allow discarding unsaved floppy writes** before changing disks or booting
-another guest. New writes require a fresh decision. A pending or unsaved
+another guest. A write in progress also guards a new boot before its first
+sector commits. New writes require a fresh decision. A pending or unsaved
 ATA write also guards a new boot. Finish the guest's disk activity and
 use **Save hard disk**, or explicitly allow the hard-disk writes to be
 discarded. If a replacement fails during media setup or Worker startup,

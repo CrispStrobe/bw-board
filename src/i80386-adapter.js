@@ -310,6 +310,12 @@ export function createI80386Adapter(opts = {}) {
       if (fdc.drives[0].image) fdc.eject(0);
     },
     floppyWriteRevision() { return machine.chips.fdc1?.drives[0].writeRevision ?? 0; },
+    floppyWritePending() {
+      const fdc = machine.chips.fdc1;
+      const transfer = fdc?.exec;
+      return fdc?.phase === 'exec' && transfer?.drive === 0 &&
+        (transfer.kind === 'write' || transfer.kind === 'format');
+    },
     captureFloppy() {
       const fdc = machine.chips.fdc1;
       const image = fdc?.drives[0]?.image;

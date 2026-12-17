@@ -105,6 +105,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         floppy.set([0x42, 0x57, 0x38, 0x36]);
         let terminated = 0;
         let nativeBoot = false;
+        let resetRequests = 0;
         const terminate = Worker.prototype.terminate;
         Worker.prototype.terminate = function () { terminated++; return terminate.call(this); };
         const post = Worker.prototype.postMessage;
@@ -124,6 +125,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let inputRequestCount = 0;
         const inputTraffic = [];
         Worker.prototype.postMessage = function (message, ...rest) {
+            if (message.command === 'reset') resetRequests++;
             if (['mouse', 'serial', 'advance'].includes(message.command)) {
                 inputTraffic.push({number: ++inputRequestCount, command: message.command, args: message.args});
                 if (inputTraffic.length > 16) inputTraffic.shift();
@@ -219,6 +221,17 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
                 !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
             assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
+            const beforeGuardedReset = resetRequests;
+            get('reset').click();
+            await wait(() => get('error').textContent.includes('hard disk has a write in progress') ||
+                resetRequests !== beforeGuardedReset, 'reset checks a pending ATA write');
+            assert(resetRequests === beforeGuardedReset && !get('pause').disabled,
+                'refused reset leaves the ATA write and the running guest intact');
+            get('discard-hdd-writes').checked = true;
+            get('reset').click();
+            await wait(() => resetRequests === beforeGuardedReset + 1 && serialText() === '>' &&
+                !get('pause').disabled && !get('hdd-write-guard').hidden && !get('discard-hdd-writes').checked,
+                'explicit discard permits reset and the new ATA write needs separate permission');
             get('execution-panel').open = true;
             await wait(() => get('execution-stats').textContent === 'WASM blocks · 0 steps in 0 batches',
                 '16-bit disk guest reports WASM enabled with no accelerated work');
@@ -232,7 +245,14 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             captured = undefined;
             get('save-hdd').click();
             await wait(() => get('error').textContent.includes('finish disk I/O'), 'busy ATA export refusal');
+            assert(!get('pause').disabled, 'busy ATA export refusal preserves a running guest');
             assert(!download && !captured, 'active ATA export produces no file');
+            get('pause').click();
+            await wait(() => !get('run').disabled, 'pause before retrying busy ATA export');
+            get('save-hdd').click();
+            await wait(() => get('error').textContent.includes('finish disk I/O'), 'paused busy ATA export refusal');
+            assert(!get('run').disabled, 'busy ATA export refusal preserves a paused guest');
+            assert(!download && !captured, 'paused busy ATA export produces no file');
             get('run').click();
             await wait(() => !get('pause').disabled, 'resume pending write');
             get('discard-hdd-writes').checked = true;
@@ -412,10 +432,33 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         get('reset').click();
         await wait(() => serialText() === '>' && !get('pause').disabled && !get('serial-send').disabled,
             'reboot clears queued COM1 text');
+        get('expand').focus();
         get('expand').click();
         assert(get('screen-panel').classList.contains('expanded'), 'expanded screen');
-        get('expand').click();
-        assert(!get('screen-panel').classList.contains('expanded'), 'restored screen');
+        assert(document.activeElement === screen, 'full screen gives the guest keyboard focus');
+        get('demo').focus();
+        assert(document.activeElement === screen && get('media').inert && get('serial-panel').inert,
+            'covered controls cannot take focus in full screen');
+        assert(getComputedStyle(document.documentElement).overflowY === 'hidden',
+            'the background page cannot scroll in full screen');
+        get('typing-panel').open = true;
+        const screenControls = get('screen-controls');
+        const originalHint = get('typing-hint').textContent;
+        get('typing-hint').textContent = 'Guest input instructions. '.repeat(350);
+        assert(screenControls.scrollHeight > screenControls.clientHeight && screen.getBoundingClientRect().height > 0,
+            'tall controls scroll within full screen while the display stays visible');
+        get('typing-hint').textContent = originalHint;
+        get('typing-panel').open = false;
+        screen.dispatchEvent(new KeyboardEvent('keydown', {code: 'Escape', shiftKey: true, cancelable: true}));
+        assert(document.activeElement === get('expand') && get('screen-panel').classList.contains('expanded'),
+            'Shift+Esc returns focus to Exit full screen');
+        get('expand').dispatchEvent(new KeyboardEvent('keydown', {code: 'Escape', cancelable: true}));
+        assert(!get('screen-panel').classList.contains('expanded') && document.activeElement === get('expand'),
+            'Escape on the toggle exits full screen and retains focus');
+        get('demo').focus();
+        assert(document.activeElement === get('demo') && !get('media').inert && !get('serial-panel').inert &&
+            getComputedStyle(document.documentElement).overflowY !== 'hidden',
+            'leaving full screen restores the normal controls and scrolling');
         get('save').click();
         await wait(() => download, 'floppy download');
         assert(download === '386-floppy.img', 'named floppy download');
@@ -571,8 +614,17 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'short click preserves press and release after a busy packet');
         assert(askedToReportBusy && !keyBetweenClickEdges,
             'player requests busy status and pumps a key between the click edges');
-        pointer('pointerdown', 12, 13, 2);
+        const afterClick = serialText().length;
+        pointer('lostpointercapture', 12, 13, 0);
+        pointer('pointermove', 15, 14, 0);
+        await wait(() => serialText().slice(afterClick).includes(packet(0x28, 3, 0xff)),
+            'first motion after a normal capture release reaches the guest');
+        pointer('pointerdown', 15, 14, 2);
         await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button packet');
+        pointer('lostpointercapture', 15, 14, 2);
+        await wait(() => serialText().endsWith(packet(8, 0, 0)), 'unexpected capture loss releases a held button');
+        pointer('pointerdown', 15, 14, 2);
+        await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button can be pressed again');
         const releaseStart = serialText().length;
         window.dispatchEvent(new Event('blur'));
         await wait(() => serialText().slice(releaseStart).includes(packet(8, 0, 0)), 'blur releases guest mouse');
@@ -616,7 +668,8 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const out = byte => [0xb0, byte, 0xee];
         const writeOnB = [
             0xe4, 0x60, 0x3c, 0x30, 0x75, 0xfa, // Wait for B.
-            ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // Write C0/H0/R1 using PIO.
+            ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // Start writing C0/H0/R1 using PIO.
+            0xe4, 0x60, 0x3c, 0x2e, 0x75, 0xfa, // Wait for C before sending sector data.
             0x43, 0x88, 0xd8, 0xb9, 0, 2, 0xee, 0xe2, 0xfd, // Fill the sector with the next byte.
             0xb9, 7, 0, 0xec, 0xe2, 0xfd, // Drain the result FIFO.
             0xba, 0xf8, 3, ...out(0x57), 0xba, 0xf5, 3 // Mark the write on COM1.
@@ -636,11 +689,34 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await wait(() => !get('pause').disabled && get('save').disabled === false &&
             serialText() === '', 'new floppy writer is running');
         const beforeGuard = terminated;
-        const pressB = () => {
-            key('keydown', 'KeyB');
-            key('keyup', 'KeyB');
+        const pressKey = code => {
+            key('keydown', code);
+            key('keyup', code);
         };
-        pressB();
+        const writeSector = () => {
+            pressKey('KeyB');
+            pressKey('KeyC');
+        };
+        pressKey('KeyB');
+        await wait(() => serialText() === '' &&
+            get('floppy-status').textContent.includes('write in progress'), 'pending floppy write appears before the first sector commits');
+        const beforeFloppyReset = resetRequests;
+        get('reset').click();
+        await wait(() => get('error').textContent.includes('floppy has a write in progress') ||
+            resetRequests !== beforeFloppyReset, 'reset checks a pending floppy write');
+        assert(resetRequests === beforeFloppyReset && !get('pause').disabled,
+            'refused reset leaves the floppy write and the running guest intact');
+        get('demo').click();
+        await wait(() => get('error').textContent.includes('floppy has a write in progress') &&
+            !get('pause').disabled, 'pending floppy write prevents another boot and preserves run state');
+        assert(terminated === beforeGuard, 'pending write retains the old guest');
+        download = undefined;
+        captured = undefined;
+        get('save').click();
+        await wait(() => get('error').textContent.includes('floppy drive is busy'), 'busy floppy export refusal');
+        assert(!get('pause').disabled, 'busy floppy export refusal preserves a running guest');
+        assert(!download && !captured, 'active floppy export produces no file');
+        pressKey('KeyC');
         await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'guest write makes floppy unsaved');
         get('eject-floppy').click();
         await wait(() => get('error').textContent.includes('unsaved writes') &&
@@ -676,10 +752,10 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         get('run').click();
         await wait(() => !get('pause').disabled, 'resume after floppy download');
-        pressB();
+        writeSector();
         await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'a later write restores the guard');
         get('discard-floppy-writes').checked = true;
-        pressB();
+        writeSector();
         await wait(() => serialText() === 'WW' && !get('discard-floppy-writes').checked,
             'another write clears permission for the older revision');
         get('discard-floppy-writes').checked = true;
