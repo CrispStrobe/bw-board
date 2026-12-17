@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import ExperimentalATA16 from '../src/experimental/ata16.js';
+import * as ataLayout from '../src/i80386-ata-layout.js';
 import {
   createI80386AtFat16Image,
   HDD_ROUNDTRIP_TEXT,
@@ -11,6 +12,19 @@ import {
 
 const word = (bytes, offset) => bytes[offset] | bytes[offset + 1] << 8;
 const dword = (bytes, offset) => (word(bytes, offset) | word(bytes, offset + 2) << 16) >>> 0;
+
+test('player ATA exports retain their layout when reopened without a manual entry', () => {
+  const size = 2 * 8 * 32 * 512;
+  const exported = '386-hard-disk-8x32.img';
+  const geometry = {cylinders: 2, heads: 8, sectors: 32};
+  assert.deepEqual(ataLayout.resolveAtaLayout('', size, exported), geometry);
+  assert.deepEqual(ataLayout.resolveAtaLayout('  ', size, '386-hard-disk-8x32 (1).img'), geometry);
+  assert.deepEqual(ataLayout.resolveAtaLayout('4x32', size, exported),
+    {cylinders: 4, heads: 4, sectors: 32});
+  assert.equal(ataLayout.resolveAtaLayout('', size, 'external-8x32.img'), undefined);
+  assert.equal(ataLayout.resolveAtaLayout('', size, '386-hard-disk.img'), undefined);
+  assert.throws(() => ataLayout.resolveAtaLayout('', size - 512, exported), /does not match the 8x32 layout/);
+});
 
 test('owned 386 AT disk is a deterministic type-1 FAT16 volume with two reserved round-trip sectors', () => {
   const first = createI80386AtFat16Image();

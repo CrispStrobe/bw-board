@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.3.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.4.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -35,8 +35,8 @@ To boot your own system, choose the local BIOS and optional
 VGA ROM, floppy or ATA disk, then select **Boot**. Focus the display to
 type into the PC. For a raw ATA image with a non-default layout, enter its
 heads and sectors as `8x32` or `16x63`. The player calculates cylinders from
-the file size. Custom-layout downloads include the layout in the filename
-so you can enter it again on reopen. In the VGA profile the **Boot order**
+the file size. When the layout field is blank, reopening a player export
+such as `386-hard-disk-8x32.img` restores its layout from the filename. In the VGA profile the **Boot order**
 selector lets the BIOS try the hard disk before the floppy while both are mounted. **Shift+Esc** releases keyboard focus. **Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
 does the same for the ATA master. Open **Change floppy**, choose an image and select

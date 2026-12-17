@@ -192,6 +192,14 @@ test('the installed Worker and CLI can copy a mounted ATA disk with WASM enabled
     assert.equal(snapshot.refused, undefined);
     assert.deepEqual(Buffer.from(snapshot.bytes), disk);
     assert.deepEqual(snapshot.geometry, ataGeometry);
+    pc.close();
+    const {resolveAtaLayout} = await import(pathToFileURL(resolve(packageRoot, 'src/i80386-ata-layout.js')));
+    const exportedLayout = resolveAtaLayout('', snapshot.bytes.length, '386-hard-disk-8x32.img');
+    const reopened = await createNodePc({media: {bios, hdd: snapshot.bytes}, ataGeometry: exportedLayout});
+    t.after(() => reopened.close());
+    const reopenedSnapshot = await reopened.snapshotAtaMaster();
+    assert.deepEqual(reopenedSnapshot.geometry, ataGeometry);
+    assert.deepEqual(Buffer.from(reopenedSnapshot.bytes), disk);
     writeFileSync('ata-source.img', disk);
     writeFileSync('ata-bios.bin', bios);
     execFileSync(process.execPath, [process.env.npm_execpath, 'exec', '--offline', '--', 'bw-pc-run',
