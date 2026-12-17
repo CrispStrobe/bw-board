@@ -230,7 +230,10 @@ export class CompiledDigitalCircuit {
         for(const n of this.#snapshotDirty) {
             const watchers=this.#watchers[n];
             if(watchers&&(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n]))
-                for(const watcher of watchers)watcher.revision=revision;
+                for(const watcher of watchers) {
+                    if(watcher.group)watcher.group.changed|=watcher.mask;
+                    else watcher.revision=revision;
+                }
             this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
@@ -358,6 +361,28 @@ export class CompiledDigitalCircuit {
         const nets=new Set();
         for(const [part,pin] of terminals)nets.add(this.#lookup(part,pin).net);
         return this.#watchNets(nets);
+    }
+    watchPinGroups(groups) {
+        if(!Array.isArray(groups)||groups.length>32)throw new RangeError('compiled watch groups 0..32');
+        const masks=new Map();
+        for(const [index,terminals] of groups.entries()) {
+            for(const [part,pin] of terminals) {
+                const {net}=this.#lookup(part,pin);
+                masks.set(net,(masks.get(net)??0)|(1<<index));
+            }
+        }
+        const group={changed:(2**groups.length-1)|0};
+        for(const [net,mask] of masks) {
+            const watchers=this.#watchers[net]??=[];
+            const watcher={group,mask};
+            if(Array.isArray(watchers))watchers.push(watcher);
+            else watchers.add(watcher);
+        }
+        return ()=>{
+            const changed=group.changed;
+            group.changed=0;
+            return changed;
+        };
     }
     bind(part) {
         if(this.#bound.has(part))return this.#bound.get(part);

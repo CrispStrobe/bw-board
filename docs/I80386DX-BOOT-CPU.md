@@ -993,6 +993,16 @@ the same board reports. Calling the Wasm bus, UART and PIT per phase
 took 6.21 and 5.03 CPU seconds. The circuit uses the JavaScript
 devices by default.
 
+The populated compiled board now schedules bank updates from changed
+physical nets and samples identical ordered address nets once per
+settlement pass. Three interleaved pairs ran `DIR /B` from the saved
+original FreeDOS prompt. Median execution time fell from 9.46 to 7.53
+seconds elapsed and from 10.23 to 8.28 seconds of host CPU time. Each
+run returned to the next prompt after 4,903,936 phases and produced the
+same listing and board report. In two additional pairs covering the
+first 750,000 cold phases, median host CPU time fell from 2.43 to 2.03
+seconds with matching reports.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

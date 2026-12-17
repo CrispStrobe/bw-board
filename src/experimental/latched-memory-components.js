@@ -124,13 +124,13 @@ export class DigitalBusMemoryAdapter {
         this.state = model.init(this.device); this.writes = 0;
     }
     part() { return {id: this.id, pins: [...this.model.terminals], outputs: bitPins('d', 8)}; }
-    scheduledBinding(binding) {
+    scheduledBinding(binding, watchBanks = true) {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
         const controlPins = [...MEMORY_CONTROL_PINS, this.select];
-        const controls = binding.watch(controlPins);
+        const controls = watchBanks ? binding.watch(controlPins) : null;
         // Banks with different select lines often sit on the same address
         // and data nets. Monitor that shared bus separately from controls.
-        const bus = binding.watch(this.model.terminals.filter(pin => !controlPins.includes(pin)));
+        const bus = watchBanks ? binding.watch(this.model.terminals.filter(pin => !controlPins.includes(pin))) : null;
         const controlReaders = binding.pinReader ?
             Object.fromEntries(controlPins.map(pin => [pin, binding.pinReader(pin)])) : null;
         const readControl = controlReaders ? pin => controlReaders[pin]() : undefined;
@@ -146,7 +146,9 @@ export class DigitalBusMemoryAdapter {
             else drivePins(byte);
         });
         let again=true;
-        return {...binding,readControl,readControlWord,readAddress,readData,driveData,needsUpdate:()=>{
+        const pins = {...binding,readControl,readControlWord,readAddress,readData,driveData};
+        if (!watchBanks) return pins;
+        return {...pins,needsUpdate:()=>{
             const controlChange=controls();
             if(this.model.eventDrivenUpdate!==this.model.update || again || controlChange) {
                 // Consume prior bus changes before previewing a waking bank.
@@ -240,6 +242,82 @@ export function createScheduledBusMemorySettlement(circuit, memories) {
         settleResolvedBusMemories(circuit, memories, 8, bindings);
         active = memories.some(memory => memory.state._cycle !== 'idle');
         stable = true;
+    };
+}
+
+// Clocked board memories share address and control nets. A changed-net mask
+// preflights just the affected banks while keeping all writes transactional.
+export function createMaskedBusMemorySettlement(circuit, memories) {
+    if (memories.length > 32) return createScheduledBusMemorySettlement(circuit, memories);
+    const bindings = memories.map(bank => bank.scheduledBinding(circuit.bind(bank.id), false));
+    // Banks can share an address sample only if their ordered physical
+    // address nets match. Keep each bank's checked reader for diagnostics.
+    const addressGroups = new Map();
+    let sampleEpoch = 0;
+    for (const [i, bank] of memories.entries()) {
+        const binding = bindings[i], checkedRead = binding.readAddress;
+        if (!checkedRead) continue;
+        const key = JSON.stringify(MEMORY_ADDRESS_PINS.map(pin => circuit.root(`${bank.id}.${pin}`)));
+        let group = addressGroups.get(key);
+        if (!group) {
+            group = {read: binding.tryVectorReader(MEMORY_ADDRESS_PINS), epoch: -1, value: null};
+            addressGroups.set(key, group);
+        }
+        binding.readAddress = () => {
+            if (group.epoch !== sampleEpoch) {
+                group.value = group.read();
+                group.epoch = sampleEpoch;
+            }
+            return group.value ?? checkedRead();
+        };
+    }
+    const controls = memories.map(bank => [...MEMORY_CONTROL_PINS, bank.select]);
+    const controlChanges = circuit.watchPinGroups(memories.map((bank, i) =>
+        controls[i].map(pin => [bank.id, pin])));
+    const busChanges = circuit.watchPinGroups(memories.map((bank, i) =>
+        bank.model.terminals.filter(pin => !controls[i].includes(pin)).map(pin => [bank.id, pin])));
+    const models = new Map();
+    for (const [i, bank] of memories.entries()) {
+        models.set(bank.model, (models.get(bank.model) ?? 0) | (1 << i));
+    }
+    const modelMasks = [...models];
+    const previews = new Array(memories.length);
+    const all = (2 ** memories.length - 1) | 0;
+    let active = 0, again = all;
+    return () => {
+        circuit.settle();
+        let eager = 0;
+        for (const [model, mask] of modelMasks) {
+            if (model.eventDrivenUpdate !== model.update) eager |= mask;
+        }
+        for (let pass = 0; pass < 8; pass++) {
+            const pending = again | controlChanges() | (busChanges() & active) | eager;
+            if (!pending) return;
+            // Keep a retry valid if any preview throws before the commit loop.
+            again = pending;
+            sampleEpoch++;
+            for (let bits = pending; bits; bits &= bits - 1) {
+                const i = 31 - Math.clz32(bits & -bits);
+                const binding = bindings[i];
+                previews[i] = memories[i].preview(binding.require, binding);
+            }
+            again = 0;
+            for (let bits = pending; bits; bits &= bits - 1) {
+                const bit = bits & -bits, i = 31 - Math.clz32(bit);
+                const preview = previews[i];
+                previews[i] = null;
+                const binding = bindings[i];
+                preview.commit();
+                if (preview.changed) again |= bit;
+                if (memories[i].state._cycle === 'idle') active &= ~bit;
+                else active |= bit;
+                if (preview.output !== undefined) binding.driveData(preview.output);
+                else if (preview.drives) binding.drive(preview.drives);
+            }
+            circuit.settle();
+            if (!again) return;
+        }
+        throw new CircuitFault('MEMORY_NON_CONVERGENT', 'no fixpoint after 8 passes');
     };
 }
 

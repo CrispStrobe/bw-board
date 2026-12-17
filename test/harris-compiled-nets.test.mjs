@@ -5,7 +5,7 @@ import {CompiledDigitalCircuit} from '../src/experimental/compiled-digital-circu
 import {createHarrisMemoryBoard} from '../src/experimental/harris-80c286-memory-board.js';
 import {registerBusMemory} from '../src/devices/bus-memory.js';
 import {getDevice} from '../src/devices.js';
-import {createScheduledBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from '../src/experimental/latched-memory-components.js';
+import {createMaskedBusMemorySettlement, createScheduledBusMemorySettlement, DigitalBusMemoryAdapter, settleBusMemories} from '../src/experimental/latched-memory-components.js';
 registerBusMemory();
 const wire=(from,to)=>({from,fromTerminal:'p',to,toTerminal:'p'});
 const pair=options=>[new DigitalCircuit({enabled:true,...options}),new CompiledDigitalCircuit({enabled:true,...options})];
@@ -495,7 +495,7 @@ test('a stable memory group skips polling and wakes for writes, overrides and po
     assert.throws(() => drive({vcc: 'Z'}), /FLOATING: ram\.vcc/);
 });
 
-test('an idle peer skips address polling during a read but still sees select and power changes', () => {
+for (const masked of [false, true]) test(`an idle peer skips address polling but sees select and power changes (masked=${masked})`, () => {
     const makeBank = (id, contents) => new DigitalBusMemoryAdapter({
         enabled: true, id, kind: '62256', model: getDevice('62256'),
         contents: Uint8Array.from(contents), writeJournal: true
@@ -503,30 +503,39 @@ test('an idle peer skips address polling during a read but still sees select and
     const first = makeBank('first', [0x11, 0x11]);
     const second = makeBank('second', [0x22, 0x33]);
     const common = first.part().pins;
-    const sourcePins = [...common, 'second_select', 'second_power'];
+    const sourcePins = [...common, 'second_select', 'second_power', 'second_address'];
     const net = new CompiledDigitalCircuit({
         enabled: true,
         parts: [first.part(), second.part(), {id: 'source', pins: sourcePins, outputs: sourcePins}],
         wires: [first, second].flatMap(bank => common.map(pin => ({
             from: 'source',
             fromTerminal: bank === second && pin === 'csb' ? 'second_select' :
-                bank === second && pin === 'vcc' ? 'second_power' : pin,
+                bank === second && pin === 'vcc' ? 'second_power' :
+                    bank === second && masked && pin === 'a0' ? 'second_address' : pin,
             to: bank.id,
             toTerminal: pin
         })))
     });
     let secondBusPolls = 0;
-    const originalBinding = second.scheduledBinding.bind(second);
-    second.scheduledBinding = binding => originalBinding({...binding, watch(pins) {
-        const changed = binding.watch(pins);
-        if (!pins.includes('a0')) return changed;
-        return () => {
+    if (masked) {
+        const preview = second.preview.bind(second);
+        second.preview = (...args) => {
             secondBusPolls++;
-            return changed();
+            return preview(...args);
         };
-    }});
+    } else {
+        const originalBinding = second.scheduledBinding.bind(second);
+        second.scheduledBinding = binding => originalBinding({...binding, watch(pins) {
+            const changed = binding.watch(pins);
+            if (!pins.includes('a0')) return changed;
+            return () => {
+                secondBusPolls++;
+                return changed();
+            };
+        }});
 
-    const settle = createScheduledBusMemorySettlement(net, [first, second]);
+    }
+    const settle = (masked ? createMaskedBusMemorySettlement : createScheduledBusMemorySettlement)(net, [first, second]);
     const read = net.bind('first').vectorReader(first.part().outputs);
     const drive = values => {
         net.drive('source', values);
@@ -543,7 +552,11 @@ test('an idle peer skips address polling during a read but still sees select and
     assert.equal(secondBusPolls, initialPolls);
 
     drive({csb: 1, second_select: 0});
-    assert.equal(read(), 0x33);
+    assert.equal(read(), masked ? 0x22 : 0x33);
+    if (masked) {
+        drive({a0: 0, second_address: 1});
+        assert.equal(read(), 0x33);
+    }
     assert.ok(secondBusPolls > initialPolls);
     drive({csb: 0, second_select: 1});
     assert.equal(read(), 0x11);
@@ -605,4 +618,34 @@ test('packed memory output drives zero as data and releases every pin on deselec
     drive({ceb: 1});
     assert.deepEqual(outputs.at(-1), [0, 0xff]);
     assert.throws(readData, {code: 'FLOATING'});
+});
+
+test('masked memory settlement preserves a staged write when a later bank faults', () => {
+    const banks = ['first', 'second'].map(id => new DigitalBusMemoryAdapter({
+        enabled: true, id, kind: '62256', model: getDevice('62256'), writeJournal: true
+    }));
+    const pins = banks[0].part().pins;
+    const source = [...pins, 'second_power', 'second_select'];
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [...banks.map(bank => bank.part()), {id: 'source', pins: source, outputs: source}],
+        wires: banks.flatMap(({id}) => pins.map(pin => ({from: 'source', to: id,
+            fromTerminal: id === 'second' && pin === 'vcc' ? 'second_power' :
+                id === 'second' && pin === 'csb' ? 'second_select' : pin, toTerminal: pin})))
+    });
+    const settle = createMaskedBusMemorySettlement(net, banks);
+    net.drive('source', Object.fromEntries(source.map(pin =>
+        [pin, Number(['vcc', 'second_power', 'second_select', 'csb', 'oeb', 'web', 'd0'].includes(pin))])));
+    settle();
+    net.drive('source', {csb: 0, web: 0});
+    settle();
+    assert.deepEqual(banks[0].inspect().pending, {a: 0, byte: 1});
+
+    net.drive('source', {web: 1, second_power: 'Z'});
+    assert.throws(settle, /FLOATING: second\.vcc/);
+    assert.equal(banks[0].inspect().writes, 0);
+    net.drive('source', {second_power: 1});
+    settle();
+    assert.equal(banks[0].inspect().bytes[0], 1);
+    assert.equal(banks[0].inspect().writes, 1);
+    assert.equal(banks[1].inspect().writes, 0);
 });
