@@ -84,6 +84,17 @@ the prompt at 40,750,000 emulator steps, ran `DIR C:`, and returned
 to the prompt at 45,800,000 steps. The experiment used the default
 guest cycle charge of six.
 
+A follow-up routed byte immediates through the existing single-byte
+fetch. Three headless runs per variant on an Apple M1 with Node v26.4.0
+rotated the execution order. Compared with the direct-address decoder
+alone, the median time to the prompt fell from 8.01 to 7.35 seconds
+elapsed and from 8.63 to 8.46 seconds of host CPU time. The elapsed
+ranges overlapped (7.66–8.75 seconds and 7.28–9.42 seconds, respectively).
+A third variant also specialized byte data reads and writes. It had
+median times of 7.45 seconds elapsed and 8.51 seconds of host CPU time.
+All nine runs reached the prompt at 40,750,000 steps and completed
+the FAT16 directory check at 45,800,000 steps.
+
 For interactive DOS, use the functional AT/VGA profile. Use the wired
 board when diagnosing CPU, memory, or peripheral pins. Its boot time
 counts individual bus phases and needs a separate measurement from

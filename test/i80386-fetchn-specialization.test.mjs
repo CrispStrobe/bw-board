@@ -103,3 +103,22 @@ test('a byte immediate at the instruction-length limit faults before fetching', 
   assert.equal(cpu.eip, 0x100);
   assert.equal(cpu._instructionBytes, 15);
 });
+
+test('a fault fetching an 8-bit immediate leaves the instruction restartable', () => {
+  const {cpu} = fixture();
+  const fault = new I80386Fault(14, 0, 'authored immediate fault');
+  const addresses = [];
+  cpu.al = 0x7f;
+  cpu.fetch = address => {
+    addresses.push(address);
+    if (address === 0x101) throw fault;
+    return 0x04; // ADD AL, imm8
+  };
+
+  assert.throws(() => cpu.step(), error => error === fault);
+  assert.deepEqual(addresses, [0x100, 0x101]);
+  assert.equal(cpu.eip, 0x100);
+  assert.equal(cpu._instructionBytes, 1);
+  assert.equal(cpu.al, 0x7f);
+  assert.equal(cpu.cycles, 0);
+});
