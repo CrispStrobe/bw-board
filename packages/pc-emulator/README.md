@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.6.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.7.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -44,8 +44,10 @@ to its prior run or pause state. Open **Change floppy**, choose an image and sel
 **Mount in A:** to change disks without rebooting. Use **Eject floppy** to
 leave the drive empty. Save the current floppy first if you need to keep
 its writes. The player pauses for the change and restores the previous run
-state. The guest sees a disk-change signal. Reset cancels any in-flight
-floppy I/O and keeps the drive as it is. The boot form still uses its
+state. The guest sees a disk-change signal. Reset keeps mounted disk images
+and their committed writes. If a floppy or hard-disk write is still in
+progress, finish it or explicitly allow discarding it before resetting.
+The boot form still uses its
 selected files. Select **Write-protect floppy** before booting or mounting
 to make the guest see a read-only floppy for that mount. The CLI equivalent
 is `--floppy-read-only` with `--floppy`. The original file stays on the host

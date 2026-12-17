@@ -105,6 +105,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         floppy.set([0x42, 0x57, 0x38, 0x36]);
         let terminated = 0;
         let nativeBoot = false;
+        let resetRequests = 0;
         const terminate = Worker.prototype.terminate;
         Worker.prototype.terminate = function () { terminated++; return terminate.call(this); };
         const post = Worker.prototype.postMessage;
@@ -124,6 +125,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let inputRequestCount = 0;
         const inputTraffic = [];
         Worker.prototype.postMessage = function (message, ...rest) {
+            if (message.command === 'reset') resetRequests++;
             if (['mouse', 'serial', 'advance'].includes(message.command)) {
                 inputTraffic.push({number: ++inputRequestCount, command: message.command, args: message.args});
                 if (inputTraffic.length > 16) inputTraffic.shift();
@@ -219,6 +221,17 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
                 !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
             assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
+            const beforeGuardedReset = resetRequests;
+            get('reset').click();
+            await wait(() => get('error').textContent.includes('hard disk has a write in progress') ||
+                resetRequests !== beforeGuardedReset, 'reset checks a pending ATA write');
+            assert(resetRequests === beforeGuardedReset && !get('pause').disabled,
+                'refused reset leaves the ATA write and the running guest intact');
+            get('discard-hdd-writes').checked = true;
+            get('reset').click();
+            await wait(() => resetRequests === beforeGuardedReset + 1 && serialText() === '>' &&
+                !get('pause').disabled && !get('hdd-write-guard').hidden && !get('discard-hdd-writes').checked,
+                'explicit discard permits reset and the new ATA write needs separate permission');
             get('execution-panel').open = true;
             await wait(() => get('execution-stats').textContent === 'WASM blocks · 0 steps in 0 batches',
                 '16-bit disk guest reports WASM enabled with no accelerated work');
@@ -655,6 +668,12 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         pressKey('KeyB');
         await wait(() => serialText() === '' &&
             get('floppy-status').textContent.includes('write in progress'), 'pending floppy write appears before the first sector commits');
+        const beforeFloppyReset = resetRequests;
+        get('reset').click();
+        await wait(() => get('error').textContent.includes('floppy has a write in progress') ||
+            resetRequests !== beforeFloppyReset, 'reset checks a pending floppy write');
+        assert(resetRequests === beforeFloppyReset && !get('pause').disabled,
+            'refused reset leaves the floppy write and the running guest intact');
         get('demo').click();
         await wait(() => get('error').textContent.includes('floppy has a write in progress') &&
             !get('pause').disabled, 'pending floppy write prevents another boot and preserves run state');
