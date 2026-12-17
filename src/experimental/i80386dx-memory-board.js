@@ -850,20 +850,25 @@ export function createI80386DXMemoryBoard({
         const drive = binding.vectorDriver(pins);
         let lastValue, lastRelease;
         return (value, release = 0) => {
-            if (value === lastValue && release === lastRelease) return;
+            if (value === lastValue && release === lastRelease) return false;
             drive(value, release);
             lastValue = value;
             lastRelease = release;
+            return true;
         };
     };
     const bindOutput = (part, pin) => {
-        if (!compiled) return value => circuit.drive(part, {[pin]: value});
+        if (!compiled) return value => {
+            circuit.drive(part, {[pin]: value});
+            return true;
+        };
         const drive = circuit.bind(part).pinDriver(pin);
         let lastValue;
         return value => {
-            if (value === lastValue) return;
+            if (value === lastValue) return false;
             drive(value);
             lastValue = value;
+            return true;
         };
     };
     const bindLevel = (part, pin) => compiled ? circuit.bind(part).levelReader(pin) :
@@ -1181,6 +1186,8 @@ export function createI80386DXMemoryBoard({
                 input.drive(Number(!input.asserted));
             }
             circuit.settle();
+            // The nets are settled here. Each of the following device
+            // transitions can skip a settle if it leaves its output latched.
             if (burstChannel !== null) {
                 const {model, readRequest} = streams.get(burstChannel);
                 const requestLevel = readRequest();
@@ -1191,8 +1198,7 @@ export function createI80386DXMemoryBoard({
                     burstChannel = null;
                 } else {
                     yieldISABus();
-                    driveDMAHold(Number(holdLevel));
-                    circuit.settle();
+                    if (driveDMAHold(Number(holdLevel))) circuit.settle();
                 }
             } else if (isaDMA && !reset && !isaTransferGranted) {
                 for (const {model, readRequest} of dmaStreams) {
@@ -1200,8 +1206,7 @@ export function createI80386DXMemoryBoard({
                 }
                 if (!busHeld && isaBusYield) isaBusYield--;
                 const primary = isaBusYield === 0 ? isaDMA.nextTransfer() : null;
-                driveDMAHold(Number(holdLevel || Boolean(primary)));
-                circuit.settle();
+                if (driveDMAHold(Number(holdLevel || Boolean(primary)))) circuit.settle();
                 const primaryEligible = !cascade || cascade.request(readCascadeRequest());
                 // AT channel 4 has priority over the secondary's own channel 5.
                 const next = primaryEligible && primary;
@@ -1213,8 +1218,7 @@ export function createI80386DXMemoryBoard({
                 const timerReset = readTimerReset();
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
                 const clockLevel = Math.floor(timerPhases / PIT_CLOCK_HALF_PERIOD) % 2;
-                driveTimerClock(clockLevel);
-                circuit.settle();
+                if (driveTimerClock(clockLevel)) circuit.settle();
                 const clock = readTimerClock();
                 if (timerReset) {
                     timer.reset();
@@ -1231,8 +1235,7 @@ export function createI80386DXMemoryBoard({
             }
             if (controller) {
                 if (timer) {
-                    driveTimerOutput(pitOutput);
-                    circuit.settle();
+                    if (driveTimerOutput(pitOutput)) circuit.settle();
                 }
                 if (readPICReset()) {
                     controller.reset();
@@ -1240,8 +1243,7 @@ export function createI80386DXMemoryBoard({
                     sampleAfterPICReset = true;
                 } else samplePIC();
                 if (interrupts) {
-                    drivePICInterrupt(Number(controller.intActive));
-                    circuit.settle();
+                    if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
                 }
             }
             if (cascade) {
@@ -1249,16 +1251,18 @@ export function createI80386DXMemoryBoard({
                 cascadeLines.dreq4 = dreq4;
                 const primaryHold = cascade.request(dreq4);
                 cascadeLines.hold = Number(dmaJob?.channel >= 5 || primaryHold);
-                driveCascadeHold(cascadeLines.hold);
-                circuit.settle();
+                if (driveCascadeHold(cascadeLines.hold)) circuit.settle();
             }
             if (cpuPins) {
                 const {address, data, controlValue, controlZ} = cpu.beginPhase(readCPUTerminal, 'vector');
-                driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
-                driveData(data ?? 0, data === null ? 0xffffffff : 0);
-                driveCPUControl(controlValue, controlZ);
-            } else circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
-            circuit.settle();
+                const addressChanged = driveAddress(address ?? 0, address === null ? 0x3fffffff : 0);
+                const dataChanged = driveData(data ?? 0, data === null ? 0xffffffff : 0);
+                const controlChanged = driveCPUControl(controlValue, controlZ);
+                if (addressChanged || dataChanged || controlChanged) circuit.settle();
+            } else {
+                circuit.drive('cpu', cpu.beginPhase(readCPUTerminal));
+                circuit.settle();
+            }
             if (cascade) {
                 const granted = cascadeLines.hold && readCascadeGrant();
                 const grantWord = granted && dmaJob?.channel >= 5;
@@ -1375,8 +1379,7 @@ export function createI80386DXMemoryBoard({
                 else core.setState(preview.getState());
             }
             if (timer) {
-                driveTimerOutput(pitOutput);
-                circuit.settle();
+                if (driveTimerOutput(pitOutput)) circuit.settle();
                 timerLevel = readTimerProbe();
             }
             if (controller) {
@@ -1386,8 +1389,7 @@ export function createI80386DXMemoryBoard({
                     circuit.settle();
                     samplePIC();
                 } else if (timer && write && accessed === timer) samplePIC();
-                drivePICInterrupt(Number(controller.intActive));
-                circuit.settle();
+                if (drivePICInterrupt(Number(controller.intActive))) circuit.settle();
                 picLevel = readPICProbe();
             }
             if (nextPost !== null) {

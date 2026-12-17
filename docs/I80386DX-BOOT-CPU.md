@@ -1603,6 +1603,14 @@ on the final revision over 4,194,304 phases took 14.41 seconds
 elapsed versus 15.59 seconds for the baseline, with the same state
 and output checks.
 
+At already-settled boundaries, the compiled phase loop settles again
+only if its next DMA, timer, IRQ, or CPU drive changes an output.
+Probes still read the settled nets. Three alternating pairs of
+524,288 FreeDOS startup phases used 3.1–9.7% less host CPU time.
+Elapsed times varied under host load. Each pair matched its
+checkpoints and finished with identical memory, floppy, and COM1
+output.
+
 A profile of the original FreeDOS floppy between phases 21,000,192
 and 25,000,000 covered roughly 350,000 retired instructions after
 language selection. No further floppy DMA completed in that interval.

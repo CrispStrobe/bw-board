@@ -21,6 +21,24 @@ function read(board, address, length) {
     });
 }
 
+test('compiled settled outputs match reference phases during floppy DMA and timer ticks', () => {
+    const reference = boot('reference', {count: 4, pic: true, pit: true});
+    const compiled = boot('compiled', {count: 4, pic: true, pit: true});
+    for (let phase = 0; phase < 1600; phase++) {
+        const inputs = {holdReady: phase % 17 < 3};
+        assert.deepEqual(compiled.stepPhase(inputs), reference.stepPhase(inputs));
+        const state = compiled.snapshot();
+        assert.deepEqual(state, reference.snapshot());
+        if (state.cpu.status === 'halted') {
+            assert.equal(state.isa8237.transferred, 4);
+            assert.ok(state.pit.ticks > 0);
+            assert.deepEqual(read(compiled, 0x600, 4), read(reference, 0x600, 4));
+            return;
+        }
+    }
+    assert.fail('floppy ROM did not finish the short DMA transfer');
+});
+
 for (const backend of ['reference', 'compiled']) {
     test(`${backend}: ROM reads all 512 diskette bytes through the cascade and polls wired IRQ6`, () => {
         const board = boot(backend, {pic: true});
