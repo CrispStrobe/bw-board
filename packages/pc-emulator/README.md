@@ -15,9 +15,14 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.10.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.11.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
+
+Set `--rtc-utc 2024-02-29T12:34:56Z` to choose the CLI guest's starting
+clock. The Worker and Node APIs accept the equivalent `rtcUnixSeconds`
+option. The clock advances with simulated cycles, and Reset returns it to
+the selected time. Omit the option for the machine profile's default.
 
 ## Browser player
 

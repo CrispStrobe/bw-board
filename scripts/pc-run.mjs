@@ -28,6 +28,7 @@ Media
 Execution
   --native-blocks            Enable experimental WASM blocks for eligible 32-bit code
   --guest-ms N               Simulated budget, 1–60000 ms (default 1000)
+  --rtc-utc TIMESTAMP        Guest clock at boot in YYYY-MM-DDTHH:MM:SSZ
   --key MS:BYTE              Schedule a raw keyboard scancode (repeatable)
   --serial-in MS:BYTE        Schedule a COM1 receive byte (repeatable)
   --wall-ms N                Worker deadline, 1–300000 ms (default 120000)
@@ -43,7 +44,7 @@ Bytes accept decimal or 0x-prefixed hex. Outputs require new file paths.
 `;
 
 const mediaLimits = {bios: 64 * 1024, 'vga-rom': 40 * 1024, floppy: 1440 * 1024, hdd: 64 * 1024 * 1024};
-const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms',
+const valueOptions = Object.fromEntries([...Object.keys(mediaLimits), 'profile', 'guest-ms', 'wall-ms', 'rtc-utc',
     'blank-floppy', 'screen', 'save-floppy', 'save-hdd', 'report', 'ata-layout', 'boot-order'].map(name => [name, {type: 'string'}]));
 const options = {...valueOptions, help: {type: 'boolean', short: 'h'}, demo: {type: 'boolean'},
     'native-blocks': {type: 'boolean'}, 'floppy-read-only': {type: 'boolean'}, 'floppy-file': {type: 'string', multiple: true},
@@ -55,6 +56,17 @@ function duration(value, name, maximum) {
         throw new RangeError(`--${name} must be an integer from 1 to ${maximum}`);
     }
     return number;
+}
+
+function parseRtcUtc(value) {
+    if (value === undefined) return undefined;
+    const millis = Date.parse(value);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) ||
+        !Number.isFinite(millis) || millis < 0 || millis >= Date.UTC(2100, 0, 1) ||
+        new Date(millis).toISOString() !== value.slice(0, -1) + '.000Z') {
+        throw new RangeError('--rtc-utc must be a valid UTC time in YYYY-MM-DDTHH:MM:SSZ from 1970 through 2099');
+    }
+    return millis / 1000;
 }
 
 function schedule(entries, kind, budget) {
@@ -131,6 +143,7 @@ async function run(values) {
     if (values['ata-layout'] !== undefined && !values.hdd) throw new Error('--ata-layout requires --hdd');
     const guestMs = duration(values['guest-ms'] ?? '1000', 'guest-ms', 60000);
     const wallMs = duration(values['wall-ms'] ?? '120000', 'wall-ms', 300000);
+    const rtcUnixSeconds = parseRtcUtc(values['rtc-utc']);
     const inputs = [
         ...schedule(values.key ?? [], 'Keyboard', guestMs),
         ...schedule(values['serial-in'] ?? [], 'Serial', guestMs)
@@ -154,7 +167,7 @@ async function run(values) {
         bootOrder: values['boot-order'],
         nativeBlocks: values['native-blocks'],
         floppyWriteProtected: values['floppy-read-only'],
-        media, ataGeometry
+        media, ataGeometry, rtcUnixSeconds
     },
         {worker: createNodeI80386Worker(), signal: deadline});
     const budget = guestMs * 1e6;
@@ -195,7 +208,7 @@ async function run(values) {
         if (values.report) {
             const guestElapsedNs = final.timeNs - startNs;
             const report = {
-                schema: 'bw.pc-run.v1', profile, timeNs: final.timeNs.toString(), inputsDelivered: cursor,
+                schema: 'bw.pc-run.v1', profile, rtcUnixSeconds, timeNs: final.timeNs.toString(), inputsDelivered: cursor,
                 stop: final.status === 'halted' ? 'halted' : 'budget', haltReason: final.haltReason,
                 execution: {...final.execution, guestElapsedNs: guestElapsedNs.toString(), runWallMs,
                     realtimeFactor: runWallMs > 0 ? Number(guestElapsedNs) / (runWallMs * 1e6) : null},
