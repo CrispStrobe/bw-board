@@ -364,6 +364,20 @@ export class CompiledDigitalCircuit {
         };
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
+            levelReader:pin=>{
+                const net=lookup(pin).net;
+                return ()=>decode[this.#publishedLevels[net]];
+            },
+            pinDriver:pin=>{
+                const info=lookup(pin);
+                if(info.driver===undefined)throw new Error(`not an output ${info.key}`);
+                const driver=info.driver;
+                return value=>{
+                    const code=encode(value);
+                    if(code<0)throw new Error(`invalid logic level ${value}`);
+                    this.#apply(driver,code);
+                };
+            },
             pinReader:pin=>{
                 const info=lookup(pin);
                 return ()=>this.#require(info);

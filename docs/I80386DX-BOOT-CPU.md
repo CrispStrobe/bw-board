@@ -1588,6 +1588,21 @@ from 25.32 to 24.34 seconds. The pair matched CPU and device snapshots
 every 16,384 phases, with identical memory and write counts, floppy
 contents, and COM1 output at the end.
 
+The board prebinds its scalar control drivers and probes to the edited
+netlist. The phase loop reuses its DMA channel and external
+end-of-process switch lists and creates the POST/SRAM signal record
+when a snapshot is requested. In three pairs of 1,048,576 startup
+phases, the combined change used 3.6–7.6% less host CPU time and took
+4.5–6.8% less elapsed time. Each pair matched its checkpoints and
+finished with identical memory, floppy, and COM1 output. A longer
+8,388,608-phase comparison took 28.12 seconds elapsed before the
+change and 25.39 seconds after it. Host CPU time fell from 28.67 to
+25.65 seconds. Both versions retired 784,893 instructions and
+transferred 58,880 bytes through floppy DMA. A confirmation run
+on the final revision over 4,194,304 phases took 14.41 seconds
+elapsed versus 15.59 seconds for the baseline, with the same state
+and output checks.
+
 A profile of the original FreeDOS floppy between phases 21,000,192
 and 25,000,000 covered roughly 350,000 retired instructions after
 language selection. No further floppy DMA completed in that interval.

@@ -50,6 +50,36 @@ test('compiled batches remain atomic with case aliases and bound readers use set
     assert.equal(fast.settle(),0);assert.deepEqual(fast.snapshot,ref.snapshot);
     assert.throws(()=>bound.read('missing'),/unknown terminal/);
 });
+test('bound scalar pins retain settled levels and contention diagnostics', () => {
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            {id: 'source', pins: ['p', 'input'], outputs: ['p']},
+            {id: 'peer', pins: ['p'], outputs: ['p']}
+        ],
+        wires: [wire('source', 'peer')]
+    });
+    const output = net.bind('source');
+    const drive = output.pinDriver('p');
+    const probe = net.bind('peer').levelReader('p');
+    assert.equal(probe(), 'Z');
+    assert.throws(() => output.pinDriver('input'), /not an output source.input/);
+
+    drive(1);
+    net.resolve();
+    assert.equal(probe(), 'Z');
+    net.settle();
+    assert.equal(probe(), 1);
+    assert.throws(() => drive(2), /invalid logic level/);
+    net.drive('peer', {p: 0});
+    net.settle();
+    assert.equal(probe(), 'X');
+    assert.throws(() => net.require('peer', 'p'), {code: 'CONTENTION'});
+    drive('Z');
+    net.settle();
+    assert.equal(probe(), 0);
+});
+
 test('compiled vector readers preserve bit 31 and reject nonbinary inputs', () => {
     const pins = Array.from({length: 32}, (_, bit) => `a${bit}`);
     const value = read => ({ready: Number(read() === 0x80000001)});
