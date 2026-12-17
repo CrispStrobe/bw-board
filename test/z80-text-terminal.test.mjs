@@ -13,6 +13,8 @@ import { extractZ80Machine } from '../src/z80-extract.js';
 import { Z80Machine } from '../src/z80-machine.js';
 import { FUNSCII } from '../src/funscii-font.js';
 import { PS2Keyboard, PS2Capture } from '../src/ps2.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 // The CRTC renderer reads glyph bytes MSB-left; FUNSCII is LSB-left.
 const FONT = Uint8Array.from(FUNSCII, (byte) => {
@@ -207,3 +209,111 @@ test('removing the CRTC chip select refuses by pin name', () => {
     assert.equal(r.ok, false);
     assert.match(r.reasons.join('; '), /crtc1\.csb is undriven/);
 });
+
+test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
+    const candidates = [
+        process.env.BBCZ80_COM,
+        join(import.meta.dirname, '..', '..', 'brickwright', 'overlay', 'scratch-gui', 'static', 'roms', 'bbcbasic.com'),
+        join(process.env.HOME || '', 'code', 'BBCZ80', 'bin', 'cpm', 'BBCBASIC.COM'),
+    ].filter(Boolean);
+    const comPath = candidates.find((p) => existsSync(p));
+    if (!comPath) { t.skip('no redistributable BBCBASIC.COM beside this checkout'); return; }
+    const com = readFileSync(comPath);
+    const crtcCfg = { kind: 'crtc', name: 'crtc1', at: 0x00, vramAt: 0xf000, vramSize: 0x0800, charset: FONT };
+    const m = new Z80Machine({
+        clockHz: 4_000_000,
+        regions: [{ kind: 'ram', start: 0, end: 0xffff }],
+        ports: [crtcCfg, { kind: 'acia6850', name: 'acia1', at: 0x80 }],
+    }, {});
+    m.load(com, 0x0100);
+    m.mem[0x0000] = 0x76;
+    m.mem[0x0005] = 0xc3; m.mem[0x0006] = 0x00; m.mem[0x0007] = 0xfe;
+    m.mem[0xfe00] = 0xc9;
+    m.cpu.pc = 0x0100; m.cpu.sp = 0xfdff;
+
+    const crtc = m.chips.crtc1;
+    // Terminal setup: the same 40-column geometry the reset program installs.
+    for (const [reg, val] of [[0, 49], [1, 40], [6, 25], [9, 7], [10, 0x20]]) {
+        crtc.write(0, reg); crtc.write(1, val);
+    }
+    const BDOS = 0xfe00;
+    const keys = [];
+    const lines = ['10 PRINT 6*7'];
+    let raw = '', phase = 'boot', runMark = -1, prevCh = 10, tailPrompt = false, cursor = 0;
+    const type = (s) => { for (const ch of s) keys.push(ch.charCodeAt(0)); };
+    const emit = (ch) => {
+        raw += String.fromCharCode(ch);
+        crtc.vram[cursor] = ch & 0xff;
+        cursor = (cursor + 1) & 0x07ff;
+        tailPrompt = ch === 0x3e && (prevCh === 10 || prevCh === 13);
+        prevCh = ch;
+        if (runMark === -1 && /RUN\r?\n$/.test(raw)) runMark = raw.length;
+    };
+    const ret = () => { m.cpu.pc = m.cpu._pop16(); };
+    const setA = (v) => { m.cpu.a = v & 0xff; m.cpu.l = v & 0xff; };
+    m.pcTraps.set(BDOS, () => {
+        const cpu = m.cpu;
+        switch (cpu.c) {
+            case 0: return 17;
+            case 1:
+                if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; }
+                setA(keys.shift()); break;
+            case 2: emit(cpu.e); break;
+            case 6:
+                if (cpu.e === 0xff) setA(keys.length ? keys.shift() : 0);
+                else if (cpu.e === 0xfe) setA(keys.length ? 0xff : 0);
+                else if (cpu.e === 0xfd) { if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; } setA(keys.shift()); }
+                else emit(cpu.e);
+                break;
+            case 9: {
+                let a = cpu.de;
+                for (let i = 0; i < 4096; i++) {
+                    const ch = m.mem[a];
+                    if (ch === 0x24) break;
+                    emit(ch); a = (a + 1) & 0xffff;
+                }
+                break;
+            }
+            case 10: {
+                const buf = cpu.de; const max = m.mem[buf]; let count = 0;
+                while (count < max) {
+                    if (!keys.length) { ret(); cpu.pc = 0x0005; return 17; }
+                    const ch = keys.shift();
+                    if (ch === 13) break;
+                    m.mem[(buf + 2 + count) & 0xffff] = ch; emit(ch); count++;
+                }
+                m.mem[(buf + 1) & 0xffff] = count; emit(13); emit(10); break;
+            }
+            case 11: setA(keys.length ? 0xff : 0); break;
+            case 12: cpu.hl = 0x0022; setA(0x22); break;
+            default: setA(0); break;
+        }
+        ret();
+        return 17;
+    });
+
+    let spent = 0;
+    while (spent < 6_000_000) {
+        if (tailPrompt && !keys.length) {
+            tailPrompt = false;
+            if (phase === 'boot' || phase === 'typing') {
+                phase = 'typing';
+                if (lines.length) type(`${lines.shift()}\r`);
+                else { runMark = -1; type('RUN\r'); phase = 'running'; }
+            } else {
+                break; // back at prompt after the run
+            }
+        }
+        m.step(); spent++;
+    }
+    const out = runMark > 0 ? raw.slice(runMark) : raw;
+    assert.match(out, /\b42\b/, `BBC BASIC prints the evaluated result: ${JSON.stringify(out)}`);
+    // Output was written to the CRTC's shared RAM at $F000, not just the host string.
+    const screen = String.fromCharCode(...Array.from(crtc.vram.slice(0, cursor)));
+    assert.match(screen, /42/, 'the BASIC output is in the CRTC shared-RAM screen');
+    const f = crtc.videoFrame();
+    assert.equal(f.width, 320);
+    assert.equal(f.height, 200);
+    assert.ok(f.rgba.some((v) => v > 0), 'the terminal frame contains rendered glyph pixels');
+});
+

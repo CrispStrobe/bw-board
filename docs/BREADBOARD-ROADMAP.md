@@ -107,7 +107,7 @@ complete.
 
 ## BB-Z80 · Text computer and modular backplane
 
-- [ ] **ENG-12 · P0 · MC6845 text terminal.** Extend the Searle-style bench with the CRTC
+- [x] **ENG-12 · P0 · MC6845 text terminal.** Extend the Searle-style bench with the CRTC
   at `$00/$01`, shared RAM at `$F000`, a licensed or original character set and PS/2
   capture through the input buffer.
   **Done when** guest output produces 40 columns, a 320 × 200 frame and a recognizable
