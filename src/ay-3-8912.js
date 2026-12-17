@@ -84,6 +84,32 @@ export class AY38912 {
         this._acc = 0;
     }
 
+    /**
+     * Hardware /RESET: clear the register file back to its power-on mixer
+     * state and stop all counters in phase. The decimator arming is a host
+     * attachment detail, not chip state, so it is preserved.
+     */
+    reset() {
+        this.regs.fill(0);
+        this.regs[7] = 0x3f; // mixer: all disabled at reset
+        this._selected = 0;
+        this._toneCount = [0, 0, 0];
+        this._toneOut = [0, 0, 0];
+        this._noiseCount = 0;
+        this._noiseOut = 0;
+        this._noiseLfsr = 1;
+        this._envCount = 0;
+        this._envStep = 0;
+        this._envHolding = false;
+        this._acc = 0;
+        this._auAcc = 0;
+        this._auSum = 0;
+        this._auN = 0;
+        if (this._auBuf) {
+            this._auHead = this._auTail = this._auFilled = 0;
+        }
+    }
+
     /** Select the register for the next read/write. */
     select(reg) { this._selected = reg & 0x0f; }
 

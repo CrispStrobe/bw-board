@@ -120,7 +120,12 @@ export class MC6845 {
 
         /** @type {Uint8Array} Character ROM/font bitmap */
         const charH = (this.regs[9] & 0x1f) + 1;
-        this.charset = opts.charset ?? defaultCharset(charH);
+        const explicitCharset = opts.charset instanceof Uint8Array && opts.charset.length > 0;
+        this._charset = explicitCharset ? opts.charset : defaultCharset(charH);
+        /** True while rendering with the built-in fallback glyphs because no
+         *  font ROM/charset was supplied. The UI must surface this rather than
+         *  letting the fallback pass for a real font. */
+        this.fontMissing = !explicitCharset;
         this.charW = opts.charW ?? 8;
 
         /** @type {number[]} Foreground RGBA */
@@ -135,6 +140,13 @@ export class MC6845 {
         // Timing
         this._cyclesPerFrame = Math.round((opts.clockHz ?? 2_000_000) / (opts.fps ?? 50));
         this._toFrame = this._cyclesPerFrame;
+    }
+
+    /** Character generator bitmap; assigning a real charset clears fontMissing. */
+    get charset() { return this._charset; }
+    set charset(v) {
+        this._charset = v;
+        this.fontMissing = !(v instanceof Uint8Array) || v.length === 0;
     }
 
     // ── CPU interface ──────────────────────────────────────────────
@@ -275,6 +287,7 @@ export class MC6845 {
             frame: this.frame,
             mode: 'text',
             signal: true,
+            fontMissing: this.fontMissing,
         };
     }
 

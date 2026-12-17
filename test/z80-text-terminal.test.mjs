@@ -140,10 +140,12 @@ test('ENG-12/ENG-01 decode extracts CRTC at $00, PS/2 buffer at $40 and ACIA at 
         { kind: 'ram', start: 0x8000, end: 0xffff },
     ]);
     assert.deepEqual(r.ports.find((p) => p.name === 'crtc1'),
-        { kind: 'crtc', name: 'crtc1', at: 0x00, vramAt: 0xf000 });
+        { kind: 'crtc', name: 'crtc1', at: 0x00, vramAt: 0xf000,
+            selectMask: '0'.repeat(48) + 'f'.repeat(16) });
     assert.equal(r.ports.find((p) => p.name === 'buf1').kind, 'buffer');
     assert.deepEqual(r.ports.find((p) => p.name === 'acia1'),
-        { kind: 'acia6850', name: 'acia1', at: 0x80 });
+        { kind: 'acia6850', name: 'acia1', at: 0x80,
+            selectMask: 'f'.repeat(32) + '0'.repeat(32) });
     assert.deepEqual(r.peripherals.find((p) => p.kind === 'ps2'),
         { kind: 'ps2', name: 'kbd1', buffer: 'buf1' });
     assert.ok(r.notes.some((n) => /framebuffer is system RAM at \$F000/.test(n)),

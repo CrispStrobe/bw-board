@@ -345,3 +345,28 @@ describe('MC6845 charset from config', () => {
         assert.equal(rgba[row1], 0, 'X row 1 px 0 = BG');
     });
 });
+
+describe('MC6845 missing-font reporting (UI-04)', () => {
+    it('videoFrame marks fallback glyphs when no charset was supplied', () => {
+        const crtc = new MC6845();
+        const frame = crtc.videoFrame();
+        assert.equal(frame.signal, true);
+        assert.equal(frame.fontMissing, true, 'fallback must be visible to the UI');
+    });
+
+    it('a supplied charset clears the missing-font flag, and assigning one later does too', () => {
+        const charset = new Uint8Array(256 * 8);
+        charset[0x41 * 8] = 0xff;
+        const withFont = new MC6845({ charset });
+        assert.equal(withFont.videoFrame().fontMissing, false);
+
+        const late = new MC6845();
+        assert.equal(late.videoFrame().fontMissing, true);
+        late.charset = charset;
+        assert.equal(late.videoFrame().fontMissing, false);
+        // The wired Z80 test assigns its font after construction; the flag
+        // follows the assignment rather than the constructor alone.
+        late.charset = new Uint8Array(0);
+        assert.equal(late.videoFrame().fontMissing, true);
+    });
+});

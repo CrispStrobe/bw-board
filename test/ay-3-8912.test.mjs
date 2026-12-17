@@ -34,6 +34,22 @@ describe('AY-3-8912 register file', () => {
         const ay = new AY38912();
         assert.equal(ay.regs[7], 0x3f, 'reset mixer = all off');
     });
+
+    it('hardware reset clears registers, counters and output', () => {
+        const ay = new AY38912();
+        ay.select(0); ay.write(71);
+        ay.select(7); ay.write(0x18);
+        ay.select(8); ay.write(15);
+        ay.advance(3200);
+        assert.ok(ay.audioTone().some((t) => t.on), 'audible before reset');
+        ay.reset();
+        assert.equal(ay.regs[7], 0x3f, 'mixer returns to all disabled');
+        assert.equal(ay.regs[0], 0, 'period cleared');
+        assert.equal(ay.regs[8], 0, 'volume cleared');
+        assert.ok(ay.audioTone().every((t) => !t.on), 'reset silences playback');
+        assert.equal(ay._noiseLfsr, 1, 'noise LFSR reseeded');
+        assert.equal(ay._envStep, 0, 'envelope reseeded');
+    });
 });
 
 describe('AY-3-8912 audioTone()', () => {
