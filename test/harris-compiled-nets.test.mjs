@@ -149,6 +149,19 @@ test('compiled input declarations skip output-only changes and retain wired feed
         circuit.settle();
         assert.equal(circuit.read('probe', 'p'), 'X');
         assert.equal(evaluations, wiredFeedback ? 3 : 1);
+
+        if (!wiredFeedback) {
+            circuit.drive('probe', {p: 'Z'});
+            circuit.drive('gate', {q: 0});
+            circuit.settle();
+            assert.equal(circuit.read('probe', 'p'), 1);
+            assert.equal(evaluations, 2);
+
+            circuit.drive('probe', {p: 0});
+            circuit.settle();
+            assert.equal(circuit.read('probe', 'p'), 'X');
+            assert.equal(evaluations, 2);
+        }
     }
 });
 

@@ -100,7 +100,7 @@ export class CompiledDigitalCircuit {
             }
             this.#bindings.set(id,bindings);
         }
-        this.#evaluators=[...this.parts].filter(([,part])=>part.evaluate).map(([id,part])=>{
+        this.#evaluators=[...this.parts].filter(([,part])=>part.evaluate).map(([id,part],index)=>{
             const read=pin=>decode[this.#levels[this.#lookup(id,pin).net]];
             // A word evaluator drives binary levels in declared output order.
             const factory=compileEvaluators&&(part.compileEvaluateWord??part.compileEvaluate);
@@ -120,7 +120,7 @@ export class CompiledDigitalCircuit {
             // Pure compiled evaluators may declare every pin they read.
             // A driven output can still schedule evaluation if it shares an input net.
             const inputPins = wordOutput ? part.compiledInputPins ?? part.pins : part.pins;
-            const entry={id,part,roots:new Set(inputPins.map(pin=>this.#lookup(id,pin).net)),evaluate,
+            const entry={id,part,index,roots:new Set(inputPins.map(pin=>this.#lookup(id,pin).net)),evaluate,
                 outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0,lastWord:null,boundWriter:false,
                 scopedInputs:inputPins!==part.pins};
             if(outputDrivers)this.#wordEvaluators.set(id,entry);
@@ -162,28 +162,19 @@ export class CompiledDigitalCircuit {
             }
         }
     }
-    #watchOverriddenEvaluator(entry) {
-        if(!entry.scopedInputs)return;
-        // An external writer can replace an evaluator's own driver level.
-        // Restore ordinary scheduling so the evaluator can reclaim it.
-        entry.scopedInputs=false;
-        const index=this.#evaluators.indexOf(entry);
-        for(const pin of entry.part.pins) {
-            const {net}=this.#lookup(entry.id,pin);
-            if(entry.roots.has(net))continue;
-            entry.roots.add(net);
-            this.#netEvaluators[net].push(index);
-            this.#netEvaluators[net].sort((a,b)=>a-b);
-            if(this.#netPending[net]&RESOLVE_PENDING)this.#dirtyEvaluatorInput|=EVALUATOR_INPUT;
-            this.#netPending[net]|=EVALUATOR_INPUT;
-        }
+    #recheckScopedEvaluator(entry) {
+        // Recompute after an external driver write or checkpoint replay.
+        // Subsequent phases remain scheduled by the declared input nets.
+        if(!entry.scopedInputs||this.#scheduled[entry.index])return;
+        this.#scheduled[entry.index]=1;
+        this.#pendingEvaluators.push(entry.index);
     }
     #drive(part,bindings,values) {
         const wordEvaluator=this.#wordEvaluators.get(part);
         if(this.#driveLayouts) {
             this.#driveLayout(part,bindings,values);
             if(wordEvaluator) {
-                this.#watchOverriddenEvaluator(wordEvaluator);
+                this.#recheckScopedEvaluator(wordEvaluator);
                 wordEvaluator.lastWord=null;
             }
             return;
@@ -196,7 +187,7 @@ export class CompiledDigitalCircuit {
             updates.push(info.driver,code);
         }
         if(wordEvaluator) {
-            this.#watchOverriddenEvaluator(wordEvaluator);
+            this.#recheckScopedEvaluator(wordEvaluator);
             wordEvaluator.lastWord=null;
         }
         for(let i=0;i<updates.length;i+=2)this.#apply(updates[i],updates[i+1]);
@@ -514,14 +505,16 @@ export class CompiledDigitalCircuit {
                 const info=lookup(pin);
                 if(info.driver===undefined)throw new Error(`not an output ${info.key}`);
                 const driver=info.driver;
-                if(wordEvaluator) {
-                    this.#watchOverriddenEvaluator(wordEvaluator);
-                    wordEvaluator.boundWriter=true;
-                }
-                return value=>{
+                if(wordEvaluator)wordEvaluator.boundWriter=true;
+                const write=value=>{
                     const code=encode(value);
                     if(code<0)throw new Error(`invalid logic level ${value}`);
                     this.#apply(driver,code);
+                };
+                if(!wordEvaluator?.scopedInputs)return write;
+                return value=>{
+                    write(value);
+                    this.#recheckScopedEvaluator(wordEvaluator);
                 };
             },
             pinReader:pin=>{
@@ -534,11 +527,8 @@ export class CompiledDigitalCircuit {
                     const info=lookup(pin);if(info.driver===undefined)throw new Error(`not an output ${info.key}`);return info.driver;
                 });
                 const max=2**pins.length-1;
-                if(wordEvaluator) {
-                    this.#watchOverriddenEvaluator(wordEvaluator);
-                    wordEvaluator.boundWriter=true;
-                }
-                return (value,zMask=0,xMask=0,changedMask=max)=>{
+                if(wordEvaluator)wordEvaluator.boundWriter=true;
+                const write=(value,zMask=0,xMask=0,changedMask=max)=>{
                     if(!Number.isInteger(value)||value<0||value>max||
                         !Number.isInteger(zMask)||zMask<0||zMask>max||
                         !Number.isInteger(xMask)||xMask<0||xMask>max||
@@ -556,6 +546,11 @@ export class CompiledDigitalCircuit {
                         const i=31-Math.clz32(mask&-mask);
                         this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
                     }
+                };
+                if(!wordEvaluator?.scopedInputs)return write;
+                return (...args)=>{
+                    write(...args);
+                    this.#recheckScopedEvaluator(wordEvaluator);
                 };
             },
             vectorReader:pins=>vectorReader(pins,false),

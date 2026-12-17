@@ -1049,6 +1049,8 @@ The compiled 386DX memory decoder is scheduled by the physical nets on
 its address, lane and control inputs. A change confined to a decoder
 output can publish in the passive settlement pass. An output wired
 back to an input still schedules the decoder through the shared net.
+Checkpoint replay recomputes the decoder once from the restored wires
+and then continues with input-only scheduling.
 
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
