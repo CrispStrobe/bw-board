@@ -43,6 +43,8 @@ export interface PcState {
     execution: {backend: 'interpreter' | 'wasm'; wasmSteps: number; wasmBatches: number};
     /** Committed sector writes to the current drive A: image since mounting it. */
     floppyWriteRevision?: number;
+    /** A write or format command on drive A: is still transferring data. */
+    floppyWritePending?: boolean;
     /** Committed sector writes to the currently attached ATA master image. */
     ataMasterWriteRevision?: number;
     /** An ATA data-out command is awaiting words or the next sector. */

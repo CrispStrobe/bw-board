@@ -30,6 +30,7 @@ export function attachI80386Worker(port) {
                 wasmBatches: (nativeStats?.blockCalls ?? 0) - wasmBatchesAtReset
             },
             floppyWriteRevision: adapter.floppyWriteRevision(),
+            floppyWritePending: adapter.floppyWritePending(),
             ataMasterWriteRevision: ata?.masterWriteRevision ?? 0,
             ataWritePending: ata?.writePending ?? false,
             haltReason

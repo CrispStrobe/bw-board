@@ -616,7 +616,8 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const out = byte => [0xb0, byte, 0xee];
         const writeOnB = [
             0xe4, 0x60, 0x3c, 0x30, 0x75, 0xfa, // Wait for B.
-            ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // Write C0/H0/R1 using PIO.
+            ...[0x45, 0, 0, 0, 1, 2, 1, 0x2a, 0xff].flatMap(out), // Start writing C0/H0/R1 using PIO.
+            0xe4, 0x60, 0x3c, 0x2e, 0x75, 0xfa, // Wait for C before sending sector data.
             0x43, 0x88, 0xd8, 0xb9, 0, 2, 0xee, 0xe2, 0xfd, // Fill the sector with the next byte.
             0xb9, 7, 0, 0xec, 0xe2, 0xfd, // Drain the result FIFO.
             0xba, 0xf8, 3, ...out(0x57), 0xba, 0xf5, 3 // Mark the write on COM1.
@@ -636,11 +637,22 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await wait(() => !get('pause').disabled && get('save').disabled === false &&
             serialText() === '', 'new floppy writer is running');
         const beforeGuard = terminated;
-        const pressB = () => {
-            key('keydown', 'KeyB');
-            key('keyup', 'KeyB');
+        const pressKey = code => {
+            key('keydown', code);
+            key('keyup', code);
         };
-        pressB();
+        const writeSector = () => {
+            pressKey('KeyB');
+            pressKey('KeyC');
+        };
+        pressKey('KeyB');
+        await wait(() => serialText() === '' &&
+            get('floppy-status').textContent.includes('write in progress'), 'pending floppy write appears before the first sector commits');
+        get('demo').click();
+        await wait(() => get('error').textContent.includes('floppy has a write in progress') &&
+            !get('pause').disabled, 'pending floppy write prevents another boot and preserves run state');
+        assert(terminated === beforeGuard, 'pending write retains the old guest');
+        pressKey('KeyC');
         await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'guest write makes floppy unsaved');
         get('eject-floppy').click();
         await wait(() => get('error').textContent.includes('unsaved writes') &&
@@ -676,10 +688,10 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
         get('run').click();
         await wait(() => !get('pause').disabled, 'resume after floppy download');
-        pressB();
+        writeSector();
         await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'a later write restores the guard');
         get('discard-floppy-writes').checked = true;
-        pressB();
+        writeSector();
         await wait(() => serialText() === 'WW' && !get('discard-floppy-writes').checked,
             'another write clears permission for the older revision');
         get('discard-floppy-writes').checked = true;
