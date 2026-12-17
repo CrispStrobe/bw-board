@@ -59,6 +59,42 @@ test('the installed CLI and Node API give the same UART and CPU result', async t
     assert.equal(report.inputsDelivered, 1);
 });
 
+test('the installed CLI and Worker boot and reset with a selected UTC RTC time', async () => {
+    const rtcBios = new Uint8Array(0x10000);
+    rtcBios.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
+    const registers = [0x32, 9, 8, 7, 4, 2, 0];
+    rtcBios.set([
+        0xfa, 0xba, 0xf8, 3,
+        ...registers.flatMap(register => [0xb0, register, 0xe6, 0x70, 0xe4, 0x71, 0xee]),
+        0xf4
+    ], 0x100);
+    const expected = Buffer.from([0x20, 0x24, 0x02, 0x29, 0x12, 0x34, 0x56]);
+    const utc = '2024-02-29T12:34:56Z';
+    const rtcUnixSeconds = Date.parse(utc) / 1000;
+    for (const profile of [undefined, 'freedos-vga']) {
+        const pc = await createNodePc({profile, media: {bios: rtcBios}, rtcUnixSeconds});
+        try {
+            for (let boot = 0; boot < 2; boot++) {
+                await pc.resume();
+                assert.deepEqual(Buffer.from((await pc.advance(1_000_000)).serial ?? []), expected);
+                await pc.reset();
+            }
+        } finally {
+            pc.close();
+        }
+    }
+
+    writeFileSync('rtc-bios.bin', rtcBios);
+    const cli = resolve(packageRoot, 'scripts/pc-run.mjs');
+    const args = [cli, '--bios', 'rtc-bios.bin', '--guest-ms', '1', '--rtc-utc'];
+    const output = execFileSync(process.execPath, [...args, utc, '--report', 'rtc-state.json'], {timeout: 20000});
+    assert.deepEqual(output, expected);
+    assert.equal(JSON.parse(readFileSync('rtc-state.json', 'utf8')).rtcUnixSeconds, rtcUnixSeconds);
+    assert.throws(() => execFileSync(process.execPath, [...args, '2024-02-30T12:34:56Z'],
+        {stdio: 'pipe', timeout: 20000}), /--rtc-utc must be a valid UTC time/);
+    await assert.rejects(createNodePc({media: {bios: rtcBios}, rtcUnixSeconds: -1}), /RTC start time/);
+});
+
 test('the installed Node entry rejects a cancelled launch before it starts a Worker', async () => {
     const reason = new Error('test cancellation');
     await assert.rejects(createNodePc({media: {bios}}, {signal: AbortSignal.abort(reason)}), reason);

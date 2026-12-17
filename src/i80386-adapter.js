@@ -162,6 +162,21 @@ export function captureI80386AtaMaster(machine) {
   return captureAtaDisk(machine, 'master');
 }
 
+function seedRtc(config, rtcUnixSeconds) {
+  if (rtcUnixSeconds === undefined) return config;
+  if (!Number.isSafeInteger(rtcUnixSeconds) || rtcUnixSeconds < 0 ||
+      rtcUnixSeconds >= Date.UTC(2100, 0, 1) / 1000) {
+    throw new RangeError('386 RTC start time must be a whole Unix second from 1970 through 2099');
+  }
+  const rtc = config.chips?.find(chip => chip.kind === 'rtc' && chip.name === 'rtc1');
+  if (!rtc) throw new Error('386 RTC start time requires the AT clock');
+  const century = Math.floor(new Date(rtcUnixSeconds * 1000).getUTCFullYear() / 100);
+  const cmos = new Map(rtc.initialCmos);
+  cmos.set(0x32, Math.floor(century / 10) * 16 + century % 10);
+  return {...config, chips: config.chips.map(chip => chip === rtc
+    ? {...chip, initialUnixSeconds: rtcUnixSeconds, initialCmos: [...cmos]} : chip)};
+}
+
 export function createI80386Adapter(opts = {}) {
   if (opts.config && opts.profile) throw new Error('386 adapter accepts config or profile, not both');
   if (opts.profile && !['freedos-vga', 'xv6-4m'].includes(opts.profile))
@@ -172,8 +187,9 @@ export function createI80386Adapter(opts = {}) {
       throw new Error('386 boot order must be floppy-first or disk-first');
   }
   const xv6 = opts.profile === 'xv6-4m';
-  const config = opts.config ?? (xv6 ? browserXv6Config() :
+  const baseConfig = opts.config ?? (xv6 ? browserXv6Config() :
     opts.profile === 'freedos-vga' ? browserFreeDosVgaConfig(opts.bootOrder) : PCAT80386_EXPERIMENTAL);
+  const config = seedRtc(baseConfig, opts.rtcUnixSeconds);
   const {bootDisk, filesystem, bios, vgaRom} = opts.xv6Media ?? {};
   if (xv6 && (!(bios instanceof Uint8Array) || bios.length !== 0x10000 ||
       !(vgaRom instanceof Uint8Array) || vgaRom.length !== 38400))

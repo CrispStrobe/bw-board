@@ -5,6 +5,8 @@ export interface PcOptions {
     profile?: 'freedos-vga';
     /** VGA profile only. Defaults to trying the floppy before the ATA disk. */
     bootOrder?: 'floppy-first' | 'disk-first';
+    /** Guest RTC seed in whole Unix seconds, from 1970 through 2099. */
+    rtcUnixSeconds?: number;
     media: {bios: Uint8Array; 'vga-rom'?: Uint8Array; floppy?: Uint8Array; hdd?: Uint8Array};
     /** Geometry for the hdd media slot. Defaults to 4 heads and 17 sectors. */
     ataGeometry?: {cylinders: number; heads: number; sectors: number};
