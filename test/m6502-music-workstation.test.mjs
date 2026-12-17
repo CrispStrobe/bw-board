@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extract6502Machine } from '../src/m6502-extract.js';
 import { M6502Machine } from '../src/m6502-machine.js';
+import { AY38912 } from '../src/ay-3-8912.js';
 import { freqFromCrossings } from './audio-analysis.mjs';
 
 const HI = 'vcc1', LO = 'gnd1';
@@ -408,3 +409,276 @@ test('MUSIC-02: VIA-scanned piano emits note-on/off events and retunes the AY', 
     key(0, false); run(400);
 });
 
+// ---------------------------------------------------------------------------
+// MUSIC-03 — three voices, mixer noise, envelopes, independent solo/mute and
+// reset silence.
+// ---------------------------------------------------------------------------
+
+// The datasheet's logarithmic 16-step amplitude table, duplicated here as
+// the REFERENCE the chip output is compared against rather than importing
+// the module's own constant (which would make the comparison circular).
+const LEVELS_REF = [
+    0.0000, 0.0137, 0.0205, 0.0291, 0.0423, 0.0618, 0.0847, 0.1369,
+    0.1691, 0.2647, 0.3527, 0.4499, 0.5541, 0.7034, 0.8534, 1.0000,
+];
+
+function writeAy(m, reg, val) {
+    m._write(0x4000, reg);
+    m._write(0x4001, val);
+}
+
+function drainAll(m) {
+    const sink = new Float32Array(2048);
+    while (m.audio.available > 0) {
+        const want = Math.min(m.audio.available, sink.length);
+        m.audio.read(sink, want);
+    }
+}
+
+function capturePcm(m, cycles) {
+    drainAll(m);
+    const tmp = new Float32Array(512);
+    const chunks = [];
+    const take = () => {
+        while (m.audio.available > 0) {
+            const want = Math.min(m.audio.available, tmp.length);
+            const n = m.audio.read(tmp, want);
+            if (n) chunks.push(Float32Array.from(tmp.subarray(0, n)));
+        }
+    };
+    for (let i = 0; i < cycles; i++) {
+        m.step();
+        if ((i & 127) === 127) take();
+    }
+    take();
+    const total = chunks.reduce((a, c) => a + c.length, 0);
+    const out = new Float32Array(total);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+}
+
+function threeVoiceRom() {
+    const out = [];
+    const labels = {};
+    const fixups = [];
+    const pc = () => 0x8000 + out.length;
+    const b = (...bytes) => out.push(...bytes.map((x) => x & 0xff));
+    const label = (name) => { labels[name] = pc(); };
+    const rel = (op, name) => { b(op, 0); fixups.push({ at: out.length - 1, name, from: pc(), rel: true }); };
+    const abs = (op, name) => { b(op, 0, 0); fixups.push({ at: out.length - 2, name, abs: true }); };
+    const lda = (v) => b(0xa9, v);
+    const sta = (a) => b(0x8d, a, a >> 8);
+    const ldaAbs = (a) => b(0xad, a, a >> 8);
+    const andImm = (v) => b(0x29, v);
+    const ay = (reg, val) => {
+        lda(reg); sta(0x4000);
+        lda(val); sta(0x4001);
+    };
+
+    // Reset entry first silences the AY, so a system reset is silent even
+    // though the chip's registers persist across m.reset().
+    ay(7, 0x3f);
+    ay(8, 0); ay(9, 0); ay(10, 0);
+    // Three tone periods: A=71 (440 Hz), B=60 (521 Hz), C=48 (651 Hz).
+    ay(0, 71); ay(1, 0);
+    ay(2, 60); ay(3, 0);
+    ay(4, 48); ay(5, 0);
+    // Noise period 15 and a 64-tick (1.024 ms per step) continuing decay.
+    ay(6, 15);
+    ay(11, 0x40); ay(12, 0);
+    ay(13, 0x08);
+    // Wait for PA0 to be pulled low (key press) before enabling sound.
+    label('wait');
+    ldaAbs(0x7001);
+    andImm(0x01);
+    rel(0xd0, 'wait');                    // BNE: still released
+    // Three clean tone voices: tone A/B/C enabled, all noise disabled.
+    ay(7, 0x38);
+    ay(8, 15); ay(9, 15); ay(10, 15);
+    label('play');
+    abs(0x4c, 'play');
+
+    for (const f of fixups) {
+        const target = labels[f.name];
+        if (f.abs) { out[f.at] = target & 0xff; out[f.at + 1] = target >> 8; }
+        else {
+            const d = target - f.from;
+            if (d < -128 || d > 127) throw new Error(`branch ${f.name} out of range`);
+            out[f.at] = d & 0xff;
+        }
+    }
+    const rom = new Uint8Array(0x8000);
+    rom.set(out, 0);
+    rom[0x7ffc] = 0x00; rom[0x7ffd] = 0x80;
+    rom[0x7ffe] = 0x00; rom[0x7fff] = 0x80;
+    return { rom, wait: labels.wait, play: labels.play };
+}
+
+function threeVoiceMachine() {
+    const r = extract6502Machine(musicCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const m = new M6502Machine({ clockHz: 1_000_000, regions: r.regions, chips: r.chips }, {});
+    const prog = threeVoiceRom();
+    m.mem.set(prog.rom, 0x8000);
+    m.cpu.reset();
+    return { m, prog };
+}
+
+function runToPc(m, pc, limit = 4000) {
+    for (let i = 0; i < limit && m.cpu.pc !== pc; i++) m.step();
+    assert.equal(m.cpu.pc, pc, `expected PC $${pc.toString(16)}`);
+}
+
+test('MUSIC-03: three AY voices sound and solo/mute independently', () => {
+    const { m, prog } = threeVoiceMachine();
+    const via = m.chips.via1;
+    runToPc(m, prog.wait);
+    assert.ok(m.audioTone().every((t) => !t.on), 'silent until the key is pressed');
+    via.setInput('a', 0, false);           // key down: start playback
+    runToPc(m, prog.play);
+
+    let tones = m.audioTone();
+    assert.deepEqual(tones.map((t) => t.hz), [440, 521, 651], 'three independent tone voices');
+    assert.deepEqual(tones.map((t) => t.on), [true, true, true]);
+    assert.deepEqual(tones.map((t) => t.vol), [15, 15, 15]);
+
+    // Solo each voice in turn and measure what actually renders.
+    const solo = (ch, hz) => {
+        drainAll(m);
+        writeAy(m, 8, ch === 0 ? 15 : 0);
+        writeAy(m, 9, ch === 1 ? 15 : 0);
+        writeAy(m, 10, ch === 2 ? 15 : 0);
+        const pcm = capturePcm(m, 50_000);
+        tones = m.audioTone();
+        assert.deepEqual(tones.map((t) => t.on), [0, 1, 2].map((i) => i === ch));
+        const measured = freqFromCrossings(pcm, m.audio.sampleRate);
+        assert.ok(Math.abs(measured - hz) / hz < 0.03, `solo ${ch}: measured ${measured.toFixed(1)} vs ${hz}`);
+    };
+    solo(0, 440);
+    solo(1, 521);
+    solo(2, 651);
+
+    // Restore all three, then mute each one independently while the other
+    // two remain audible.
+    writeAy(m, 8, 15); writeAy(m, 9, 15); writeAy(m, 10, 15);
+    for (const ch of [0, 1, 2]) {
+        writeAy(m, 8 + ch, 0);
+        tones = m.audioTone();
+        assert.deepEqual(tones.map((t) => t.on), [0, 1, 2].map((i) => i !== ch),
+            `muting channel ${ch} leaves the others on`);
+        writeAy(m, 8 + ch, 15);
+    }
+});
+
+test('MUSIC-03: envelope and noise trace match the datasheet reference', () => {
+    // Reference tick trace for channel C noise-only in envelope mode. The
+    // expected values come from the datasheet rules, not from the chip:
+    // a 17-bit LFSR (taps 0 and 3, seed 1) clocks every 15 ticks; envelope
+    // shape $08 is continuing decay, one step every 64 ticks through
+    // 15..0; channel C passes noise when the LFSR bit is 1; the chip's
+    // three-channel mixer scales each channel by 1/3.
+    const ref = new AY38912({ clockHz: 1_000_000 });
+    ref.select(6); ref.write(15);
+    ref.select(11); ref.write(0x40); ref.select(12); ref.write(0);
+    ref.select(13); ref.write(0x08);
+    ref.select(7); ref.write(0x1f);       // tone all off, noise only on C
+    ref.select(10); ref.write(0x10);      // channel C volume = envelope
+
+    let lfsr = 1, noiseCount = 0, noiseOut = 0;
+    let envCount = 64, envStep = 0;
+    let nonzero = 0, zero = 0;
+    for (let tick = 1; tick <= 3000; tick++) {
+        ref.advance(16);                  // one AY internal tick
+        if (--noiseCount <= 0) {
+            noiseCount = 15;
+            const bit = ((lfsr ^ (lfsr >> 3)) & 1);
+            lfsr = ((lfsr >> 1) | (bit << 16)) & 0x1ffff;
+            noiseOut = lfsr & 1;
+        }
+        if (--envCount <= 0) {
+            envCount = 64;
+            envStep = (envStep + 1) & 15;
+        }
+        const expected = noiseOut ? LEVELS_REF[15 - envStep] / 3 : 0;
+        const got = ref._mixSample();
+        assert.ok(Math.abs(got - expected) < 1e-5,
+            `tick ${tick}: expected ${expected}, got ${got}`);
+        if (got > 0) nonzero++; else zero++;
+    }
+    assert.ok(nonzero > 200 && zero > 200, 'noise windows both open and close');
+
+    // Now run the same mixer/envelope setting through the wired machine's
+    // extracted AY path and compare its trace with a reference AY started
+    // from the exact same counter snapshot. The bus is deliberately not
+    // touched here: this compares the chip-clock trace itself, while the
+    // solo/mute test above covers the machine's audio bus path.
+    const { m, prog } = threeVoiceMachine();
+    const via = m.chips.via1;
+    runToPc(m, prog.wait);
+    via.setInput('a', 0, false);
+    runToPc(m, prog.play);
+
+    writeAy(m, 8, 0); writeAy(m, 9, 0);   // mute A and B
+    writeAy(m, 7, 0x1f);                  // noise-only on channel C
+    writeAy(m, 11, 0x40); writeAy(m, 12, 0);
+    writeAy(m, 10, 0x10);                 // C uses envelope volume
+    writeAy(m, 13, 0x08);                 // retrigger continuing decay
+
+    const ay = m.chips.psg1.ay;
+    const rate = 48000;
+    ay.prepareAudio(rate);
+    const snap = ay.saveState();
+    const mirror = new AY38912({ clockHz: 1_000_000 });
+    mirror.loadState(snap);
+    mirror.prepareAudio(rate);
+
+    let prev = m.cycles;
+    const cycles = 25_000;                // 25 ms: several envelope steps
+    for (let i = 0; i < cycles; i++) {
+        m.step();
+        mirror.advance(m.cycles - prev);
+        prev = m.cycles;
+    }
+    const machinePcm = new Float32Array(4096);
+    const nMachine = ay.renderAudio(machinePcm, machinePcm.length, rate);
+    const refPcm = new Float32Array(4096);
+    const nRef = mirror.renderAudio(refPcm, refPcm.length, rate);
+    assert.ok(nMachine > 900, `expected roughly 25 ms of samples, got ${nMachine}`);
+    assert.equal(nMachine, nRef, 'machine and reference produce the same frame count');
+    let maxDiff = 0;
+    for (let i = 0; i < nMachine; i++) maxDiff = Math.max(maxDiff, Math.abs(machinePcm[i] - refPcm[i]));
+    assert.ok(maxDiff < 1e-5, `machine trace follows the reference trace (max diff ${maxDiff})`);
+    // The decay envelope means the trace should not be constant.
+    const firstMax = Math.max(...machinePcm.subarray(0, 400));
+    const lastMax = Math.max(...machinePcm.subarray(nMachine - 400, nMachine));
+    assert.ok(firstMax > lastMax, `envelope decays over the trace (${firstMax} -> ${lastMax})`);
+});
+
+test('MUSIC-03: system reset returns from playback to silence and can restart', () => {
+    const { m, prog } = threeVoiceMachine();
+    const via = m.chips.via1;
+    runToPc(m, prog.wait);
+    via.setInput('a', 0, false);
+    runToPc(m, prog.play);
+    const playing = capturePcm(m, 20_000);
+    assert.ok(playing.some((v) => v > 0), 'three voices were audible');
+    assert.equal(m.audioTone().filter((t) => t.on).length, 3);
+
+    // Release the key and assert reset. The chip registers survive
+    // m.reset(); the reset ROM's first writes mute the mixer and volumes.
+    via.setInput('a', 0, true);
+    m.reset();
+    runToPc(m, prog.wait);
+    drainAll(m);
+    assert.ok(m.audioTone().every((t) => !t.on), 'reset leaves every voice off');
+    const silent = capturePcm(m, 20_000);
+    assert.ok(silent.every((v) => v === 0), 'and the rendered trace is silent');
+
+    // The workstation is usable again after reset: press once more.
+    via.setInput('a', 0, false);
+    runToPc(m, prog.play);
+    assert.deepEqual(m.audioTone().map((t) => t.on), [true, true, true]);
+    const restarted = capturePcm(m, 20_000);
+    assert.ok(restarted.some((v) => v > 0), 'playback restarts after reset');
+});
