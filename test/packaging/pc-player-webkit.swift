@@ -5,15 +5,27 @@ import WebKit
 final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var stage = "waiting for navigation"
     private var started = false
+    private let ataOnly: Bool
+    private let probeStart = DispatchTime.now()
+    private var stageStart = DispatchTime.now()
+
+    init(ataOnly: Bool) {
+        self.ataOnly = ataOnly
+    }
+
+    private func elapsed(since start: DispatchTime) -> String {
+        String(format: "%.1fs", Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9)
+    }
 
     func fail(_ message: String) -> Never {
-        fputs("Browser player probe failed at \(stage): \(message)\n", stderr)
+        fputs("Browser player probe failed at \(stage) (stage \(elapsed(since: stageStart)), total \(elapsed(since: probeStart))): \(message)\n", stderr)
         exit(1)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if let checkpoint = message.body as? String {
             stage = checkpoint
+            stageStart = DispatchTime.now()
         }
     }
 
@@ -33,6 +45,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         guard !started else { fail("unexpected navigation to \(view.url?.absoluteString ?? "an unknown page")") }
         started = true
         stage = "waiting for the player script to start"
+        stageStart = DispatchTime.now()
         view.callAsyncJavaScript(#"""
         const checkpoint = message => window.webkit.messageHandlers.probeStage.postMessage(message);
         checkpoint('installing player instrumentation');
@@ -173,7 +186,100 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let abortedReads = 0;
         const abortReader = FileReader.prototype.abort;
         FileReader.prototype.abort = function () { abortedReads++; return abortReader.call(this); };
+        const screen = get('screen');
+        const key = (type, code) => screen.dispatchEvent(new KeyboardEvent(type, {code, bubbles: true}));
+        let captured;
+        let download;
+        const create = URL.createObjectURL;
+        URL.createObjectURL = blob => { captured = blob; return create.call(URL, blob); };
+        HTMLAnchorElement.prototype.click = function () { download = this.download; };
+        async function checkAta() {
+            assert(get('save-hdd').disabled, 'no save button without an ATA disk');
+            bios.set([
+                0xfa, 0xba, 0xf6, 1, 0xb0, 0xa0, 0xee, 0x4a, 0x30, 0xc0, 0xee, 0x4a, 0xee,
+                0x4a, 0xb0, 1, 0xee, 0x4a, 0xee, // ATA master, CHS 0/0/1, count 1.
+                0xba, 0xf7, 1, 0xb0, 0x30, 0xee, 0xec, 0xa8, 8, 0x74, 0xfb, // Write sector and wait for DRQ.
+                0xba, 0xf8, 3, 0xb0, 0x3e, 0xee, // Ready marker with ATA write still pending.
+                0xe4, 0x64, 0xa8, 1, 0x74, 0xfa, 0xe4, 0x60, 0x3c, 0x30, 0x75, 0xf4, // Wait for B.
+                0xba, 0xf0, 1, 0xb8, 0x42, 0x57, 0xb9, 0, 1, 0xef, 0xe2, 0xfd, // Write 256 words.
+                0xba, 0xf8, 3, 0xb0, 0x2b, 0xee, 0xf4 // Completion marker.
+            ], 0x100);
+            setFile('bios', bios);
+            const disk = new Uint8Array(2 * 8 * 32 * 512).fill(0xcc);
+            setFile('hdd', disk);
+            get('media').elements.namedItem('hdd').dispatchEvent(new Event('change'));
+            assert(!get('ata-layout-slot').hidden, 'mounted disk exposes the layout field');
+            get('ata-layout').value = '8x17';
+            get('boot').click();
+            await wait(() => get('error').textContent.includes('does not match the 8x17 layout') && !get('boot').disabled,
+                'wrong geometry is rejected before boot');
+            get('ata-layout').value = '8×32';
+            get('execution').value = 'wasm';
+            get('boot').click();
+            await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
+                !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
+            assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
+            get('execution-panel').open = true;
+            await wait(() => get('execution-stats').textContent === 'WASM blocks · 0 steps in 0 batches',
+                '16-bit disk guest reports WASM enabled with no accelerated work');
+            get('execution').value = 'interpreter';
+            const protectedAtaWorker = terminated;
+            get('demo').click();
+            await wait(() => get('error').textContent.includes('hard disk has a write in progress') &&
+                !get('pause').disabled, 'pending ATA write prevents a different boot');
+            assert(terminated === protectedAtaWorker && serialText() === '>', 'refused boot preserves the ATA transfer');
+            download = undefined;
+            captured = undefined;
+            get('save-hdd').click();
+            await wait(() => get('error').textContent.includes('finish disk I/O'), 'busy ATA export refusal');
+            assert(!download && !captured, 'active ATA export produces no file');
+            get('run').click();
+            await wait(() => !get('pause').disabled, 'resume pending write');
+            get('discard-hdd-writes').checked = true;
+            key('keydown', 'KeyB');
+            await wait(() => serialText() === '>+' && !get('discard-hdd-writes').checked,
+                'commit clears discard permission for the earlier pending write');
+            get('boot').click();
+            await wait(() => get('error').textContent.includes('hard disk has unsaved writes') &&
+                !get('pause').disabled, 'committed but unsaved ATA write prevents another boot');
+            assert(terminated === protectedAtaWorker && serialText() === '>+', 'refusal preserves the guest and its written sector');
+            get('save-hdd').click();
+            await wait(() => download && get('hdd-write-guard').hidden, 'ATA disk download clears the guard');
+            assert(download === '386-hard-disk-8x32.img', 'named ATA download');
+            const savedDisk = new Uint8Array(await captured.arrayBuffer());
+            assert(savedDisk.length === disk.length &&
+                savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
+            setFile('hdd', savedDisk, download);
+            get('ata-layout').value = '';
+            get('boot').click();
+            await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
+                !get('hdd-write-guard').hidden, 'reopen exported disk and start a fresh pending write');
+            // A tiny BIOS prints the CMOS byte programmed by the player, converted
+            // to an ASCII letter by adding 40h. 12h -> R, 21h -> a.
+            bios.set([0xfa, 0xb0, 0x3d, 0xe6, 0x70, 0xe4, 0x71, 0x04, 0x40, 0xba, 0xf8, 3, 0xee, 0xf4], 0x100);
+            setFile('bios', bios);
+            assert(!get('boot-order-slot').hidden, 'VGA shows the boot selector');
+            get('boot-order').value = 'disk-first';
+            get('discard-hdd-writes').checked = true;
+            get('boot').click();
+            await wait(() => serialText() === 'R' && !get('pause').disabled &&
+                get('hdd-write-guard').hidden, 'explicit discard permits the ATA-first boot');
+            get('reset').click();
+            await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first survives reset');
+            get('boot-order').value = 'floppy-first';
+            get('boot').click();
+            await wait(() => serialText() === 'a', 'floppy-first reaches guest CMOS');
+        }
         await wait(() => !get('boot').disabled, 'player scripts ready');
+        if (ataOnly) {
+            get('profile').value = 'freedos-vga';
+            get('profile').dispatchEvent(new Event('change'));
+            await checkAta();
+            const guestsBeforeClose = terminated;
+            window.dispatchEvent(new Event('pagehide'));
+            assert(terminated === guestsBeforeClose + 1, 'ATA probe closes its final Worker');
+            return 'Passed: ATA write guards, export, geometry on reopen, boot order and Worker cleanup';
+        }
         setFile('bios', bios);
         get('boot').click();
         assert(!get('cancel-boot').hidden, 'cancel is available during the initial media read');
@@ -253,11 +359,9 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await wait(() => serialText() === '>', 'guest sensed the boot floppy is write-protected');
         assert(terminated === 5, 'successful replacement retires the previous Worker once');
         assert(get('floppy-status').textContent.includes('(write-protected)'), 'initial protected mount status');
-        const screen = get('screen');
         const pixels = screen.getContext('2d').getImageData(0, 0, 8, 16).data;
         assert(pixels.some((byte, index) => index % 4 !== 3 && byte > 0), 'guest glyph drawn');
         screen.focus();
-        const key = (type, code) => screen.dispatchEvent(new KeyboardEvent(type, {code, bubbles: true}));
         key('keydown', 'KeyA');
         key('keyup', 'KeyA');
         key('keydown', 'ArrowUp');
@@ -312,11 +416,6 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(get('screen-panel').classList.contains('expanded'), 'expanded screen');
         get('expand').click();
         assert(!get('screen-panel').classList.contains('expanded'), 'restored screen');
-        let captured;
-        let download;
-        const create = URL.createObjectURL;
-        URL.createObjectURL = blob => { captured = blob; return create.call(URL, blob); };
-        HTMLAnchorElement.prototype.click = function () { download = this.download; };
         get('save').click();
         await wait(() => download, 'floppy download');
         assert(download === '386-floppy.img', 'named floppy download');
@@ -326,7 +425,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(get('mount-floppy').disabled, 'mount needs a selected image');
         const selectSwap = (name, bytes) => {
             const files = new DataTransfer();
-            files.items.add(new File([bytes], filename));
+            files.items.add(new File([bytes], name + '.img'));
             get('swap-floppy-file').files = files.files;
             get('swap-floppy-file').dispatchEvent(new Event('change'));
         };
@@ -511,81 +610,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         pointer('pointermove', 612, -517, 0);
         await wait(() => serialText().slice(largeMotionStart).includes(packet(8, 255, 255, 8, 255, 255, 8, 90, 20)),
             'large motion arrives as three PS/2 packets');
-        assert(get('save-hdd').disabled, 'no save button without an ATA disk');
-        bios.set([
-            0xfa, 0xba, 0xf6, 1, 0xb0, 0xa0, 0xee, 0x4a, 0x30, 0xc0, 0xee, 0x4a, 0xee,
-            0x4a, 0xb0, 1, 0xee, 0x4a, 0xee, // ATA master, CHS 0/0/1, count 1.
-            0xba, 0xf7, 1, 0xb0, 0x30, 0xee, 0xec, 0xa8, 8, 0x74, 0xfb, // Write sector and wait for DRQ.
-            0xba, 0xf8, 3, 0xb0, 0x3e, 0xee, // Ready marker with ATA write still pending.
-            0xe4, 0x64, 0xa8, 1, 0x74, 0xfa, 0xe4, 0x60, 0x3c, 0x30, 0x75, 0xf4, // Wait for B.
-            0xba, 0xf0, 1, 0xb8, 0x42, 0x57, 0xb9, 0, 1, 0xef, 0xe2, 0xfd, // Write 256 words.
-            0xba, 0xf8, 3, 0xb0, 0x2b, 0xee, 0xf4 // Completion marker.
-        ], 0x100);
-        setFile('bios', bios);
-        const disk = new Uint8Array(2 * 8 * 32 * 512).fill(0xcc);
-        setFile('hdd', disk);
-        get('media').elements.namedItem('hdd').dispatchEvent(new Event('change'));
-        assert(!get('ata-layout-slot').hidden, 'mounted disk exposes the layout field');
-        get('ata-layout').value = '8x17';
-        get('boot').click();
-        await wait(() => get('error').textContent.includes('does not match the 8x17 layout') && !get('boot').disabled,
-            'wrong geometry is rejected before boot');
-        get('ata-layout').value = '8×32';
-        get('execution').value = 'wasm';
-        get('boot').click();
-        await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
-            !get('hdd-write-guard').hidden, 'guest started ATA write and the guard is active');
-        assert(nativeBoot === true, 'WASM execution option reached the disk guest Worker');
-        get('execution-panel').open = true;
-        await wait(() => get('execution-stats').textContent === 'WASM blocks · 0 steps in 0 batches',
-            '16-bit disk guest reports WASM enabled with no accelerated work');
-        get('execution').value = 'interpreter';
-        const protectedAtaWorker = terminated;
-        get('demo').click();
-        await wait(() => get('error').textContent.includes('hard disk has a write in progress') &&
-            !get('pause').disabled, 'pending ATA write prevents a different boot');
-        assert(terminated === protectedAtaWorker && serialText() === '>', 'refused boot preserves the ATA transfer');
-        download = undefined;
-        captured = undefined;
-        get('save-hdd').click();
-        await wait(() => get('error').textContent.includes('finish disk I/O'), 'busy ATA export refusal');
-        assert(!download && !captured, 'active ATA export produces no file');
-        get('run').click();
-        await wait(() => !get('pause').disabled, 'resume pending write');
-        get('discard-hdd-writes').checked = true;
-        key('keydown', 'KeyB');
-        await wait(() => serialText() === '>+' && !get('discard-hdd-writes').checked,
-            'commit clears discard permission for the earlier pending write');
-        get('boot').click();
-        await wait(() => get('error').textContent.includes('hard disk has unsaved writes') &&
-            !get('pause').disabled, 'committed but unsaved ATA write prevents another boot');
-        assert(terminated === protectedAtaWorker && serialText() === '>+', 'refusal preserves the guest and its written sector');
-        get('save-hdd').click();
-        await wait(() => download && get('hdd-write-guard').hidden, 'ATA disk download clears the guard');
-        assert(download === '386-hard-disk-8x32.img', 'named ATA download');
-        const savedDisk = new Uint8Array(await captured.arrayBuffer());
-        assert(savedDisk.length === disk.length &&
-            savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
-        setFile('hdd', savedDisk, download);
-        get('ata-layout').value = '';
-        get('boot').click();
-        await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
-            !get('hdd-write-guard').hidden, 'reopen exported disk and start a fresh pending write');
-        // A tiny BIOS prints the CMOS byte programmed by the player, converted
-        // to an ASCII letter by adding 40h. 12h -> R, 21h -> a.
-        bios.set([0xfa, 0xb0, 0x3d, 0xe6, 0x70, 0xe4, 0x71, 0x04, 0x40, 0xba, 0xf8, 3, 0xee, 0xf4], 0x100);
-        setFile('bios', bios);
-        assert(!get('boot-order-slot').hidden, 'VGA shows the boot selector');
-        get('boot-order').value = 'disk-first';
-        get('discard-hdd-writes').checked = true;
-        get('boot').click();
-        await wait(() => serialText() === 'R' && !get('pause').disabled &&
-            get('hdd-write-guard').hidden, 'explicit discard permits the ATA-first boot');
-        get('reset').click();
-        await wait(() => serialText() === 'R' && !get('pause').disabled, 'ATA-first survives reset');
-        get('boot-order').value = 'floppy-first';
-        get('boot').click();
-        await wait(() => serialText() === 'a', 'floppy-first reaches guest CMOS');
+        await checkAta();
         const writer = new Uint8Array(0x10000);
         writer.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
         const out = byte => [0xb0, byte, 0xee];
@@ -673,7 +698,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'closing the page retires both the existing and the starting Worker');
         assert(terminated === 14 && get('serial').textContent === '', 'page leaves no live Worker or late console update');
         return 'Passed: demo, console, input, disk export, guarded media, cancelled boot, replacement rollback and Worker cleanup';
-        """#, arguments: [:], in: nil, in: .page) { result in
+        """#, arguments: ["ataOnly": ataOnly], in: nil, in: .page) { result in
             switch result {
             case .success(let value): print(value); exit(0)
             case .failure(let error): self.fail(String(describing: error))
@@ -682,9 +707,10 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
 }
 
-guard CommandLine.arguments.count == 2, let url = URL(string: CommandLine.arguments[1]),
+let ataOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--ata-only"])
+guard CommandLine.arguments.count == (ataOnly ? 3 : 2), let url = URL(string: CommandLine.arguments[1]),
       ["http", "https"].contains(url.scheme ?? ""), url.host != nil else {
-    fputs("Usage: swift pc-player-webkit.swift http://127.0.0.1:8000/player/\n", stderr)
+    fputs("Usage: swift pc-player-webkit.swift http://127.0.0.1:8000/player/ [--ata-only]\n", stderr)
     exit(2)
 }
 let timeoutSetting = ProcessInfo.processInfo.environment["BW_PC_WEBKIT_TIMEOUT_SECONDS"] ?? "120"
@@ -699,7 +725,7 @@ config.websiteDataStore = .nonPersistent()
 if #available(macOS 14.0, *) {
     config.preferences.inactiveSchedulingPolicy = .none
 }
-let probe = Probe()
+let probe = Probe(ataOnly: ataOnly)
 config.userContentController.add(probe, name: "probeStage")
 let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 650), configuration: config)
 view.navigationDelegate = probe

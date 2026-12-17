@@ -1,3 +1,15 @@
+## Windowless ATA export and reopen verification — DONE, 2026-12-17
+
+Owner: Codex. Base: `25ae8e5`.
+Scope: isolate the ATA player checks with `--ata-only`, report per-stage
+and total test time on failure, and fix the floppy fixture filename.
+Verification: both the focused ATA run and the full windowless WebKit
+suite passed against a fresh offline install of PC emulator 0.36.4.
+The full run covered floppy swaps, pending ATA write guards, named ATA
+export and reopen, boot order, rollback, and Worker cleanup. The probe
+reproduced the broken floppy fixture before the correction.
+No runtime package files used by Brickwright changed.
+
 ## PS/2 polling with automatic reports disabled — DONE, 2026-12-17
 
 Owner: Codex. Base: `bf4691b`.
