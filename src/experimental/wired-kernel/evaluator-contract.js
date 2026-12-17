@@ -96,6 +96,7 @@ export function create386DXMemoryDecoder({romLowAlias, sramBytes, textMemory}) {
 
     return certifyKernelEvaluator({
         id: 'decode', pins: [...DECODE_INPUTS, ...outputs], outputs,
+        compiledInputPins: Object.freeze(DECODE_INPUTS),
         evaluate(read) {
             const word = decode(readBits(ADDRESS, read), read('m_io'), read('w_r'), lane => read(ENABLE[lane]));
             const levels = {};

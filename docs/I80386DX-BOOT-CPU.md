@@ -1045,6 +1045,11 @@ phase counts matched for both commands. In two paired 750,000-phase
 starts, median host CPU time fell from 1.81 to 1.75 seconds with
 matching reports.
 
+The compiled 386DX memory decoder is scheduled by the physical nets on
+its address, lane and control inputs. A change confined to a decoder
+output can publish in the passive settlement pass. An output wired
+back to an input still schedules the decoder through the shared net.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

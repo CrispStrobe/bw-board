@@ -117,8 +117,12 @@ export class CompiledDigitalCircuit {
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
-            const entry={id,part,roots:new Set(part.pins.map(pin=>this.#lookup(id,pin).net)),evaluate,
-                outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0,lastWord:null,boundWriter:false};
+            // Pure compiled evaluators may declare every pin they read.
+            // A driven output can still schedule evaluation if it shares an input net.
+            const inputPins = wordOutput ? part.compiledInputPins ?? part.pins : part.pins;
+            const entry={id,part,roots:new Set(inputPins.map(pin=>this.#lookup(id,pin).net)),evaluate,
+                outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0,lastWord:null,boundWriter:false,
+                scopedInputs:inputPins!==part.pins};
             if(outputDrivers)this.#wordEvaluators.set(id,entry);
             return entry;
         });
@@ -158,11 +162,30 @@ export class CompiledDigitalCircuit {
             }
         }
     }
+    #watchOverriddenEvaluator(entry) {
+        if(!entry.scopedInputs)return;
+        // An external writer can replace an evaluator's own driver level.
+        // Restore ordinary scheduling so the evaluator can reclaim it.
+        entry.scopedInputs=false;
+        const index=this.#evaluators.indexOf(entry);
+        for(const pin of entry.part.pins) {
+            const {net}=this.#lookup(entry.id,pin);
+            if(entry.roots.has(net))continue;
+            entry.roots.add(net);
+            this.#netEvaluators[net].push(index);
+            this.#netEvaluators[net].sort((a,b)=>a-b);
+            if(this.#netPending[net]&RESOLVE_PENDING)this.#dirtyEvaluatorInput|=EVALUATOR_INPUT;
+            this.#netPending[net]|=EVALUATOR_INPUT;
+        }
+    }
     #drive(part,bindings,values) {
         const wordEvaluator=this.#wordEvaluators.get(part);
         if(this.#driveLayouts) {
             this.#driveLayout(part,bindings,values);
-            if(wordEvaluator)wordEvaluator.lastWord=null;
+            if(wordEvaluator) {
+                this.#watchOverriddenEvaluator(wordEvaluator);
+                wordEvaluator.lastWord=null;
+            }
             return;
         }
         const updates=[];
@@ -172,7 +195,10 @@ export class CompiledDigitalCircuit {
             const code=encode(value);if(code<0)throw new Error(`invalid logic level ${value}`);
             updates.push(info.driver,code);
         }
-        if(wordEvaluator)wordEvaluator.lastWord=null;
+        if(wordEvaluator) {
+            this.#watchOverriddenEvaluator(wordEvaluator);
+            wordEvaluator.lastWord=null;
+        }
         for(let i=0;i<updates.length;i+=2)this.#apply(updates[i],updates[i+1]);
     }
     #driveLayout(part,bindings,values) {
@@ -230,7 +256,8 @@ export class CompiledDigitalCircuit {
     #resolveDirty() {
         for(const n of this.#dirty) {
             const code=this.#resolveCode(n),value=code&3,conflict=code>>>2;
-            if(this.#levels[n]!==value) {
+            const pending=this.#netPending[n];
+            if((pending&EVALUATOR_INPUT)&&this.#levels[n]!==value) {
                 for(const evaluator of this.#netEvaluators[n]) {
                     if(this.#scheduled[evaluator])continue;
                     this.#scheduled[evaluator]=1;
@@ -238,8 +265,8 @@ export class CompiledDigitalCircuit {
                 }
             }
             this.#levels[n]=value;this.#conflicts[n]=conflict;
-            if(!(this.#netPending[n]&PUBLISH_PENDING))this.#snapshotDirty.push(n);
-            this.#netPending[n]=(this.#netPending[n]&EVALUATOR_INPUT)|PUBLISH_PENDING;
+            if(!(pending&PUBLISH_PENDING))this.#snapshotDirty.push(n);
+            this.#netPending[n]=(pending&EVALUATOR_INPUT)|PUBLISH_PENDING;
         }
         this.#dirty.length=0;
         this.#dirtyEvaluatorInput=0;
@@ -268,7 +295,6 @@ export class CompiledDigitalCircuit {
                 else watcher.revision=revision;
             }
         this.#publishedLevels[n]=level;this.#publishedConflicts[n]=conflict;
-        this.#netPending[n]&=~PUBLISH_PENDING;
     }
     #commitDrivers() {
         if(this.#publishEpoch===0xffffffff) {
@@ -278,8 +304,10 @@ export class CompiledDigitalCircuit {
     }
     #publish() {
         const revision=++this.#watchRevision;
-        for(const n of this.#snapshotDirty)
+        for(const n of this.#snapshotDirty) {
             this.#publishNet(n,this.#levels[n],this.#conflicts[n],revision);
+            this.#netPending[n]&=~PUBLISH_PENDING;
+        }
         this.#commitDrivers();
         this.#snapshotDirty.length=0;
     }
@@ -486,7 +514,10 @@ export class CompiledDigitalCircuit {
                 const info=lookup(pin);
                 if(info.driver===undefined)throw new Error(`not an output ${info.key}`);
                 const driver=info.driver;
-                if(wordEvaluator)wordEvaluator.boundWriter=true;
+                if(wordEvaluator) {
+                    this.#watchOverriddenEvaluator(wordEvaluator);
+                    wordEvaluator.boundWriter=true;
+                }
                 return value=>{
                     const code=encode(value);
                     if(code<0)throw new Error(`invalid logic level ${value}`);
@@ -503,7 +534,10 @@ export class CompiledDigitalCircuit {
                     const info=lookup(pin);if(info.driver===undefined)throw new Error(`not an output ${info.key}`);return info.driver;
                 });
                 const max=2**pins.length-1;
-                if(wordEvaluator)wordEvaluator.boundWriter=true;
+                if(wordEvaluator) {
+                    this.#watchOverriddenEvaluator(wordEvaluator);
+                    wordEvaluator.boundWriter=true;
+                }
                 return (value,zMask=0,xMask=0,changedMask=max)=>{
                     if(!Number.isInteger(value)||value<0||value>max||
                         !Number.isInteger(zMask)||zMask<0||zMask>max||

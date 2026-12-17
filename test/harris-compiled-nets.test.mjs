@@ -109,6 +109,49 @@ test('compiled vector readers preserve bit 31 and reject nonbinary inputs', () =
     }
 });
 
+test('compiled input declarations skip output-only changes and retain wired feedback', () => {
+    for (const wiredFeedback of [false, true]) {
+        let evaluations = 0;
+        const output = (input, feedback) => Number(input === 1 || feedback === 1);
+        const wires = [
+            {from: 'source', fromTerminal: 'p', to: 'gate', toTerminal: 'input'},
+            {from: 'gate', fromTerminal: 'q', to: 'probe', toTerminal: 'p'}
+        ];
+        if (wiredFeedback) wires.push({from: 'gate', fromTerminal: 'q', to: 'gate', toTerminal: 'feedback'});
+        const circuit = new CompiledDigitalCircuit({
+            enabled: true,
+            compileEvaluators: true,
+            wires,
+            parts: [
+                {id: 'source', pins: ['p'], outputs: ['p']},
+                {id: 'probe', pins: ['p'], outputs: ['p']},
+                {
+                    id: 'gate', pins: ['input', 'feedback', 'q'], outputs: ['q'],
+                    compiledInputPins: ['input', 'feedback'],
+                    evaluate: read => ({q: output(read('input'), read('feedback'))}),
+                    compileEvaluateWord({pin}) {
+                        const input = pin('input'), feedback = pin('feedback');
+                        return () => {
+                            evaluations++;
+                            return output(input(), feedback());
+                        };
+                    }
+                }
+            ]
+        });
+
+        circuit.drive('source', {p: 1});
+        circuit.settle();
+        assert.equal(circuit.read('probe', 'p'), 1);
+        assert.equal(evaluations, wiredFeedback ? 2 : 1);
+
+        circuit.drive('probe', {p: 0});
+        circuit.settle();
+        assert.equal(circuit.read('probe', 'p'), 'X');
+        assert.equal(evaluations, wiredFeedback ? 3 : 1);
+    }
+});
+
 test('compiled output words preserve bit 31 and stage alongside named evaluators', () => {
     const outputs = Array.from({length: 32}, (_, bit) => `o${bit}`);
     const value = input => input === 1 ? 0x80000001 : 0;
@@ -725,30 +768,35 @@ test('compiled words keep lane order, the high bit and the first unresolved pin'
     assert.throws(readTail, /UNKNOWN: source\.d31/);
 });
 
-for (const driveLayouts of [false, true]) test(`compiled word output recovers after an external driver write (layouts=${driveLayouts})`, () => {
-    const net = new CompiledDigitalCircuit({
-        enabled: true, compileEvaluators: true, driveLayouts,
-        parts: [
-            {id: 'source', pins: ['p'], outputs: ['p']},
-            {id: 'decode', pins: ['p', 'q'], outputs: ['q'],
-                evaluate: () => ({q: 1}), compileEvaluateWord: () => () => 1}
-        ],
-        wires: [wire('source', 'decode')]
-    });
-    net.drive('source', {p: 0});
-    net.settle();
-    assert.equal(net.require('decode', 'q'), 1);
+const externalWordWriters = [
+    ['drive', net => net.drive('decode', {q: 0})],
+    ['pinDriver', net => net.bind('decode').pinDriver('q')(0)],
+    ['vectorDriver', net => net.bind('decode').vectorDriver(['q'])(0)]
+];
+for (const driveLayouts of [false, true]) {
+    for (const [name, write] of externalWordWriters) {
+        test(`compiled word output recovers after ${name} (layouts=${driveLayouts})`, () => {
+            const net = new CompiledDigitalCircuit({
+                enabled: true, compileEvaluators: true, driveLayouts,
+                parts: [
+                    {id: 'source', pins: ['p'], outputs: ['p']},
+                    {id: 'decode', pins: ['p', 'q'], outputs: ['q'],
+                        compiledInputPins: ['p'],
+                        evaluate: () => ({q: 1}), compileEvaluateWord: () => () => 1}
+                ],
+                wires: [wire('source', 'decode')]
+            });
+            net.drive('source', {p: 0});
+            net.settle();
+            assert.equal(net.require('decode', 'q'), 1);
 
-    net.drive('decode', {q: 0});
-    assert.equal(net.drives.get('decode.q'), 0);
-    net.settle();
-    assert.equal(net.require('decode', 'q'), 1);
-
-    net.bind('decode').vectorDriver(['q'])(0);
-    assert.equal(net.drives.get('decode.q'), 0);
-    net.settle();
-    assert.equal(net.require('decode', 'q'), 1);
-});
+            write(net);
+            assert.equal(net.drives.get('decode.q'), 0);
+            net.settle();
+            assert.equal(net.require('decode', 'q'), 1);
+        });
+    }
+}
 
 test('passive nets publish directly but remain staged during a mixed evaluator batch', () => {
     let net;
