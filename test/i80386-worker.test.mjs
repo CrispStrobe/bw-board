@@ -277,6 +277,30 @@ test('guest floppy writes honor per-mount protection and keep it through reset',
     assert.equal((await pc.snapshot()).floppyWriteRevision, 0);
 });
 
+test('Worker reports a pending floppy write before the first sector commits', async t => {
+    const floppy = new Uint8Array(368640).fill(0xcc);
+    const bios = floppyWriteRom();
+    const beforePayload = Buffer.from(bios).indexOf(Buffer.from([0xb9, 0, 2, 0xb0, 0x5a, 0xee]));
+    assert.ok(beforePayload >= 0x100);
+    const pc = await createI80386Worker({media: {bios, floppy}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+    assert.equal((await pc.snapshot()).floppyWritePending, false);
+    const breakpoint = await pc.setBreakpoint({kind: 'code', addr: 0xf0000 + beforePayload});
+    await pc.resume();
+    const pending = await pc.advance(10000000);
+    assert.equal(pending.haltReason.bp, breakpoint);
+    assert.equal(pending.floppyWriteRevision, 0);
+    assert.equal(pending.floppyWritePending, true);
+    await assert.rejects(pc.captureFloppy(), /drive is busy/);
+    await pc.clearBreakpoint(breakpoint);
+    await pc.resume();
+    const completed = await pc.advance(10000000);
+    assert.equal(completed.floppyWritePending, false);
+    assert.equal(completed.floppyWriteRevision, 1);
+    const written = await pc.captureFloppy();
+    assert.deepEqual(written.subarray(0, 512), new Uint8Array(512).fill(0x5a));
+});
+
 test('extracts file bytes written by the guest to the mounted floppy', async t => {
     const floppy = await createI80386FloppyFromFiles(360,
         [{name: 'output.txt', bytes: new Uint8Array(32)}], async file => file);
