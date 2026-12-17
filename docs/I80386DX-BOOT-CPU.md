@@ -1062,10 +1062,21 @@ in FreeCOM at `1118:3850`, with 14,285,735 retired instructions,
 confirmation nor a DOS prompt appeared. The run took 1,238.4
 seconds elapsed and 909.7 seconds of host CPU time.
 
+A cold run on `6fc6a940` with the original 1.44 MB floppy passed
+the installer confirmation. COM1 echoed N and Enter, then printed
+that installation had been aborted by the 293,601,280-phase
+checkpoint. The run reached its 300,000,000-phase limit after
+42 minutes 20 seconds elapsed and 23 minutes 27 seconds of host CPU
+time. FreeCOM was still running at `1118:3262`, with 28,608,585
+retired instructions, 384,512 floppy DMA bytes, and no circuit fault.
+The CLI never saw `A:\>`, so the elapsed time gives a lower bound
+for this run on the busy host. The run was briefly paused to inspect
+the guest while diagnosing the slow progress.
+
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
-  --phase-budget=65000000 --progress-phases=1048576 --timing \
+  --phase-budget=300000000 --progress-phases=4194304 --timing \
   --serial-match=plain --serial-after='Select from Menu' --serial-input=1 \
   --serial-after='[Y,N]?' --serial-input=$'n\r' --serial-until='A:\>'
 ```
@@ -2167,8 +2178,8 @@ A separate replay restored the original FreeDOS 1.4 guest just before
 kernel and wired BIOS, UART, PIT and PIC, the CLI matched `[Y,N]?`
 in plain mode, sent N and Enter, and stopped on the guest's `N` echo
 and CRLF after 1,071,105 phases. Continued replay advanced into
-further floppy reads. A cold boot through the confirmation prompt
-remains unverified.
+further floppy reads. A later cold boot reached the same confirmation,
+accepted N, and printed the abort message.
 
 ## Running a command at the FreeCOM prompt
 
