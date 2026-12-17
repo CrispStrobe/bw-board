@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.9.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.10.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -41,7 +41,8 @@ selector lets the BIOS try the hard disk before the floppy while both are mounte
 **Full screen** focuses the guest display and keeps background controls out
 of the tab order. **Shift+Esc** releases guest keyboard focus and, in full
 screen, moves focus to **Exit full screen**. Press **Esc** on that button
-to leave full screen.
+to leave full screen. The guest handles Num Lock and interprets the
+numeric keypad separately from the dedicated cursor keys.
 **Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
 does the same for the ATA master. If a save is refused, the guest returns

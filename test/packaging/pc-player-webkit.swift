@@ -405,6 +405,15 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         get('typing-controls').querySelector('[data-pc-key=ArrowLeft]').click();
         const left = scanBytes.decode(Uint8Array.of(0xe0, 0x4b, 0xe0, 0xcb));
         await wait(() => get('serial').textContent.includes(left), 'guest received on-screen left arrow');
+        screen.focus();
+        const keypadStart = get('serial').textContent.length;
+        for (const code of ['NumLock', 'Numpad8', 'NumpadDivide']) {
+            key('keydown', code);
+            key('keyup', code);
+        }
+        const keypad = scanBytes.decode(Uint8Array.of(0x45, 0xc5, 0x48, 0xc8, 0xe0, 0x35, 0xe0, 0xb5));
+        await wait(() => get('serial').textContent.slice(keypadStart).includes(keypad),
+            'guest received Num Lock and keypad scan codes');
         get('pause').click();
         await wait(() => !get('run').disabled && get('status').textContent === 'Paused', 'pause');
         assert(get('typing-controls').disabled, 'paused guest disables the text keyboard');
