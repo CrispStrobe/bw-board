@@ -1003,6 +1003,16 @@ same listing and board report. In two additional pairs covering the
 first 750,000 cold phases, median host CPU time fell from 2.43 to 2.03
 seconds with matching reports.
 
+Memory settlement now watches a bank's data pins during writes.
+During reads it still responds when an output is wired back to an
+address or control pin. The board keeps turnaround and write-edge
+passes, reuses settled addresses, and samples I/O selects from their
+bound physical pins. Compared with the preceding revision, three pairs of the same `DIR /B` workload reduced median
+elapsed time from 7.51 to 6.69 seconds and host CPU time from 8.26 to
+7.41 seconds. Two paired 750,000-phase starts reduced median host CPU
+time from 2.21 to 2.07 seconds. The command and startup reports matched
+at the same physical phase counts.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.

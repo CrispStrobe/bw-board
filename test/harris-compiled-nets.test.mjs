@@ -649,3 +649,58 @@ test('masked memory settlement preserves a staged write when a later bank faults
     assert.equal(banks[0].inspect().writes, 1);
     assert.equal(banks[1].inspect().writes, 0);
 });
+
+test('masked memory settlement rechecks a control net fed by a read output', () => {
+    const memory = new DigitalBusMemoryAdapter({
+        enabled: true, id: 'rom', kind: '28c256', model: getDevice('28c256'),
+        contents: Uint8Array.of(1), readOnly: true, writeJournal: true
+    });
+    const pins = memory.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [memory.part(), {id: 'source', pins, outputs: pins}],
+        wires: [
+            ...pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'rom', toTerminal: pin})),
+            {from: 'rom', fromTerminal: 'd0', to: 'rom', toTerminal: 'ceb'}
+        ]
+    });
+    const settle = createMaskedBusMemorySettlement(net, [memory]);
+    net.drive('source', Object.fromEntries(pins.map(pin =>
+        [pin, pin.startsWith('d') ? 'Z' : Number(['ceb', 'web', 'vcc'].includes(pin))])));
+    settle();
+    net.drive('source', {ceb: 0});
+    assert.throws(settle, /CONTENTION: rom\.ceb/);
+});
+
+test('a read-only bank settles contention without sampling the data bus as input', () => {
+    const rom = new DigitalBusMemoryAdapter({
+        enabled: true, id: 'rom', kind: '28c256', model: getDevice('28c256'),
+        contents: Uint8Array.of(1, 0), readOnly: true, writeJournal: true
+    });
+    const pins = rom.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [rom.part(), {id: 'source', pins, outputs: pins}],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'rom', toTerminal: pin}))
+    });
+    const settle = createMaskedBusMemorySettlement(net, [rom]);
+    let previews = 0;
+    const preview = rom.preview.bind(rom);
+    rom.preview = (...args) => {
+        previews++;
+        return preview(...args);
+    };
+    net.drive('source', Object.fromEntries(pins.map(pin =>
+        [pin, pin.startsWith('d') ? 'Z' : Number(['ceb', 'web', 'vcc'].includes(pin))])));
+    settle();
+    net.drive('source', {ceb: 0});
+    settle();
+    assert.equal(net.require('rom', 'd0'), 1);
+
+    const before = previews;
+    net.drive('source', {d0: 0});
+    settle();
+    assert.equal(previews, before);
+    assert.throws(() => net.require('rom', 'd0'), /CONTENTION: rom\.d0/);
+    net.drive('source', {a0: 1});
+    settle();
+    assert.equal(net.require('rom', 'd0'), 0);
+});

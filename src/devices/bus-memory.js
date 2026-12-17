@@ -84,6 +84,16 @@ const DATA_BITS = 8;         // d0 .. d7
 
 const ADDR = Array.from({ length: ADDR_BITS }, (_, i) => `a${i}`);
 const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
+const IDEAL_READ_LEVELS = Object.freeze([
+    Object.freeze({vTh: 0, rTh: R_OUT}),
+    Object.freeze({vTh: 5, rTh: R_OUT})
+]);
+const idealReadDrives = new Array(256);
+function digitalReadDrives(byte) {
+    return idealReadDrives[byte] ??= Object.freeze(Object.fromEntries(
+        DATA.map((pin, index) => [pin, IDEAL_READ_LEVELS[(byte >>> index) & 1]])));
+}
+const commitNothing = () => {};
 
 /**
  * One 32Kx8 parallel memory.
@@ -93,7 +103,7 @@ const DATA = Array.from({ length: DATA_BITS }, (_, i) => `d${i}`);
  * @param {boolean} eeprom  honour params.readOnly.
  */
 function parallelMemory(selPin, terminals, fill, eeprom) {
-    function advance(part, state, vcc, cycle, addr, sampleByte, deferWrite) {
+    function advance(part, state, vcc, cycle, addr, sampleByte, deferWrite, ideal = false) {
         // Cycle turnaround: release the bus for one solve pass before
         // sampling or driving it, or the chip reads back its own
         // stale output as if the CPU had put it there. Leaving a write
@@ -129,7 +139,7 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
 
         if (cycle === 'write') {
             state.addr = addr;
-            state._pending = { a: addr, byte: sampleByte() };
+            state._pending = { a: addr, byte: ideal ? sampleByte : sampleByte() };
             return false;   // a write changes storage, not any drive
         }
 
@@ -138,10 +148,12 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
         if (addr === state.addr && byte === state._out) return false;
         state.addr = addr;
         state._out = byte;
-        for (let i = 0; i < DATA_BITS; i++) {
-            state.drives[DATA[i]] = {
-                vTh: ((byte >> i) & 1) ? vcc : 0, rTh: R_OUT,
-            };
+        if (ideal) state.drives = digitalReadDrives(byte);
+        else {
+            if (Object.isFrozen(state.drives)) state.drives = {};
+            for (let i = 0; i < DATA_BITS; i++) {
+                state.drives[DATA[i]] = {vTh: ((byte >>> i) & 1) ? vcc : 0, rTh: R_OUT};
+            }
         }
         return true;
     }
@@ -208,12 +220,20 @@ function parallelMemory(selPin, terminals, fill, eeprom) {
     // The compiled digital bridge validates the physical pins before staging
     // a cycle. It uses the same turnaround and write-edge rules as update().
     model.previewDigital = (part, state, cycle, address, byte) => {
-        let pending;
-        const changed = advance(part, state, 5, cycle, address, () => byte, (a, data) => {
-            pending = {a, data};
-        });
-        return {changed, output: state._out, commit: () => { if (pending) state.mem[pending.a] = pending.data; }};
+        let pendingAddress, pendingByte;
+        const turnaround = state._cycle !== cycle;
+        const defer = turnaround && state._cycle === 'write' ? (a, data) => {
+            pendingAddress = a;
+            pendingByte = data;
+        } : null;
+        const changed = advance(part, state, 5, cycle, address, byte, defer, true);
+        return {changed, output: state._out, needsSample: turnaround && cycle !== 'idle',
+            commit: pendingAddress === undefined ? commitNothing :
+            () => { state.mem[pendingAddress] = pendingByte; }};
     };
+    // On the packed path drives and the pending write are replaced as a
+    // whole, so a staging adapter may retain the prior references.
+    model.shareableDigitalPreview = model.previewDigital;
     return model;
 }
 

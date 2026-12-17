@@ -846,14 +846,28 @@ export function createI80386DXMemoryBoard({
     for (const input of eopInputs.values()) input.drive = bindOutput(input.part, 'out_n');
     for (const device of byteDevices) {
         const {id} = device;
-        device.readPin = compiled ? circuit.bind(id).read : pin => circuit.read(id, pin);
+        if (compiled) {
+            const pins = circuit.bind(id);
+            const mode = pins.levelReader('m_io');
+            const address = pins.tryVectorReader(ADDRESS);
+            const enable = pins.tryVectorReader(ENABLE);
+            device.readAddress = () => {
+                if (mode() !== 0) return null;
+                const word = address();
+                return word === null ? null : word * 4;
+            };
+            device.readLane = () => BYTE_ENABLE_LANES.indexOf(enable());
+        } else {
+            const readPin = pin => circuit.read(id, pin);
+            device.readAddress = () => byteIOAddress(readPin);
+            device.readLane = () => BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, readPin));
+        }
     }
     // Authored wiring can put a device's select pins on different nets.
     // Share decoding only when the physical inputs really are identical.
     const firstByteDevice = byteDevices[0];
     const shareIOSelect = compiled && byteDevices.length > 1 && byteDevices.every(({id}) =>
         IO_SELECT_PINS.every(pin => circuit.root(`${id}.${pin}`) === circuit.root(`${firstByteDevice.id}.${pin}`)));
-    const sharedIORead = shareIOSelect ? firstByteDevice.readPin : null;
     for (const stream of streams.values()) {
         const {controller: id, part, ack, tc, request} = stream;
         stream.readRequest = bindInput(id, request);
@@ -920,7 +934,10 @@ export function createI80386DXMemoryBoard({
     const cascadeGrantPins = compiled && cascade ?
         bindBusOutput(circuit.bind('dma_secondary'), ['dack4_n', 'word_grant']) : null;
     const driveCascadeGrant = cascadeGrantPins ? (ack, word) => cascadeGrantPins(ack | (word << 1)) :
-        (ack, word) => circuit.drive('dma_secondary', {dack4_n: ack, word_grant: word});
+        (ack, word) => {
+            circuit.drive('dma_secondary', {dack4_n: ack, word_grant: word});
+            return true;
+        };
     const driveFloppyIRQ = floppyIRQ ? bindOutput('fdc', 'irq6') : null;
     const driveUARTIRQ = uartIRQ ? bindOutput('com1', 'irq') : null;
     const picInputsChanged = compiled && controller ? circuit.bind('pic').watch(PIC_IRQ) : () => true;
@@ -945,18 +962,16 @@ export function createI80386DXMemoryBoard({
     const eopSwitches = [...eopInputs.values()];
 
     function selectByteDevice() {
-        const sharedAddress = sharedIORead ? byteIOAddress(sharedIORead) : null;
-        if (sharedIORead && sharedAddress === null) return null;
+        const sharedAddress = shareIOSelect ? firstByteDevice.readAddress() : null;
+        if (shareIOSelect && sharedAddress === null) return null;
         let selected = null, sharedLane;
         for (const device of byteDevices) {
-            const {id, base, size, readPin} = device;
-            const address = sharedIORead ? sharedAddress : byteIOAddress(readPin);
+            const {id, base, size} = device;
+            const address = shareIOSelect ? sharedAddress : device.readAddress();
             if (address === null) continue;
             const offset = address - base;
             if (offset < 0 || offset >= size) continue;
-            const lane = sharedIORead ?
-                (sharedLane ??= BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, sharedIORead))) :
-                BYTE_ENABLE_LANES.indexOf(readBits(ENABLE, readPin));
+            const lane = shareIOSelect ? (sharedLane ??= firstByteDevice.readLane()) : device.readLane();
             const register = offset + lane;
             if (lane < 0 || (device.matches && !device.matches(register))) continue;
             if (selected || posting || writingRam) {
@@ -1250,8 +1265,7 @@ export function createI80386DXMemoryBoard({
             if (cascade) {
                 const granted = cascadeLines.hold && readCascadeGrant();
                 const grantWord = granted && dmaJob?.channel >= 5;
-                driveCascadeGrant(Number(!granted || grantWord), Number(grantWord));
-                circuit.settle();
+                if (driveCascadeGrant(Number(!granted || grantWord), Number(grantWord))) circuit.settle();
                 cascadeLines.dack4_n = readCascadeAcknowledge();
             }
 

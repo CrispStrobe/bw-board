@@ -141,9 +141,12 @@ export class DigitalBusMemoryAdapter {
         const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
         const readData = packed ? binding.vectorReader?.(MEMORY_DATA_PINS) : undefined;
         const drivePins = packed ? binding.vectorDriver?.(MEMORY_DATA_PINS) : undefined;
+        let drivenByte;
         const driveData = drivePins && (byte => {
+            if (!watchBanks && byte === drivenByte) return;
             if (byte < 0) drivePins(0, 0xff);
             else drivePins(byte);
+            drivenByte = byte;
         });
         let again=true;
         const pins = {...binding,readControl,readControlWord,readAddress,readData,driveData};
@@ -192,7 +195,8 @@ export class DigitalBusMemoryAdapter {
         const protectedROM = this.kind === '28c256' && this.device.params.readOnly;
         const willWrite = leavingWrite && this.state._armed && this.state._pending && !protectedROM;
         const transactional = packed || (journal && leavingWrite && typeof this.model.previewUpdate === 'function');
-        const next = {...this.state, drives: {...this.state.drives},
+        const shareable = packed && this.model.shareableDigitalPreview === this.model.previewDigital;
+        const next = shareable ? {...this.state} : {...this.state, drives: {...this.state.drives},
             _pending: this.state._pending ? {...this.state._pending} : null,
             // The reused model can modify storage ONLY on this transition.
             // Known registered models journal the byte; custom models retain
@@ -207,7 +211,7 @@ export class DigitalBusMemoryAdapter {
             if (willWrite) this.writes++;
         };
         if (packed && binding.driveData && staged.output !== undefined) {
-            return {changed, output: staged.output, commit};
+            return {changed, output: staged.output, needsSample: shareable ? staged.needsSample : changed, commit};
         }
         const drives = Object.fromEntries(MEMORY_DATA_PINS.map(p => [p,
             next.drives[p] ? Number(next.drives[p].vTh > 2.5) : 'Z']));
@@ -253,29 +257,29 @@ export function createMaskedBusMemorySettlement(circuit, memories) {
     // Banks can share an address sample only if their ordered physical
     // address nets match. Keep each bank's checked reader for diagnostics.
     const addressGroups = new Map();
-    let sampleEpoch = 0;
     for (const [i, bank] of memories.entries()) {
         const binding = bindings[i], checkedRead = binding.readAddress;
         if (!checkedRead) continue;
         const key = JSON.stringify(MEMORY_ADDRESS_PINS.map(pin => circuit.root(`${bank.id}.${pin}`)));
         let group = addressGroups.get(key);
         if (!group) {
-            group = {read: binding.tryVectorReader(MEMORY_ADDRESS_PINS), epoch: -1, value: null};
+            group = {
+                read: binding.tryVectorReader(MEMORY_ADDRESS_PINS),
+                changed: binding.watch(MEMORY_ADDRESS_PINS),
+                value: null
+            };
             addressGroups.set(key, group);
         }
         binding.readAddress = () => {
-            if (group.epoch !== sampleEpoch) {
-                group.value = group.read();
-                group.epoch = sampleEpoch;
-            }
+            if (group.changed()) group.value = group.read();
             return group.value ?? checkedRead();
         };
     }
-    const controls = memories.map(bank => [...MEMORY_CONTROL_PINS, bank.select]);
-    const controlChanges = circuit.watchPinGroups(memories.map((bank, i) =>
-        controls[i].map(pin => [bank.id, pin])));
-    const busChanges = circuit.watchPinGroups(memories.map((bank, i) =>
-        bank.model.terminals.filter(pin => !controls[i].includes(pin)).map(pin => [bank.id, pin])));
+    const pinGroups = pins => memories.map(bank => pins.map(pin => [bank.id, pin]));
+    const controlChanges = circuit.watchPinGroups(memories.map(bank =>
+        [...MEMORY_CONTROL_PINS, bank.select].map(pin => [bank.id, pin])));
+    const addressChanges = circuit.watchPinGroups(pinGroups(MEMORY_ADDRESS_PINS));
+    const dataChanges = circuit.watchPinGroups(pinGroups(MEMORY_DATA_PINS));
     const models = new Map();
     for (const [i, bank] of memories.entries()) {
         models.set(bank.model, (models.get(bank.model) ?? 0) | (1 << i));
@@ -283,19 +287,23 @@ export function createMaskedBusMemorySettlement(circuit, memories) {
     const modelMasks = [...models];
     const previews = new Array(memories.length);
     const all = (2 ** memories.length - 1) | 0;
-    let active = 0, again = all;
+    let active = 0, writing = 0, again = all;
     return () => {
         circuit.settle();
         let eager = 0;
         for (const [model, mask] of modelMasks) {
             if (model.eventDrivenUpdate !== model.update) eager |= mask;
         }
-        for (let pass = 0; pass < 8; pass++) {
-            const pending = again | controlChanges() | (busChanges() & active) | eager;
+        // A read output never samples its own data pins. Follow up only
+        // for turnaround or a changed input on the actual wired nets.
+        for (let pass = 0; ; pass++) {
+            const dirty = again | controlChanges() | (addressChanges() & active) | (dataChanges() & writing);
+            if (!dirty && pass) return;
+            const pending = dirty | eager;
             if (!pending) return;
+            if (pass === 8) throw new CircuitFault('MEMORY_NON_CONVERGENT', 'no fixpoint after 8 passes');
             // Keep a retry valid if any preview throws before the commit loop.
             again = pending;
-            sampleEpoch++;
             for (let bits = pending; bits; bits &= bits - 1) {
                 const i = 31 - Math.clz32(bits & -bits);
                 const binding = bindings[i];
@@ -308,16 +316,17 @@ export function createMaskedBusMemorySettlement(circuit, memories) {
                 previews[i] = null;
                 const binding = bindings[i];
                 preview.commit();
-                if (preview.changed) again |= bit;
-                if (memories[i].state._cycle === 'idle') active &= ~bit;
+                if (preview.needsSample ?? preview.changed) again |= bit;
+                const cycle = memories[i].state._cycle;
+                if (cycle === 'idle') active &= ~bit;
                 else active |= bit;
+                if (cycle === 'write') writing |= bit;
+                else writing &= ~bit;
                 if (preview.output !== undefined) binding.driveData(preview.output);
                 else if (preview.drives) binding.drive(preview.drives);
             }
             circuit.settle();
-            if (!again) return;
         }
-        throw new CircuitFault('MEMORY_NON_CONVERGENT', 'no fixpoint after 8 passes');
     };
 }
 
