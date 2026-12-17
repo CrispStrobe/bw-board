@@ -1,3 +1,22 @@
+## PS/2 Wrap Mode diagnostics — DONE, 2026-12-17
+
+Owner: Codex. Base: `2d7a49c`.
+Scope: echo guest diagnostic bytes through the 8042 aux port, hold the
+prior mode across checkpoints and refused queue writes, and restore it
+when the guest exits Wrap Mode.
+Verification: 79 focused checks, 13 installed package checks, and the
+installed Worker guest ROM probe passed. Both controller and Worker
+regressions failed on the previous build. Hosted CI was skipped.
+
+## PS/2 stream motion scaling — DONE, 2026-12-17
+
+Owner: Codex. Base: `dfd11e5`.
+Scope: apply guest-selected 2:1 scaling to streamed mouse packets,
+preserving raw Read Data counts.
+Verification: 77 focused controller, Worker, session and 386 checks,
+13 offline package checks and two installed Worker ROM checks passed.
+The scaling controller and Worker regressions failed on the previous
+implementation. Hosted CI was skipped.
 ## Wired 386DX shared I/O selection and peripheral data — DONE CANDIDATE, 2026-12-16
 
 Owner: Codex. Base: `5163eca3`. Branch: `perf/wired-386dx-io-select`.

@@ -1,4 +1,10 @@
 const clampAxis = value => Math.max(-255, Math.min(255, value));
+const scaledCounts = [0, 1, 1, 3, 6, 9];
+
+function scaleAxis(value) {
+    const magnitude = Math.abs(value);
+    return Math.sign(value) * (scaledCounts[magnitude] ?? magnitude * 2);
+}
 
 function validateSample(dx, dy, buttons) {
     if (!Number.isInteger(dx) || !Number.isInteger(dy) || !Number.isInteger(buttons) ||
@@ -12,6 +18,7 @@ export class ATPS2Mouse {
     reset() {
         this.reporting=false;
         this.remote=false;
+        this.wrapping=false;
         this.scaling21=false;
         this.resolution=2;
         this.sampleRate=100;
@@ -35,8 +42,12 @@ export class ATPS2Mouse {
         if (y !== this.motionY) this.motionOverflow |= 0x80;
         this.buttons = buttons;
     }
-    packet(dx=0,dy=0,buttons=this.buttons) {
+    packet(dx=0,dy=0,buttons=this.buttons,scale=false) {
         validateSample(dx, dy, buttons);
+        if (scale) {
+            dx = scaleAxis(dx);
+            dy = scaleAxis(dy);
+        }
         // Host +Y is screen-down; the PS/2 wire convention is +Y up.
         const x=clampAxis(dx);
         const y=clampAxis(-dy);
@@ -46,6 +57,8 @@ export class ATPS2Mouse {
     }
     command(value) {
         value&=255;
+        // In Wrap Mode even valid commands are echoed, except for the two exits.
+        if (this.wrapping && value !== 0xec && value !== 0xff) return [value];
         let reply=[0xfa];
         if(this.pending!==null) {
             if(this.pending===0xf3)this.sampleRate=value;
@@ -59,6 +72,8 @@ export class ATPS2Mouse {
         else if(value===0xf3||value===0xe8)this.pending=value;
         else if(value===0xe6)this.scaling21=false;
         else if(value===0xe7)this.scaling21=true;
+        else if(value===0xee)this.wrapping=true;
+        else if(value===0xec&&this.wrapping)this.wrapping=false;
         else if(value===0xea)this.remote=false;
         else if(value===0xf0)this.remote=true;
         else if(value===0xe9)reply=[0xfa,(this.remote?0x40:0)|(this.reporting?0x20:0)|
@@ -77,12 +92,13 @@ export class ATPS2Mouse {
     getState() { return {reporting:this.reporting,remote:this.remote,scaling21:this.scaling21,
         resolution:this.resolution,sampleRate:this.sampleRate,buttons:this.buttons,
         pending:this.pending,lastReply:this.lastReply,
+        ...(this.wrapping ? {wrapping:true} : {}),
         ...(this.motionX || this.motionY || this.motionOverflow
             ? {motionX:this.motionX,motionY:this.motionY,motionOverflow:this.motionOverflow}
             : {})}; }
     setState(s) {
         // Checkpoints written before remote-mode sampling have no counters.
-        const {motionX=0,motionY=0,motionOverflow=0}=s??{};
+        const {motionX=0,motionY=0,motionOverflow=0,wrapping=false}=s??{};
         if(!s||typeof s.reporting!=='boolean'||typeof s.remote!=='boolean'||
             typeof s.scaling21!=='boolean'||!Number.isInteger(s.resolution)||s.resolution<0||
             s.resolution>3||!Number.isInteger(s.sampleRate)||s.sampleRate<0||s.sampleRate>255||
@@ -92,8 +108,9 @@ export class ATPS2Mouse {
             !Number.isInteger(motionX)||Math.abs(motionX)>255||
             !Number.isInteger(motionY)||Math.abs(motionY)>255||
             ![0,0x40,0x80,0xc0].includes(motionOverflow)||
-            (!s.remote&&(motionX||motionY||motionOverflow)))
+            typeof wrapping!=='boolean'||(wrapping&&s.pending!==null)||
+            ((!s.remote||wrapping)&&(motionX||motionY||motionOverflow)))
             throw new Error('AT PS/2 mouse state is invalid');
-        Object.assign(this,s,{motionX,motionY,motionOverflow});
+        Object.assign(this,s,{motionX,motionY,motionOverflow,wrapping});
     }
 }

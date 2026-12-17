@@ -318,12 +318,14 @@ test('worker validates a batch before injecting and returns the accepted keyboar
     assert.deepEqual([...await pc.readMemory(0x500, 17)], inputs.map(({byte}) => byte));
 });
 
-test('worker delivers a PS/2 pointer packet after the guest enables reporting', async t => {
+test('worker delivers a PS/2 pointer packet after the guest enables 2:1 scaling and reporting', async t => {
     const bios = new Uint8Array(0x10000);
     bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
-    // Write D4h to 64h and F4h to 60h, then consume the ACK before
-    // accepting three PS/2 bytes from port 60h into RAM.
-    bios.set([0xfa, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60, 0xe4, 0x60,
+    // Send E7h and F4h through the 8042, consuming each ACK
+    // before copying three PS/2 movement bytes into RAM.
+    bios.set([0xfa,
+        0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xe7, 0xe6, 0x60, 0xe4, 0x60,
+        0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60, 0xe4, 0x60,
         0xe4, 0x60, 0xa2, 0x00, 0x05, 0xe4, 0x60, 0xa2, 0x01, 0x05, 0xe4, 0x60, 0xa2, 0x02, 0x05,
         0xf4], 0x100);
     const config = {...PCAT80386_EXPERIMENTAL,
@@ -331,15 +333,15 @@ test('worker delivers a PS/2 pointer packet after the guest enables reporting', 
     const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.equal(pc.inputCapabilities.mouse, true);
-    assert.equal(await pc.mouseIn({dx: 2, dy: 3, buttons: 1}), false);
-    const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf010b});
+    assert.equal(await pc.mouseIn({dx: 2, dy: 4, buttons: 1}), false);
+    const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0115});
     await pc.resume();
     assert.equal((await pc.advance(100000)).haltReason.bp, bp);
     await pc.clearBreakpoint(bp);
     await pc.resume();
-    const update = await pc.advance(100000, {inputs: [{kind: 'mouse', dx: 2, dy: 3, buttons: 1}]});
+    const update = await pc.advance(100000, {inputs: [{kind: 'mouse', dx: 2, dy: 4, buttons: 1}]});
     assert.equal(update.acceptedInputs, 1);
-    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x29, 2, 0xfd]);
+    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x29, 1, 0xfa]);
 });
 
 test('worker reports mouse backpressure and accepts the retried packet after draining', async t => {
@@ -399,6 +401,35 @@ test('guest remote-mode polling reads accumulated host pointer input through the
     await pc.resume();
     await pc.advance(100000);
     assert.deepEqual([...await pc.readMemory(0x500, 8)], [0xfa, 0x0a, 8, 3, 0xfa, 0x0a, 0, 0]);
+});
+
+test('guest PS/2 wrap diagnostics echo aux bytes and resume streaming through the Worker', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
+    const command = byte => [0xb0, 0xd4, 0xe6, 0x64, 0xb0, byte, 0xe6, 0x60, 0xe4, 0x60, 0xaa];
+    const enter = [0xfa, 0xfc, 0xbf, 0, 5, ...command(0xf4), ...command(0xee)];
+    const wrap = [0xe4, 0x64, 0xaa, ...command(0x39), ...command(0xe9), ...command(0xec)];
+    bios.set([...enter, ...wrap, 0xe4, 0x60, 0xaa, 0xe4, 0x60, 0xaa, 0xe4, 0x60, 0xaa, 0xf4], 0x100);
+    const config = {...PCAT80386_EXPERIMENTAL,
+        a20: {...PCAT80386_EXPERIMENTAL.a20, mouse: true, inputBusyCycles: 0}};
+    const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+    const beforeEcho = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + enter.length});
+    const afterEcho = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + enter.length + wrap.length});
+    await pc.resume();
+    assert.equal((await pc.advance(100000)).haltReason.bp, beforeEcho);
+    await pc.clearBreakpoint(beforeEcho);
+    assert.equal(await pc.mouseIn({dx: 5, dy: 2, buttons: 1}), false);
+    await pc.resume();
+    assert.equal((await pc.advance(100000)).haltReason.bp, afterEcho);
+    await pc.clearBreakpoint(afterEcho);
+    assert.equal(await pc.mouseIn({dx: 2, dy: 3, buttons: 1}), true);
+    await pc.resume();
+    await pc.advance(100000);
+    const [enable, entered, status, echoed, statusEcho, exited, ...packet] = await pc.readMemory(0x500, 9);
+    assert.deepEqual([enable, entered, echoed, statusEcho, exited], [0xfa, 0xfa, 0x39, 0xe9, 0xfa]);
+    assert.equal(status & 1, 0);
+    assert.deepEqual(packet, [0x29, 2, 0xfd]);
 });
 
 test('aborting worker ownership cancels initialization and an in-flight slice', async () => {
