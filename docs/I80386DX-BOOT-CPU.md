@@ -1562,6 +1562,8 @@ In two paired FreeDOS startup runs, after 20,000 warm-up phases, the
 revised solver used 6.7% less host CPU time over 480,000 measured
 phases. The runs alternated 10,000-phase slices and matched guest and
 device state, serial output, memory contents, and write counts.
+A guest loop that read consecutive SRAM bytes used 6.0–8.2% less
+host CPU time over the same phase budget and matched the same checks.
 
 The compiled solver maintains counts of low, high, and unknown
 drivers on each net. It resolves ordinary nets from those counts and
