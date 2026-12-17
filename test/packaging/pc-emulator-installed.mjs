@@ -293,3 +293,20 @@ test('the installed text keyboard encodes printable ASCII as bounded US scan cod
     assert.equal(pcTextBytes('x'.repeat(maxPcTextLength + 1)), null);
     assert.equal(pcTextBytes('!'.repeat(maxPcTextLength), true).length, 254);
 });
+
+test('the installed keyboard emits the keypad and lock-key Set 1 scan codes', async () => {
+    const {pcKeyTap} = await import(pathToFileURL(resolve(packageRoot, 'player/keyboard.js')));
+    const keypad = [0x52, 0x4f, 0x50, 0x51, 0x4b, 0x4c, 0x4d, 0x47, 0x48, 0x49];
+    for (const [digit, scan] of keypad.entries()) {
+        assert.deepEqual(pcKeyTap(`Numpad${digit}`), [scan, scan | 0x80], `keypad ${digit}`);
+    }
+    for (const [code, scan] of [
+        ['NumLock', 0x45], ['ScrollLock', 0x46], ['NumpadDecimal', 0x53],
+        ['NumpadMultiply', 0x37], ['NumpadSubtract', 0x4a], ['NumpadAdd', 0x4e]
+    ]) {
+        assert.deepEqual(pcKeyTap(code), [scan, scan | 0x80], code);
+    }
+    assert.deepEqual(pcKeyTap('NumpadDivide'), [0xe0, 0x35, 0xe0, 0xb5]);
+    assert.deepEqual(pcKeyTap('NumpadEnter'), [0xe0, 0x1c, 0xe0, 0x9c]);
+    assert.deepEqual(pcKeyTap('ArrowUp'), [0xe0, 0x48, 0xe0, 0xc8]);
+});

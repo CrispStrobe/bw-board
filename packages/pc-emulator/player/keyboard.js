@@ -5,7 +5,12 @@ const make = new Map([
     ['BracketLeft', 0x1a], ['BracketRight', 0x1b], ['Enter', 0x1c], ['ControlLeft', 0x1d],
     ['Semicolon', 0x27], ['Quote', 0x28], ['Backquote', 0x29], ['ShiftLeft', 0x2a], ['Backslash', 0x2b],
     ['Comma', 0x33], ['Period', 0x34], ['Slash', 0x35], ['ShiftRight', 0x36],
-    ['AltLeft', 0x38], ['Space', 0x39], ['CapsLock', 0x3a], ['F11', 0x57], ['F12', 0x58]
+    ['AltLeft', 0x38], ['Space', 0x39], ['CapsLock', 0x3a], ['F11', 0x57], ['F12', 0x58],
+    ['NumLock', 0x45], ['ScrollLock', 0x46], ['NumpadMultiply', 0x37],
+    ['Numpad7', 0x47], ['Numpad8', 0x48], ['Numpad9', 0x49], ['NumpadSubtract', 0x4a],
+    ['Numpad4', 0x4b], ['Numpad5', 0x4c], ['Numpad6', 0x4d], ['NumpadAdd', 0x4e],
+    ['Numpad1', 0x4f], ['Numpad2', 0x50], ['Numpad3', 0x51],
+    ['Numpad0', 0x52], ['NumpadDecimal', 0x53]
 ]);
 
 for (const [first, row] of [[0x10, 'QWERTYUIOP'], [0x1e, 'ASDFGHJKL'], [0x2c, 'ZXCVBNM']]) {
@@ -15,7 +20,7 @@ for (const [index, digit] of [...'1234567890'].entries()) make.set(`Digit${digit
 for (let key = 1; key <= 10; key++) make.set(`F${key}`, 0x3a + key);
 
 const extended = new Map([
-    ['ControlRight', 0x1d], ['AltRight', 0x38], ['NumpadEnter', 0x1c],
+    ['ControlRight', 0x1d], ['AltRight', 0x38], ['NumpadEnter', 0x1c], ['NumpadDivide', 0x35],
     ['Home', 0x47], ['ArrowUp', 0x48], ['PageUp', 0x49], ['ArrowLeft', 0x4b],
     ['ArrowRight', 0x4d], ['End', 0x4f], ['ArrowDown', 0x50], ['PageDown', 0x51],
     ['Insert', 0x52], ['Delete', 0x53]
