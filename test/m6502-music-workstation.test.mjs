@@ -124,6 +124,17 @@ function musicMachine(circuit) {
     return { m, r };
 }
 
+test('seated breadboard genPower board-hole wires do not short VCC and GND for extraction', () => {
+    const c = musicCircuit();
+    c.parts.push({ id: 'bb1', kind: 'breadboard' });
+    c.wires.push({ from: HI, fromTerminal: 'vcc', to: { board: 'bb1', hole: 't+2' }, genPower: true });
+    c.wires.push({ from: LO, fromTerminal: 'gnd', to: { board: 'bb1', hole: 'b-2' }, genPower: true });
+    const r = extract6502Machine(c);
+    assert.ok(r.ok, r.reasons.join('; '));
+    assert.equal(r.chips.find((ch) => ch.name === 'via1').at, 0x7000,
+        'VIA cs1 tied high still selects after board-hole power wires are ignored');
+});
+
 test('ENG-11 combined decode extracts AY at $4000, TMS9918 at $6000 and VIA at $7000', () => {
     const r = extract6502Machine(musicCircuit());
     assert.ok(r.ok, r.reasons.join('; '));
