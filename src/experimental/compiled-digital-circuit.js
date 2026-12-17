@@ -20,7 +20,7 @@ export class CompiledDigitalCircuit {
     #drivers; #previousDrivers; #driverEpoch; #publishEpoch=1;
     #netCounts; #scanNet;
     #levels; #conflicts; #publishedLevels; #publishedConflicts;
-    #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[];
+    #dirty=[]; #pendingEvaluators=[]; #snapshotDirty=[];
     #netPending;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #sharedWatchers=new Map(); #watchRevision=0;
@@ -196,7 +196,13 @@ export class CompiledDigitalCircuit {
                 low=counts&MAX_PACKED_COUNT;high=counts&HIGH_COUNT_MASK;unknown=counts&UNKNOWN_COUNT_MASK;
             }
             const conflict=Number(Boolean(low&&high)),value=conflict||unknown?2:low?0:high?1:3;
-            if(this.#levels[n]!==value&&this.#netEvaluators[n].length)this.#evalDirty.add(n);
+            if(this.#levels[n]!==value) {
+                for(const evaluator of this.#netEvaluators[n]) {
+                    if(this.#scheduled[evaluator])continue;
+                    this.#scheduled[evaluator]=1;
+                    this.#pendingEvaluators.push(evaluator);
+                }
+            }
             this.#levels[n]=value;this.#conflicts[n]=conflict;
             if(!(this.#netPending[n]&PUBLISH_PENDING))this.#snapshotDirty.push(n);
             this.#netPending[n]=PUBLISH_PENDING;
@@ -236,23 +242,20 @@ export class CompiledDigitalCircuit {
     }
     settle() {
         if(this.resolve!==CompiledDigitalCircuit.prototype.resolve)throw new CircuitFault('UNSUPPORTED_COMPILED_OVERRIDE','select reference backend for custom resolution');
-        if(!this.#dirty.length&&!this.#evalDirty.size&&!this.#snapshotDirty.length)return 0;
+        if(!this.#dirty.length&&!this.#pendingEvaluators.length&&!this.#snapshotDirty.length)return 0;
         for(let delta=0;delta<this.maxDeltas;delta++) {
             this.#resolveDirty();
             // Some drives change only wires sampled by the board. Publish
             // those without allocating an evaluator batch.
-            if(!this.#evalDirty.size) {
+            if(!this.#pendingEvaluators.length) {
                 this.#publish();
                 return delta;
             }
-            const staged=[],before=new Map(),scheduled=[];
-            // Reverse connectivity visits only affected pure evaluators. Keep
-            // original part order so evaluation/fault ordering stays identical.
-            for(const net of this.#evalDirty)for(const i of this.#netEvaluators[net])if(!this.#scheduled[i]) {
-                this.#scheduled[i]=1;scheduled.push(i);
-            }
-            this.#evalDirty.clear();
-            scheduled.sort((a,b)=>a-b);
+            const staged=[],before=new Map(),scheduled=this.#pendingEvaluators;
+            this.#pendingEvaluators=[];
+            // Resolving changed nets already deduplicates their evaluators.
+            // Keep original part order so evaluation and fault order agree.
+            if(scheduled.length>1)scheduled.sort((a,b)=>a-b);
             // Clear before invoking user evaluators, including throwing ones.
             for(const i of scheduled)this.#scheduled[i]=0;
             for(const i of scheduled) {
@@ -313,7 +316,11 @@ export class CompiledDigitalCircuit {
         if(!watcher) {
             watcher={revision:0};
             this.#sharedWatchers.set(key,watcher);
-            for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
+            for(const net of nets) {
+                const watchers=this.#watchers[net]??=[];
+                if(Array.isArray(watchers))watchers.push(watcher);
+                else watchers.add(watcher);
+            }
         }
         // Identical subscriptions share notifications but consume them
         // independently. Each caller also sees its initial change.
@@ -389,7 +396,13 @@ export class CompiledDigitalCircuit {
                         try {
                             const result=evaluate(read);
                             for(const net of dependencies)if(!reading.has(net))this.#watchers[net].delete(watcher);
-                            for(const net of reading)if(!dependencies.has(net))(this.#watchers[net]??=new Set()).add(watcher);
+                            for(const net of reading)if(!dependencies.has(net)) {
+                                // Static subscriptions never detach. Promote
+                                // the list when a tracker needs removals.
+                                let watchers=this.#watchers[net];
+                                if(!(watchers instanceof Set))watchers=this.#watchers[net]=new Set(watchers);
+                                watchers.add(watcher);
+                            }
                             dependencies=reading;seen=watcher.revision;return result;
                         } finally {reading=null;}
                     }

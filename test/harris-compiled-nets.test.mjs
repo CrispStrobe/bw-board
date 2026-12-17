@@ -195,6 +195,72 @@ test('compiled watchers consume notifications independently on the same physical
     assert.equal(first(), true);
 });
 
+test('fixed watches remain active when a tracker replaces its dependencies', () => {
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [{id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']}]
+    });
+    const binding = net.bind('source');
+    const fixed = binding.watch(['p']);
+    assert.equal(fixed(), true);
+    net.drive('source', {p: 0, q: 0});
+    net.settle();
+    assert.equal(fixed(), true);
+
+    const tracked = binding.tracker();
+    assert.equal(tracked.invoke(read => read('p')), 0);
+    const later = binding.watch(['p', 'q']);
+    assert.equal(later(), true);
+    assert.equal(tracked.invoke(read => read('q')), 0);
+
+    net.drive('source', {p: 1});
+    net.settle();
+    assert.equal(fixed(), true);
+    assert.equal(later(), true);
+    assert.equal(tracked.changed(), false);
+
+    net.drive('source', {q: 1});
+    net.settle();
+    assert.equal(fixed(), false);
+    assert.equal(later(), true);
+    assert.equal(tracked.changed(), true);
+});
+
+test('compiled resolutions queue each affected evaluator once in part order', () => {
+    const calls = [];
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            {id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']},
+            {id: 'first', pins: ['p'], outputs: [], evaluate: read => {
+                calls.push(['first', read('p')]);
+                return {};
+            }},
+            {id: 'second', pins: ['p', 'q'], outputs: [], evaluate: read => {
+                calls.push(['second', read('p'), read('q')]);
+                return {};
+            }}
+        ],
+        wires: [
+            wire('source', 'first'),
+            wire('source', 'second'),
+            {from: 'source', fromTerminal: 'q', to: 'second', toTerminal: 'q'}
+        ]
+    });
+    calls.length = 0;
+    net.drive('source', {q: 1});
+    net.resolve();
+    net.drive('source', {p: 0});
+    net.resolve();
+    net.drive('source', {q: 0});
+    net.resolve();
+    assert.deepEqual(calls, []);
+    assert.equal(net.settle(), 0);
+    assert.deepEqual(calls, [['first', 0], ['second', 0, 0]]);
+    net.settle();
+    assert.equal(calls.length, 2);
+});
+
 test('compiled settlement publishes driver changes without rescheduling unrelated gates', () => {
     let calls = 0;
     const net = new CompiledDigitalCircuit({

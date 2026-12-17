@@ -1558,6 +1558,26 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+The compiled solver queues each affected evaluator once as its input
+nets resolve, then evaluates the queued parts in their original order.
+Signal publication still waits for the network to settle. Net watchers
+retain independent change notifications.
+
+Three paired starts from reset used the original FreeDOS 1.4 1.44 MB
+floppy, 640 KiB of SRAM, and the compiled PGA model. Each board ran
+1,048,576 phases in alternating 16,384-phase slices. Host CPU time
+fell by 9.8–14.7%. All pairs matched at each checkpoint and ended
+with 57,353 retired instructions and 32,768 floppy DMA bytes. Final
+memory bytes and write counts, floppy contents, and COM1 output matched.
+A confirmation pair used 5.11 seconds of host CPU time on the
+baseline and 4.33 seconds on the final revision of the solver.
+
+An 8,388,608-phase run with the revised board first used 33.69 seconds
+of host CPU time versus 36.15 seconds for the baseline. Elapsed time
+fell from 41.04 to 38.60 seconds. Both versions matched the same state
+and output checks with 784,893 retired instructions and 58,880 floppy
+DMA bytes.
+
 A profile of the original FreeDOS floppy between phases 21,000,192
 and 25,000,000 covered roughly 350,000 retired instructions after
 language selection. No further floppy DMA completed in that interval.
