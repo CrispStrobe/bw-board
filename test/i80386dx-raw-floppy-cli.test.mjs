@@ -369,7 +369,7 @@ test('raw floppy CLI reports progress at phase boundaries without breaking scrip
         int 16h
     failed:
         hlt
-    `, 0x7c00)), '--serial-after=K', '--serial-input=A', '--phase-budget=8000', '--progress-phases=2000');
+    `, 0x7c00)), '--serial-after=K', '--serial-input=A', '--phase-budget=8000', '--progress-phases=2000', '--timing');
 
     assert.equal(status, 1);
     assert.equal(report.outcome, 'phase-budget');
@@ -383,6 +383,15 @@ test('raw floppy CLI reports progress at phase boundaries without breaking scrip
     assert.equal(progress.at(-1).cs, report.cpu.cs);
     assert.equal(progress.at(-1).eip, report.cpu.eip);
     assert.equal(progress.at(-1).retired, report.cpu.retired);
+    for (const [index, record] of progress.entries()) {
+        const {timing} = record;
+        assert.equal(timing.phasesExecuted, record.phases);
+        assert.equal(timing.phasesPerSecond, Math.round(record.phases * 1000 / timing.wallMilliseconds));
+        assert.equal(timing.instructionsPerSecond, Math.round(record.retired * 1000 / timing.wallMilliseconds));
+        assert.ok(timing.wallMilliseconds >= (progress[index - 1]?.timing.wallMilliseconds ?? 0));
+        assert.ok(timing.hostCpuMilliseconds >= (progress[index - 1]?.timing.hostCpuMilliseconds ?? 0));
+    }
+    assert.ok(report.timing.wallMilliseconds >= progress.at(-1).timing.wallMilliseconds);
 });
 
 test('raw floppy CLI rejects a progress interval of zero before opening the image', () => {

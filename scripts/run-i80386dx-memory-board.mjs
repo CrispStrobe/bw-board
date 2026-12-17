@@ -189,6 +189,19 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
     const initial = board.snapshot();
     const startCPU = timing ? process.cpuUsage() : null;
     const started = timing ? performance.now() : 0;
+    const measureTiming = state => {
+        if (!timing) return undefined;
+        const wallMilliseconds = performance.now() - started;
+        const cpu = process.cpuUsage(startCPU);
+        const phasesExecuted = state.phases - initial.phases;
+        return {
+            wallMilliseconds,
+            hostCpuMilliseconds: (cpu.user + cpu.system) / 1000,
+            phasesExecuted,
+            phasesPerSecond: Math.round(phasesExecuted * 1000 / wallMilliseconds),
+            instructionsPerSecond: Math.round(state.cpu.retired * 1000 / wallMilliseconds)
+        };
+    };
     let result;
     let serial = '', serialInputBytes = 0, serialMarkerReached = false;
     try {
@@ -248,7 +261,8 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
                 if (batch === toProgress && result.phases - initial.phases === phasesSinceReset + batch) {
                     const {cs, eip, retired} = result.cpu;
                     console.error(JSON.stringify({event: 'floppy-progress', phases: result.phases - initial.phases,
-                        cs, eip, retired, dmaBytes: result.isa8237.transferred, serial: serial.slice(progressSerialOffset)}));
+                        cs, eip, retired, dmaBytes: result.isa8237.transferred,
+                        serial: serial.slice(progressSerialOffset), timing: measureTiming(result)}));
                     progressSerialOffset = serial.length;
                 }
             }
@@ -257,19 +271,7 @@ function runFloppyImage(netBackend, cpuPackage, path, {phaseBudget, ramKiB, timi
         if (!(error instanceof CircuitFault)) throw error;
         result = board.snapshot();
     }
-    let rates;
-    if (timing) {
-        const wallMilliseconds = performance.now() - started;
-        const cpu = process.cpuUsage(startCPU);
-        const phasesExecuted = result.phases - initial.phases;
-        rates = {
-            wallMilliseconds,
-            hostCpuMilliseconds: (cpu.user + cpu.system) / 1000,
-            phasesExecuted,
-            phasesPerSecond: Math.round(phasesExecuted * 1000 / wallMilliseconds),
-            instructionsPerSecond: Math.round(result.cpu.retired * 1000 / wallMilliseconds)
-        };
-    }
+    const rates = measureTiming(result);
     let outcome = 'phase-budget';
     if (result.fault) outcome = 'fault';
     else if (serialMarkerReached) outcome = 'serial-marker';

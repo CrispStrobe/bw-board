@@ -790,8 +790,10 @@ the reset phase within JavaScript's safe integer range.
 For long boots, add `--progress-phases=524288` to print a JSON progress
 record to stderr after every 524,288 phases. The records provide the
 guest CS and IP, retired instructions, floppy DMA byte count, and
-serial bytes since the last record. The final JSON report on stdout
-still contains the full serial transcript.
+serial bytes since the last record. With `--timing`, each progress
+record also includes cumulative elapsed time, host CPU time, and
+throughput since reset. The final JSON report on stdout contains the
+full serial transcript.
 
 A boot ROM halt, exhausted phase budget, or circuit fault exits with a
 nonzero status. A guest halt only indicates that execution reached a
