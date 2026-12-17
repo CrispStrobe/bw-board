@@ -454,14 +454,27 @@ action('reset', async active => {
     }
 });
 async function saveDisk(active, capture, filename) {
+    const {session} = active;
+    const wasRunning = session.state().intent === 'running';
     releaseAll(active);
     active.pointer.release(true);
-    await active.session.pause();
+    await session.pause();
     if (owner !== active) return false;
-    const bytes = await capture(active.session);
-    if (owner !== active) return false;
-    downloadFile(bytes, filename);
-    return true;
+    try {
+        const bytes = await capture(session);
+        if (owner !== active) return false;
+        downloadFile(bytes, filename);
+        return true;
+    } catch (failure) {
+        if (owner === active && wasRunning) {
+            try {
+                await session.resume();
+            } catch (resumeFailure) {
+                throw new Error(`${failure.message} The PC could not resume: ${resumeFailure.message}`, {cause: failure});
+            }
+        }
+        throw failure;
+    }
 }
 
 function downloadFile(bytes, filename) {
@@ -573,7 +586,7 @@ action('save-hdd', async active => {
         const snapshot = await session.snapshotAtaMaster();
         if (snapshot?.refused) {
             const {code, reason} = snapshot.refused;
-            throw new Error(code === 'snapshot-ata-busy' ? 'Resume the PC to finish disk I/O, then try again.' : reason);
+            throw new Error(code === 'snapshot-ata-busy' ? 'Let the guest finish disk I/O, then try again. Resume the PC if it is paused.' : reason);
         }
         return snapshot?.bytes;
     }, filename);
