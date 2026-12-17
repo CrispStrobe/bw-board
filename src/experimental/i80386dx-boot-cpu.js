@@ -1127,6 +1127,10 @@ export class I80386DXBootCPU {
     #softwareInterruptCount = 0;
     #lastVector = null;
 
+    #nativeRegion = null;
+    #nativePending = false;
+    #nativePhases = 0;
+
     constructor({enabled = false, interrupts = false, nmi = false, hold = false, serialTeletype = false, floppyBIOS = false, nativeBusModule} = {}) {
         this.#interrupts = interrupts;
         this.#serialTeletype = serialTeletype;
@@ -1261,22 +1265,74 @@ export class I80386DXBootCPU {
         try {
             const result = this.#bus.endPhase(read, readDataWord);
             if (read('reset') === 1) this.#reset();
-            if (result?.kind === 'interrupt-acknowledge') {
-                if (result.beat === 2) this.#startInterruptEntry(result.value);
-            } else if (result && this.#frame) this.#acceptFrameTransfer(result);
-            else if (result?.kind === 'code-read') this.#acceptByte(result.value);
-            else if (result?.kind === 'io-read') {
-                this.#pendingInput.value = result.value;
-                this.#execute();
-            } else if (result?.kind === 'io-write') {
-                this.#pendingOutput = null;
-                this.#publish();
-            } else if (result) this.#acceptMemory(result);
+            if (result) this.#acceptReceipt(result);
             return result;
         } catch (error) {
             this.#status = 'faulted';
             throw error;
         }
+    }
+
+    #acceptReceipt(result) {
+        if (result.kind === 'interrupt-acknowledge') {
+            if (result.beat === 2) this.#startInterruptEntry(result.value);
+        } else if (this.#frame) this.#acceptFrameTransfer(result);
+        else if (result.kind === 'code-read') this.#acceptByte(result.value);
+        else if (result.kind === 'io-read') {
+            this.#pendingInput.value = result.value;
+            this.#execute();
+        } else if (result.kind === 'io-write') {
+            this.#pendingOutput = null;
+            this.#publish();
+        } else this.#acceptMemory(result);
+    }
+
+    initializeNativeRegion(region) {
+        if (this.#nativeRegion || this.#interrupts || this.#hasNMI || this.#holdEnabled ||
+            this.#serialTeletype || this.#floppyBIOS || !region?.capabilities?.native386MemoryBus) {
+            throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', '386DX CPU requires a fresh admitted memory region');
+        }
+        this.#reset();
+        this.#nativePhases = region.resetMemoryBus();
+        this.#nativeRegion = region;
+        this.#status = 'running';
+    }
+
+    runNativePhases(budget, {holdReady = false, trace = false} = {}) {
+        if (!this.#nativeRegion || this.#status === 'faulted')
+            throw new CircuitFault('BUS_UNAVAILABLE', 'initialize a fresh native 386DX execution region');
+        if (!Number.isSafeInteger(budget) || budget < 1 || budget > Number.MAX_SAFE_INTEGER - this.#nativePhases ||
+            typeof holdReady !== 'boolean') throw new RangeError('native 386DX phase budget and READY input');
+        const transfers = trace ? [] : null;
+        const initial = this.#nativePhases;
+        let event = {};
+        try {
+            while (this.#status === 'running' && this.#nativePhases - initial < budget) {
+                if (!this.#nativePending) {
+                    const request = this.#frame?.transfers[0] ?? this.#nextTransfer();
+                    if (request.locked) throw new CircuitFault('UNSUPPORTED_NATIVE_REGION', 'LOCK# requires the complete board scheduler');
+                    this.#nativeRegion.submitMemory(request);
+                    this.#nativePending = true;
+                }
+                const remaining = budget - (this.#nativePhases - initial);
+                const {phases, transfer, ...events} = this.#nativeRegion.runMemory(Math.min(remaining, 8192), {holdReady});
+                this.#nativePhases += phases;
+                if (transfer) {
+                    this.#nativePending = false;
+                    this.#acceptReceipt(transfer);
+                    transfers?.push(transfer);
+                }
+                if (events.timerEdges || events.serialByte !== undefined) {
+                    event = events;
+                    break;
+                }
+            }
+        } catch (error) {
+            this.#status = 'faulted';
+            throw error;
+        }
+        return {phases: this.#nativePhases - initial, totalPhases: this.#nativePhases, cpu: this.snapshot(),
+            ...(trace ? {transfers} : {}), ...event};
     }
 
     #atInstructionBoundary() {

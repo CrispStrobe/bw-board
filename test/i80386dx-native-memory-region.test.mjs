@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createI80386DXMemoryBoard, createI80386DXBootROM} from '../src/experimental/i80386dx-memory-board.js';
+import {createI80386DXMemoryBoard, createI80386DXBootROM, createI80386DXCOM1EchoROM} from '../src/experimental/i80386dx-memory-board.js';
 
 const wasmBytes = process.env.HARRIS_NET_WASM && new Uint8Array(readFileSync(process.env.HARRIS_NET_WASM));
 const regionTest = (name, action) => test(name, {skip: wasmBytes ? false : 'set HARRIS_NET_WASM to a wired kernel build'}, action);
@@ -182,4 +182,49 @@ regionTest('rewiring PIT GATE pauses native clocked output while COM1 continues'
     assert.equal(program.phases, 12);
     assert.equal(program.serialByte, 0x61);
     assert.deepEqual(native.runIdle(64), {phases: 64});
+});
+
+regionTest('the interpreter finishes a wired ROM program through native physical memory phases', async () => {
+    const rom = createI80386DXBootROM();
+    // Replace the POST instruction, whose separate latch is outside admission.
+    const post = rom.indexOf(0xe6, 0x100);
+    assert.ok(post < 0x130);
+    rom[post] = 0xf4;
+    const options = {enabled: true, netBackend: 'compiled', rom};
+    const oracle = createI80386DXMemoryBoard(options);
+    const engine = await createI80386DXMemoryBoard(options).createNativeExecution(wasmBytes);
+    oracle.stepPhase({reset: true});
+    oracle.runPhases(2);
+    const expected = [];
+    for (let phase = 0; phase < 400 && oracle.snapshot().cpu.status !== 'halted'; phase++) {
+        const receipt = oracle.stepPhase({holdReady: phase < 4});
+        if (receipt) expected.push(receipt);
+    }
+    const actual = [];
+    let snapshot = engine.runPhases(4, {holdReady: true, trace: true});
+    actual.push(...snapshot.transfers);
+    while (snapshot.cpu.status !== 'halted' && snapshot.totalPhases < 400) {
+        snapshot = engine.runPhases(7, {trace: true});
+        actual.push(...snapshot.transfers);
+    }
+    assert.equal(snapshot.cpu.status, 'halted');
+    assert.equal(snapshot.cpu.eax, 0x1796c35a);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(snapshot.cpu, oracle.snapshot().cpu);
+    assert.equal(snapshot.totalPhases, oracle.snapshot().phases);
+    for (let lane = 0; lane < 4; lane++)
+        assert.deepEqual(engine.inspectMemory(lane).bytes, oracle.inspectMemory(`ram${lane}`).bytes);
+});
+
+regionTest('an interpreted COM1 echo yields to the host before the next instruction', async () => {
+    const rom = createI80386DXCOM1EchoROM();
+    const board = createI80386DXMemoryBoard({enabled: true, com1: true, rom});
+    const engine = await board.createNativeExecution(wasmBytes);
+    engine.serialIn(0xa5);
+    const result = engine.runPhases(1024, {trace: true});
+    assert.equal(result.serialByte, 0xa5);
+    assert.equal(result.transfers.at(-1).kind, 'io-write');
+    assert.equal(result.transfers.at(-1).address, 0x3f8);
+    engine.serialIn(0x5a);
+    assert.equal(engine.runPhases(1024).serialByte, 0x5a);
 });

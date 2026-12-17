@@ -13,12 +13,14 @@ import {
     createI80386DXTimerInterruptROM, createI80386DXTimerPollROM, I80386DX_SRAM_BYTES
 } from '../src/experimental/i80386dx-memory-board.js';
 
-async function runCOM1(netBackend, cpuPackage, interrupts) {
+async function runCOM1(netBackend, cpuPackage, interrupts, nativeRegionPath) {
     const rom = interrupts ? createI80386DXCOM1InterruptROM() : createI80386DXCOM1EchoROM();
     const board = createI80386DXMemoryBoard({
         enabled: true, netBackend, cpuPackage, com1: true, pic: interrupts, interrupts, rom
     });
-    board.stepPhase({reset: true});
+    const native = nativeRegionPath ?
+        await board.createNativeExecution(new Uint8Array(readFileSync(nativeRegionPath))) : null;
+    if (!native) board.stepPhase({reset: true});
     if (interrupts) {
         const {cpu} = board.runPhases(512);
         assert.equal(cpu.status, 'halted', 'COM1 IRQ ROM did not reach its receive wait');
@@ -29,6 +31,13 @@ async function runCOM1(netBackend, cpuPackage, interrupts) {
             const slice = input.subarray(offset, offset + 16);
             const output = Buffer.alloc(slice.length);
             for (const [index, byte] of slice.entries()) {
+                if (native) {
+                    native.serialIn(byte);
+                    const {serialByte} = native.runPhases(512);
+                    assert.equal(serialByte, byte, 'native COM1 ROM did not echo the input byte');
+                    output[index] = serialByte;
+                    continue;
+                }
                 board.serialIn(byte);
                 let echoed = false;
                 let returned = !interrupts;
@@ -99,6 +108,8 @@ if (!process.argv.includes('--experimental')) {
     const nativeUARTPath = nativeUARTOptions[0]?.slice('--native-uart='.length);
     const nativePITOptions = process.argv.filter(arg => arg === '--native-pit' || arg.startsWith('--native-pit='));
     const nativePITPath = nativePITOptions[0]?.slice('--native-pit='.length);
+    const nativeRegionOptions = process.argv.filter(arg => arg === '--native-region' || arg.startsWith('--native-region='));
+    const nativeRegionPath = nativeRegionOptions[0]?.slice('--native-region='.length);
     const terminal = process.argv.includes('--terminal');
     const budgetOptions = process.argv.filter(arg => arg === '--phase-budget' || arg.startsWith('--phase-budget='));
     const phaseBudget = budgetOptions.length ? Number(budgetOptions[0].slice('--phase-budget='.length)) : 24000;
@@ -145,6 +156,9 @@ if (!process.argv.includes('--experimental')) {
     } else if (nativePITOptions.length && (!imagePath || nativePITOptions.length > 1 || !nativePITPath)) {
         console.error('Use --native-pit=kernel.wasm with --floppy-image.');
         process.exitCode = 1;
+    } else if (nativeRegionOptions.length && (!com1 || cpuPackage !== 'signals' || nativeRegionOptions.length > 1 || !nativeRegionPath)) {
+        console.error('Use --native-region=kernel.wasm with the signal-pin --com1 ROM.');
+        process.exitCode = 1;
     } else if (terminal && (!imagePath || serialOptions.length || markerOptions.length || untilOptions.length)) {
         console.error('Use --terminal with --floppy-image for live input. Use scripted serial options in a separate run.');
         process.exitCode = 1;
@@ -180,7 +194,7 @@ if (!process.argv.includes('--experimental')) {
     } else if ([com1, com1IRQ, pic, irq, nmi, hold, dma, isa8237, atDMA, atDMA16, atDMAWrap, atDMAEOP, floppy, floppyBoot, floppyStage2, floppyInt13, floppyTrack, floppySeek, floppyWrite, floppyBIOSWrite, imagePath].filter(Boolean).length > 1) {
         console.error('Choose one of --com1, --com1-irq, --pic, --irq, --nmi, --hold, --dma, --8237, --at-dma, --at-dma16, --at-dma-wrap, --at-dma-eop, --floppy, --floppy-boot, --floppy-stage2, --floppy-int13, --floppy-int13-track, --floppy-int13-seek, --floppy-write, --floppy-bios-write or --floppy-image=path.');
         process.exitCode = 1;
-    } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ);
+    } else if (com1 || com1IRQ) await runCOM1(netBackend, cpuPackage, com1IRQ, nativeRegionPath);
     else if (pic || irq) runTimer(netBackend, cpuPackage, irq);
     else if (nmi) runNMI(netBackend, cpuPackage);
     else if (dma) runDMA(netBackend, cpuPackage);
@@ -205,22 +219,31 @@ async function runFloppyTerminal(board, initial, budget, replay, capture) {
     const queue = [];
     const transcript = [];
     let closed = stdin.readableEnded;
-    let previousCR = false;
+    let interrupted = false, consumed = 0, previousCR = false;
     const onData = chunk => {
         for (const byte of chunk) {
             if (byte !== 10 || !previousCR) queue.push(byte === 10 ? 13 : byte);
             previousCR = byte === 13;
         }
+        // Large pastes should block the producer until COM1 has room.
+        if (queue.length - consumed >= 4096) stdin.pause();
     };
     const onEnd = () => { closed = true; };
+    const onInterrupt = () => { interrupted = true; };
     stdin.on('data', onData);
     stdin.on('end', onEnd);
+    process.on('SIGINT', onInterrupt);
     stdin.resume();
     let result = initial;
     try {
         if (replay && !stdout.write(Buffer.from(replay, 'latin1'))) await once(stdout, 'drain');
-        while ((!closed || queue.length) && result.phases - initial.phases < budget) {
-            while (queue.length && board.serialIn(queue[0], {waitForRoom: true})) queue.shift();
+        while (!interrupted && (!closed || consumed < queue.length) && result.phases - initial.phases < budget) {
+            while (consumed < queue.length && board.serialIn(queue[consumed], {waitForRoom: true})) consumed++;
+            if (consumed && (consumed === queue.length || consumed >= 4096)) {
+                queue.splice(0, consumed);
+                consumed = 0;
+            }
+            if (!closed && stdin.isPaused() && queue.length - consumed < 4096) stdin.resume();
             const before = result.phases;
             result = board.runPhases(Math.min(1024, budget - (before - initial.phases)));
             const output = Buffer.from(board.drainSerial());
@@ -234,6 +257,7 @@ async function runFloppyTerminal(board, initial, budget, replay, capture) {
     } finally {
         stdin.off('data', onData);
         stdin.off('end', onEnd);
+        process.off('SIGINT', onInterrupt);
         stdin.pause();
     }
     return {result, serial: Buffer.concat(transcript).toString('latin1')};
@@ -243,6 +267,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     phaseBudget, ramKiB, timing, serialReplies, serialUntil, serialMatch, saveFloppy, progressPhases,
     saveCheckpoint, resumeCheckpoint, nativeBusPath, nativeUARTPath, nativePITPath, terminal, terminalBudget
 }) {
+    const startup = timing ? performance.now() : 0;
     let floppyImage, floppyGeometry;
     try {
         const info = statSync(path);
@@ -282,6 +307,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     }
     if (!resumeCheckpoint) board.stepPhase({reset: true});
     const initial = board.snapshot();
+    const startupMilliseconds = timing ? performance.now() - startup : undefined;
     if (phaseBudget > Number.MAX_SAFE_INTEGER - initial.phases) {
         console.error('The phase budget exceeds the safe counter range after resume.');
         process.exitCode = 1;
@@ -309,8 +335,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
         if (terminal) {
             ({result, serial} = await runFloppyTerminal(
                 board, initial, terminalBudget, restored?.consoleReplay, Boolean(saveCheckpoint)));
-        }
-        else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
+        } else if (!serialControl && progressPhases === undefined) result = board.runPhases(phaseBudget);
         else {
             const replies = serialReplies.map(({input, after}) => ({
                 input: Buffer.from(input), marker: Buffer.from(after).toString('latin1')
@@ -389,7 +414,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
     const report = {netBackend, cpuPackage, phaseBudget, ramKiB, outcome, floppyGeometry, serial, ...result};
     if (serialReplies.length) report.serialInputBytes = serialInputBytes;
     if (serialUntil !== undefined) report.serialMarkerReached = serialMarkerReached;
-    if (rates) report.timing = rates;
+    if (rates) report.timing = {startupMilliseconds, ...rates};
     if (nativeBusPath) report.busEngine = 'wasm';
     if (nativeUARTPath) report.uartEngine = 'wasm';
     if (nativePITPath) report.pitEngine = 'wasm';

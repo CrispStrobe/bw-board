@@ -45,3 +45,10 @@ for (const mode of ['--com1', '--com1-irq']) {
         assert.equal(Buffer.concat(errors).length, 0);
     });
 }
+
+test('COM1 echoes through the native wired execution region', {
+    skip: !process.env.HARRIS_NET_WASM && 'set HARRIS_NET_WASM to the owned native module'
+}, () => {
+    const input = Buffer.from([0, ...Array.from({length: 21}, (_, n) => 255 - n), 10, 4]);
+    assert.deepEqual(run(['--com1', `--native-region=${process.env.HARRIS_NET_WASM}`], input), input);
+});

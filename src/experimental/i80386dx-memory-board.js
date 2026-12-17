@@ -1558,10 +1558,22 @@ export function createI80386DXMemoryBoard({
         });
     }
 
+    async function createNativeExecution(wasmBytes) {
+        const region = await createNativeMemoryRegion(wasmBytes);
+        const interpreter = new I80386DXBootCPU({enabled});
+        interpreter.initializeNativeRegion(region);
+        return Object.freeze({
+            runPhases: (budget, options) => interpreter.runNativePhases(budget, options),
+            inspectMemory: region.inspectMemory,
+            ...(region.serialIn ? {serialIn: region.serialIn} : {})
+        });
+    }
+
     return {
         stepPhase,
         snapshot,
         createNativeMemoryRegion,
+        createNativeExecution,
         canCheckpoint,
         saveCheckpoint,
         serialIn(byte, {waitForRoom = false} = {}) {

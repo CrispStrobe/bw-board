@@ -899,10 +899,32 @@ node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
 ```
 
 The terminal sends Enter as carriage return, replays the captured COM1
-screen and streams new guest bytes on stdout. End input to close the
-terminal. For automated command tests, pair `--serial-input=$'ver\r'`
+screen and streams new guest bytes on stdout. End input or press
+Ctrl-C to close the terminal. For automated command tests, pair `--serial-input=$'ver\r'`
 with `--serial-until='A:\>'` instead. Watch `resumedFromPhase` to
 confirm the process loaded the saved board before running new phases.
+
+### Boot directly to FreeCOM
+
+For an interactive shell, prepare a copy of the official 1.44 MB
+FreeDOS 1.4 boot floppy with a short startup configuration. The
+preparer verifies the release image and changes only the contents of
+`FDCONFIG.SYS` and `FDAUTO.BAT`. The kernel, FreeCOM interpreter,
+disk geometry and installed files stay in place. The wired CPU runs
+the floppy loader and DOS normally, then reaches the shell without
+running the installer or language menu.
+
+```sh
+node scripts/prepare-i80386dx-freedos-shell.mjs /path/to/144m/x86BOOT.img /path/to/shell.img
+node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
+  --floppy-image=/path/to/shell.img --ram-kib=640 --phase-budget=80000000 \
+  --serial-match=plain --serial-until='A:\>' --timing \
+  --save-checkpoint=/path/to/shell.chk
+```
+
+Resume `shell.chk` with that copy of the floppy. `timing.startupMilliseconds`
+reports file I/O and board setup. Execution timing begins at the
+restored phase.
 
 ### Try the native wired kernel
 
@@ -936,8 +958,32 @@ or an edge on the PIT probe. If the result includes `pendingTransfer`,
 finish that transfer with `runMemory()` before submitting the
 remaining requests. Otherwise resume with the requests after the
 last receipt. The region uses the actual net map, including edited
-wires. CPU instruction execution and PIC, 8237 and floppy timing
-remain with the populated board scheduler.
+wires. `board.createNativeExecution(wasmBytes)` connects the existing
+CPU interpreter to those physical transactions. This hybrid runs the
+signal-pin COM1 ROM from the CLI.
+
+```sh
+printf 'Wired COM1\r\n' | node scripts/run-i80386dx-memory-board.mjs \
+  --experimental --compiled --com1 --native-region=/path/to/kernel-build/wired-net-kernel.wasm
+```
+
+A ROM loop writing and reading wired SRAM completed 524,288 phases
+with the same processor state, bytes and write counts in three
+paired runs. Median host CPU time fell from 1.36 seconds on the
+compiled JavaScript board to 0.62 seconds with hybrid execution.
+
+```sh
+node scripts/bench-i80386dx-wired-region.mjs /path/to/kernel-build/wired-net-kernel.wasm
+```
+
+The populated floppy board still schedules the PIC, 8237, floppy and
+full PGA wiring in JavaScript. In paired 700,000-phase windows on
+the 1.44 MB FreeDOS boot, settling and driver changes reduced median
+host CPU time from 6.48 to 5.82 seconds early in startup and from
+4.79 to 4.52 seconds during the installer. Both variants produced
+the same board reports. Calling the Wasm bus, UART and PIT per phase
+took 6.21 and 5.03 CPU seconds. The circuit uses the JavaScript
+devices by default.
 
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
