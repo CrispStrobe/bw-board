@@ -43,6 +43,24 @@ test('neighboring BP forms, register and 32-bit forms keep independent expectati
   }
 });
 
+test('all register-based 16-bit addresses wrap and use the correct default segment', () => {
+  const offsets = [0xffff, 0x7ffd, 0x8001, 0xffff, 0, 0x7ffe, 0x7fff, 0xfffd];
+  for (const [mode, displacement] of [[1, [0xfe]], [2, [0xfe, 0xff]]])
+    for (const override of [null, 0])
+      for (let rm = 0; rm < 8; rm++) {
+        const {cpu} = fixture([(mode << 6) | rm, ...displacement]);
+        cpu.bx = 0xffff;
+        cpu.bp = 0x8001;
+        cpu.si = 2;
+        cpu.di = 0x8000;
+        const segment = rm === 2 || rm === 3 || rm === 6 ? 2 : 3;
+        assert.deepEqual(cpu._decodeEA(false, override), {
+          reg: 0, rm, isReg: false, off: offsets[rm], seg: override ?? segment, usesEsp: false,
+        });
+        assert.equal(cpu.eip, 1 + displacement.length);
+      }
+});
+
 test('instruction address-size override selects disp16 inside 32-bit code', () => {
   for (const default32 of [false,true]) {
     const bytes = [...(default32 ? [0x67] : []),0x8d,0x06,0x34,0x92];

@@ -76,6 +76,14 @@ the FAT16 directory listing. See the [earlier source-bound FreeDOS
 receipt](receipts/2026-09-28-i80386-free-bios-freedos.json) and the [wired
 386DX boot notes](I80386DX-BOOT-CPU.md#relocating-a-boot-sector-and-probing-a-raw-diskette).
 
+The 16-bit address decoder now evaluates the selected register pair
+directly. In four runs per revision with alternating execution order,
+median time to the same prompt fell from 8.83 to 8.27 seconds elapsed
+and from 9.40 to 8.93 seconds of host CPU time. All eight runs reached
+the prompt at 40,750,000 emulator steps, ran `DIR C:`, and returned
+to the prompt at 45,800,000 steps. The experiment used the default
+guest cycle charge of six.
+
 For interactive DOS, use the functional AT/VGA profile. Use the wired
 board when diagnosing CPU, memory, or peripheral pins. Its boot time
 counts individual bus phases and needs a separate measurement from
