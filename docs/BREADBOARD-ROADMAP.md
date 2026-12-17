@@ -97,7 +97,7 @@ complete.
 
 ## BB-MUSIC · W65C02 tracker
 
-- [ ] **ENG-11 · P0 · Combined sound, display and keyboard.** Extend the [AY decode tests](../test/m6502-extract-ay.test.mjs) with an original reset ROM. Select AY-3-8912
+- [x] **ENG-11 · P0 · Combined sound, display and keyboard.** Extend the [AY decode tests](../test/m6502-extract-ay.test.mjs) with an original reset ROM. Select AY-3-8912
   at `$4000/$4001`, TMS9918 at `$6000/$6001` and VIA at `$7000`.
   **Done when** the reference 1 MHz fixture yields VIA output `$55`, 13 lit glyph pixels
   and nonconstant PCM after 11,000 steps. A second fixture scans keys through the VIA,
