@@ -128,10 +128,14 @@ export class DigitalBusMemoryAdapter {
         if(!binding.watch)throw new TypeError('compiled pin watchers required');
         const controlPins = [...MEMORY_CONTROL_PINS, this.select];
         const controls = binding.watch(controlPins);
-        const all=binding.watch(this.model.terminals);
+        // Banks with different select lines often sit on the same address
+        // and data nets. Monitor that shared bus separately from controls.
+        const bus = binding.watch(this.model.terminals.filter(pin => !controlPins.includes(pin)));
         const controlReaders = binding.pinReader ?
             Object.fromEntries(controlPins.map(pin => [pin, binding.pinReader(pin)])) : null;
         const readControl = controlReaders ? pin => controlReaders[pin]() : undefined;
+        // VCC, GND, OE#, WE#, then the chip select, least significant bit first.
+        const readControlWord = binding.tryVectorReader?.(controlPins);
         const packed = this.writeJournal && this.model.transactionalUpdate === this.model.update &&
             typeof this.model.previewDigital === 'function';
         const readAddress = packed ? binding.vectorReader?.(MEMORY_ADDRESS_PINS) : undefined;
@@ -142,20 +146,28 @@ export class DigitalBusMemoryAdapter {
             else drivePins(byte);
         });
         let again=true;
-        return {...binding,readControl,readAddress,readData,driveData,needsUpdate:()=>{
-            const controlChange=controls(),anyChange=all();
+        return {...binding,readControl,readControlWord,readAddress,readData,driveData,needsUpdate:()=>{
+            const controlChange=controls(),busChange=bus();
             return this.model.eventDrivenUpdate!==this.model.update || again ||
-                (this.state._cycle==='idle'?controlChange:anyChange);
+                controlChange || (this.state._cycle!=='idle' && busChange);
         },didUpdate:changed=>{again=changed;}};
     }
     preview(read, binding) {
-        const readControl = binding?.readControl ?? read;
-        if (requireLevel(readControl, 'vcc') !== 1 || requireLevel(readControl, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
-        const oe = requireLevel(readControl, 'oeb');
-        const we = requireLevel(readControl, 'web');
-        // With both commands inactive, address/select are don't-cares. They
-        // MUST be valid during an access; no floating input becomes a byte.
-        const sel = oe === 1 && we === 1 ? 1 : requireLevel(readControl, this.select);
+        const word = binding?.readControlWord?.();
+        let oe, we, sel;
+        if (word != null && (word & 3) === 1) {
+            oe = (word >>> 2) & 1;
+            we = (word >>> 3) & 1;
+            sel = (oe & we) | (word >>> 4);
+        } else {
+            // Ordered pin checks preserve the first fault and ignore select
+            // when both bus commands are inactive.
+            const readControl = binding?.readControl ?? read;
+            if (requireLevel(readControl, 'vcc') !== 1 || requireLevel(readControl, 'gnd') !== 0) throw new CircuitFault('MEMORY_POWER', this.id);
+            oe = requireLevel(readControl, 'oeb');
+            we = requireLevel(readControl, 'web');
+            sel = oe === 1 && we === 1 ? 1 : requireLevel(readControl, this.select);
+        }
         const active = sel === 0;
         if(!active&&this.state._cycle==='idle')return IDLE_MEMORY_PREVIEW;
         const cycle = !active ? 'idle' : we === 0 ? 'write' : oe === 0 ? 'read' : 'idle';

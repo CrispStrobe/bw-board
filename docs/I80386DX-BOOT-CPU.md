@@ -1545,6 +1545,24 @@ Booting from reset to a DOS prompt remains unverified.
 
 ## Compiled memory board phase cost
 
+A profile of the original FreeDOS floppy between phases 21,000,192
+and 25,000,000 covered roughly 350,000 retired instructions after
+language selection. No further floppy DMA completed in that interval.
+Net publication accounted for 8.3% of the samples. Memory-bank
+scheduling and previews accounted for about 22%.
+
+The compiled memory banks now share notifications for identical
+address and data nets. Each bank still consumes changes independently
+and tracks its own control pins. The solver reads settled power and
+control pins together, then checks them in order if the packed read
+cannot establish valid levels. In particular, a floating select is
+allowed when both bus commands are inactive.
+
+In two paired FreeDOS startup runs, after 20,000 warm-up phases, the
+revised solver used 6.7% less host CPU time over 480,000 measured
+phases. The runs alternated 10,000-phase slices and matched guest and
+device state, serial output, memory contents, and write counts.
+
 The compiled solver maintains counts of low, high, and unknown
 drivers on each net. It resolves ordinary nets from those counts and
 commits the changed driver values together. The last settled driver

@@ -167,6 +167,34 @@ test('compiled watchers report only published logic/conflict changes and validat
     assert.throws(()=>createHarrisMemoryBoard({enabled:true,memoryScheduling:true}),/compiled/);
 });
 
+test('compiled watchers consume notifications independently on the same physical nets', () => {
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [
+            {id: 'source', pins: ['p', 'q'], outputs: ['p', 'q']},
+            {id: 'peer', pins: ['p', 'q']}
+        ],
+        wires: [wire('source', 'peer'), {from: 'source', fromTerminal: 'q', to: 'peer', toTerminal: 'q'}]
+    });
+    const first = net.bind('source').watch(['p', 'q']);
+    assert.equal(first(), true);
+    assert.equal(first(), false);
+    const second = net.watchPins([['peer', 'q'], ['peer', 'p'], ['source', 'p']]);
+    assert.equal(second(), true);
+    assert.equal(first(), false);
+
+    net.drive('source', {p: 0, q: 1});
+    net.settle();
+    assert.equal(first(), true);
+    assert.equal(first(), false);
+    assert.equal(second(), true);
+    net.drive('source', {q: 'X'});
+    net.settle();
+    assert.equal(second(), true);
+    assert.equal(second(), false);
+    assert.equal(first(), true);
+});
+
 test('compiled settlement publishes driver changes without rescheduling unrelated gates', () => {
     let calls = 0;
     const net = new CompiledDigitalCircuit({
@@ -243,6 +271,8 @@ test('compiled scalar and vector readers use published levels and preserve pin f
     });
     const source = net.bind('source');
     const read = source.vectorReader(['q', 'p']);
+    const tryRead = source.tryVectorReader(['q', 'p']);
+    assert.equal(tryRead(), null);
     const readP = source.pinReader('P');
     const readQ = source.pinReader('q');
     assert.throws(() => source.vectorReader(['absent']), /unknown terminal/);
@@ -250,6 +280,7 @@ test('compiled scalar and vector readers use published levels and preserve pin f
     net.drive('source', {p: 1, q: 0});
     net.settle();
     assert.equal(read(), 2);
+    assert.equal(tryRead(), 2);
     assert.equal(readP(), 1);
     net.drive('source', {q: 1});
     assert.equal(read(), 2, 'the reader uses published levels');
@@ -260,6 +291,7 @@ test('compiled scalar and vector readers use published levels and preserve pin f
     net.drive('peer', {p: 0});
     net.settle();
     assert.throws(read, {code: 'CONTENTION'});
+    assert.equal(tryRead(), null);
     assert.throws(readP, {code: 'CONTENTION', message: /source.p/});
     net.drive('source', {p: 'Z', q: 'Z'});
     net.settle();
@@ -292,6 +324,25 @@ for (const writeJournal of [false, true]) test(`scheduled memory preserves write
     assert.equal(memory.inspect().bytes[1],3);
     assert.equal(packedPreviews,beforeOverride);
     assert.throws(()=>drive({vcc:'Z'}),{code:'FLOATING'}); // idle power still checked
+});
+
+test('packed memory controls preserve power and select fault ordering', () => {
+    const memory = new DigitalBusMemoryAdapter({
+        enabled: true, id: 'ram', kind: '62256', model: getDevice('62256'), writeJournal: true
+    });
+    const pins = memory.part().pins;
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [memory.part(), {id: 'source', pins, outputs: pins}],
+        wires: pins.map(pin => ({from: 'source', fromTerminal: pin, to: 'ram', toTerminal: pin}))
+    });
+    const settle = createScheduledBusMemorySettlement(net, [memory]);
+    net.drive('source', {vcc: 0, gnd: 'Z', oeb: 1, web: 1});
+    assert.throws(settle, {code: 'MEMORY_POWER', message: /ram/});
+    net.drive('source', {vcc: 1, gnd: 0});
+    assert.doesNotThrow(settle); // Select is floating, with neither command asserted.
+    net.drive('source', {oeb: 0});
+    assert.throws(settle, {code: 'FLOATING', message: /ram\.csb/});
 });
 
 test('a stable memory group skips polling and wakes for writes, overrides and power faults', () => {

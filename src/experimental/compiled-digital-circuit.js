@@ -23,6 +23,7 @@ export class CompiledDigitalCircuit {
     #dirty=[]; #evalDirty=new Set(); #snapshotDirty=[];
     #netPending;
     #evaluators; #netEvaluators; #scheduled; #watchers;
+    #sharedWatchers=new Map(); #watchRevision=0;
     #driveLayouts; #layouts=new Map();
     constructor(options = {}) {
         const compileEvaluators=options.compileEvaluators??false;
@@ -219,10 +220,11 @@ export class CompiledDigitalCircuit {
     get drives(){return new Map(this.#driverNames.flatMap((name,d)=>this.#drivers[d]!==UNDRIVEN?[[name,decode[this.#drivers[d]]]]:[]));}
     resolve(){this.#resolveDirty();return new Map(this.#roots.map((root,n)=>[root,this.#state(n,false)]));}
     #publish() {
+        const revision=++this.#watchRevision;
         for(const n of this.#snapshotDirty) {
             const watchers=this.#watchers[n];
             if(watchers&&(this.#publishedLevels[n]!==this.#levels[n]||this.#publishedConflicts[n]!==this.#conflicts[n]))
-                for(const watcher of watchers)watcher.changed=true;
+                for(const watcher of watchers)watcher.revision=revision;
             this.#publishedLevels[n]=this.#levels[n];this.#publishedConflicts[n]=this.#conflicts[n];
             this.#netPending[n]&=~PUBLISH_PENDING;
         }
@@ -306,9 +308,21 @@ export class CompiledDigitalCircuit {
     }
     require(part,pin){return this.#require(this.#lookup(part,pin));}
     #watchNets(nets) {
-        const watcher={changed:true};
-        for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
-        return ()=>{const changed=watcher.changed;watcher.changed=false;return changed;};
+        const key=[...nets].sort((a,b)=>a-b).join(',');
+        let watcher=this.#sharedWatchers.get(key);
+        if(!watcher) {
+            watcher={revision:0};
+            this.#sharedWatchers.set(key,watcher);
+            for(const net of nets)(this.#watchers[net]??=new Set()).add(watcher);
+        }
+        // Identical subscriptions share notifications but consume them
+        // independently. Each caller also sees its initial change.
+        let seen=-1;
+        return ()=>{
+            const changed=seen!==watcher.revision;
+            seen=watcher.revision;
+            return changed;
+        };
     }
     watchPins(terminals) {
         const nets=new Set();
@@ -322,6 +336,24 @@ export class CompiledDigitalCircuit {
             const info=bindings.get(pin)??bindings.get(String(pin).toLowerCase());
             if(!info)throw new Error(`unknown terminal ${keyOf(part,pin)}`);
             return info;
+        };
+        const vectorReader=(pins, allowUnresolved)=>{
+            if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
+            const infos=pins.map(lookup);
+            const nets=Uint32Array.from(infos,info=>info.net);
+            const levels=this.#publishedLevels;
+            return ()=>{
+                let word=0;
+                for(let i=0;i<nets.length;i++) {
+                    const value=levels[nets[i]];
+                    if(value>1) {
+                        if(allowUnresolved)return null;
+                        this.#require(infos[i]);
+                    }
+                    word|=value<<i;
+                }
+                return word>>>0;
+            };
         };
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
@@ -341,37 +373,24 @@ export class CompiledDigitalCircuit {
                     for(let i=0;i<drivers.length;i++)this.#apply(drivers[i],zMask&(1<<i)?3:xMask&(1<<i)?2:(value>>>i)&1);
                 };
             },
-            vectorReader:pins=>{
-                if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
-                const infos=pins.map(lookup);
-                const nets=Uint32Array.from(infos,info=>info.net);
-                const levels=this.#publishedLevels;
-                return ()=>{
-                    let word=0;
-                    for(let i=0;i<nets.length;i++) {
-                        const value=levels[nets[i]];
-                        if(value>1)this.#require(infos[i]);
-                        word|=value<<i;
-                    }
-                    return word>>>0;
-                };
-            },
+            vectorReader:pins=>vectorReader(pins,false),
+            tryVectorReader:pins=>vectorReader(pins,true),
             watch:pins=>this.#watchNets(new Set(pins.map(pin=>lookup(pin).net))),
             tracker:()=>{
-                const watcher={changed:true};let dependencies=new Set(),reading=null;
+                const watcher={revision:0};let dependencies=new Set(),reading=null,seen=-1;
                 const read=pin=>{
                     if(!reading)throw new Error('dependency read outside evaluation');
                     const info=lookup(pin);reading.add(info.net);return this.#require(info);
                 };
-                return Object.freeze({changed:()=>watcher.changed,invalidate:()=>{watcher.changed=true;},
+                return Object.freeze({changed:()=>seen!==watcher.revision,invalidate:()=>{seen=-1;},
                     invoke:evaluate=>{
                         if(reading)throw new Error('reentrant dependency evaluation');
-                        watcher.changed=true;reading=new Set();
+                        seen=-1;reading=new Set();
                         try {
                             const result=evaluate(read);
                             for(const net of dependencies)if(!reading.has(net))this.#watchers[net].delete(watcher);
                             for(const net of reading)if(!dependencies.has(net))(this.#watchers[net]??=new Set()).add(watcher);
-                            dependencies=reading;watcher.changed=false;return result;
+                            dependencies=reading;seen=watcher.revision;return result;
                         } finally {reading=null;}
                     }
                 });
