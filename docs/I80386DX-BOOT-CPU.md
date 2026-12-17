@@ -122,7 +122,9 @@ Use `serialIn(byte)` to inject a received byte after reset and
 `drainSerial()` to retrieve and clear the transmitted bytes. Transmit
 is byte-level, and IRQ4 and serial bit timing are outside this board
 fixture. The optional block is available through the board factory.
-The app has no COM1 lesson or Controller terminal for this board yet.
+[Brickwright #2781](https://github.com/CrispStrobe/brickwright/pull/2781)
+added the COM1 lesson and Controller terminal alongside memory and POST.
+[ENG-22](BREADBOARD-ROADMAP.md#bb-pc--wired-x86) tracks the next wired stages.
 
 The headless test runs owned ROM programs on the PGA-132 board in both
 net solvers. It programs the divisor and FIFO, checks line status, echoes
