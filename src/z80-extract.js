@@ -165,6 +165,18 @@ export function extractZ80Machine(circuit) {
             const pins = [{ net: find(key(p.id, 'csb')), want: 0, t: 'csb' }];
             for (const pin of pins) if (!netDriver.has(pin.net)) reasons.push(`${p.id}.${pin.t} is undriven — a floating chip select is not a decode`);
             ioChips.push({ part: p, pins, ioKind: 'crtc', rsPin: rsName, dir: 'level', selected: new Uint8Array(256) });
+        } else if (p.kind === 'tms9918') {
+            // TMS9918A: MODE rides A0 (data even / control odd); both
+            // /CSR and /CSW must be driven low by the port decode. On real
+            // hardware they can be split by /RD and /WR; the address-domain
+            // extractor models the common wiring that brings them both from
+            // the select window, same bound as the 6502 extractor.
+            const pins = [
+                { net: find(key(p.id, 'csrb')), want: 0, t: 'csrb' },
+                { net: find(key(p.id, 'cswb')), want: 0, t: 'cswb' },
+            ];
+            for (const pin of pins) if (!netDriver.has(pin.net)) reasons.push(`${p.id}.${pin.t} is undriven — a floating chip select is not a decode`);
+            ioChips.push({ part: p, pins, ioKind: 'vdp', rsPin: 'mode', dir: 'level', selected: new Uint8Array(256) });
         } else if (p.kind === '74hc244') {
             // Read-only IN port — the input mirror of the '374 OUT latch.
             // The decode glue strobes /OE low during the IO read; the
@@ -268,7 +280,13 @@ export function extractZ80Machine(circuit) {
             if (!rs || rs.type !== 'addr' || rs.bit !== 0) { reasons.push(`${c.part.id}.${c.rsPin} must ride A0 — the register select is the low address line`); continue; }
         }
         if (count > 2) notes.push(`${c.part.id} mirrors through ports ${hx(lo)}-${hx(hi)}; its registers sit at ${hx(lo)}`);
-        const entry = { kind: c.ioKind, name: c.part.id, at: lo };
+        // Carry the COMPLETE select mask into runtime dispatch. `at` stays
+        // the base pair (legacy configs without a mask still work); the
+        // 256-bit big-endian hex selectMask tells the machine every alias
+        // the address decoder really answers, including non-contiguous ones.
+        let mask = 0n;
+        for (let a = 0; a < 256; a++) if (c.selected[a]) mask |= 1n << BigInt(a);
+        const entry = { kind: c.ioKind, name: c.part.id, at: lo, selectMask: mask.toString(16).padStart(64, '0') };
         if (c.ioKind === 'crtc') {
             entry.vramAt = c.part.params?.vramAt ?? 0xf000;
             notes.push(`${c.part.id}: framebuffer is system RAM at ${hx(entry.vramAt)} (params.vramAt) — the MA/RA pins are the real board's scan generator, unused here`);
@@ -312,7 +330,7 @@ export function extractZ80Machine(circuit) {
         lines: [
             ...regions.map((r) => `MAP ${r.kind.toUpperCase()} ${hx(r.start)}-${hx(r.end)}`),
             ...ports.map((p) => {
-                const label = p.kind === 'crtc' ? 'MC6845' : p.kind === 'um245r' ? 'UM245R' : p.kind === 'latch' ? '74HC374 OUT latch' : p.kind === 'buffer' ? '74HC244 IN buffer' : 'MC6850';
+                const label = p.kind === 'crtc' ? 'MC6845' : p.kind === 'vdp' ? 'TMS9918' : p.kind === 'um245r' ? 'UM245R' : p.kind === 'latch' ? '74HC374 OUT latch' : p.kind === 'buffer' ? '74HC244 IN buffer' : 'MC6850';
                 return `CHIP ${p.name} = ${label} AT PORT ${hx(p.at)}`;
             }),
         ],

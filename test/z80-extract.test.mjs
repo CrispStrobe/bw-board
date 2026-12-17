@@ -40,7 +40,7 @@ test('the hand-wired Searle decode extracts to the Z80 machine config', () => {
         { kind: 'rom', start: 0x0000, end: 0x7fff },
         { kind: 'ram', start: 0x8000, end: 0xffff },
     ]);
-    assert.deepEqual(r.ports, [{ kind: 'acia6850', name: 'acia1', at: 0x80 }]);
+    assert.deepEqual(r.ports, [{ kind: 'acia6850', name: 'acia1', at: 0x80, selectMask: 'f'.repeat(32) + '0'.repeat(32) }]);
     assert.ok(r.notes.some((n) => /acia1 mirrors through ports/.test(n)));
     assert.deepEqual(r.lines, [
         'MAP ROM $0000-$7FFF',

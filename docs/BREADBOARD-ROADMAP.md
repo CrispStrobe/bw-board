@@ -122,7 +122,7 @@ complete.
   overlapping output enables are refused and removing the input card changes the guest
   read.
 
-- [ ] **ENG-14 · P1 · Video port decode.** Extend extraction to the TMS9918 already
+- [x] **ENG-14 · P1 · Video port decode.** Extend extraction to the TMS9918 already
   supported by [Z80Machine](../src/z80-machine.js). After ENG-01, carry the complete
   select mask into runtime dispatch. The existing extractor reports mirror ranges while
   the machine installs only the base register pair for the ACIA.

@@ -125,19 +125,37 @@ export class Z80Machine {
             if (sides.includes('w')) slot.w = entry;
             this._portMap.set(key, slot);
         };
+        // Map every port the decoder actually selects. `selectMask` is a
+        // 256-bit hex bitmap from the Z80 extractor (aliases, mirrored
+        // windows and non-contiguous selects included). Legacy fixed-port
+        // configs carry no mask and keep the base two-port (or span) map.
+        const mapChipPorts = (p, chip, sides, regs = 2) => {
+            if (typeof p.selectMask === 'string' && /^[0-9a-f]{64}$/i.test(p.selectMask)) {
+                const mask = BigInt('0x' + p.selectMask);
+                for (let port = 0; port < 256; port++) {
+                    if ((mask >> BigInt(port)) & 1n) {
+                        mapPort(port, { chip, rs: regs > 1 ? (port & 1) : 0 }, sides);
+                    }
+                }
+                return;
+            }
+            const span = Math.max(1, p.span || regs);
+            for (let off = 0; off < span; off++) {
+                const rs = regs > 1 ? (off & 1) : 0;
+                mapPort((p.at + off) & 0xff, { chip, rs }, sides);
+            }
+        };
         for (const p of config.ports || []) {
             if (p.kind === 'acia6850') {
                 const chip = new MC6850({
                     onTx: (b) => { if (this.hooks.onSerial) this.hooks.onSerial(b, this.tMs); },
                 });
                 this.chips[p.name] = chip;
-                mapPort(p.at, { chip, rs: 0 });
-                mapPort(p.at + 1, { chip, rs: 1 });
+                mapChipPorts(p, chip, 'rw', 2);
             } else if (p.kind === 'vdp') {
                 const chip = new TMS9918({ clockHz: config.clockHz });
                 this.chips[p.name] = chip;
-                mapPort(p.at, { chip, rs: 0 });
-                mapPort(p.at + 1, { chip, rs: 1 });
+                mapChipPorts(p, chip, 'rw', 2);
             } else if (p.kind === 'crtc') {
                 // MC6845: address/data port pair. On the real board the
                 // CRTC only GENERATES addresses — the framebuffer is
@@ -152,8 +170,7 @@ export class Z80Machine {
                 const chip = new MC6845({ clockHz: config.clockHz, vramSize, charH: p.charH, charset });
                 chip.vram = this.mem.subarray(vramAt, vramAt + vramSize);
                 this.chips[p.name] = chip;
-                mapPort(p.at, { chip, rs: 0 });
-                mapPort(p.at + 1, { chip, rs: 1 });
+                mapChipPorts(p, chip, 'rw', 2);
             } else if (p.kind === 'latch') {
                 // 74HC374 as a write-only OUT port — the first program of
                 // every Searle-lineage build: OUT (n),A lights eight LEDs.
@@ -164,7 +181,7 @@ export class Z80Machine {
                     onChange: (value, prev) => this._latchChange(p.name, value, prev),
                 });
                 this.chips[p.name] = chip;
-                mapPort(p.at, { chip, rs: 0 }, 'w');
+                mapChipPorts(p, chip, 'w', 1);
             } else if (p.kind === 'buffer') {
                 // 74HC244 as a read-only IN port — the input mirror of
                 // the '374 latch. read() samples the board's pins via
@@ -177,7 +194,7 @@ export class Z80Machine {
                     },
                 });
                 this.chips[p.name] = chip;
-                mapPort(p.at, { chip, rs: 0 }, 'r');
+                mapChipPorts(p, chip, 'r', 1);
             } else if (p.kind === 'ctc') {
                 // Z8430: four consecutive ports, one per channel. The
                 // scheduler timebase the Z80 emitter axis waits on.
