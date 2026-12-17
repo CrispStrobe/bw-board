@@ -8,6 +8,8 @@ import {createPcPointer} from './pointer.js';
 
 const element = id => document.getElementById(id);
 const form = element('media');
+const screenPanel = element('screen-panel');
+const expand = element('expand');
 const screen = element('screen');
 const surface = screen.getContext('2d');
 const profile = element('profile');
@@ -680,8 +682,8 @@ screen.addEventListener('contextmenu', event => {
 });
 screen.addEventListener('keydown', event => {
     if (event.code === 'Escape' && event.shiftKey) {
-        if (element('screen-panel').classList.contains('expanded')) {
-            element('expand').focus({preventScroll: true});
+        if (screenPanel.classList.contains('expanded')) {
+            expand.focus({preventScroll: true});
         } else {
             screen.blur();
         }
@@ -714,11 +716,23 @@ window.addEventListener('pagehide', () => {
     controls();
 });
 
-element('expand').addEventListener('click', event => {
-    const expanded = element('screen-panel').classList.toggle('expanded');
-    event.currentTarget.setAttribute('aria-pressed', String(expanded));
-    event.currentTarget.textContent = expanded ? 'Exit full screen' : 'Full screen';
-    const focusTarget = expanded ? screen : event.currentTarget;
+function setScreenExpanded(expanded) {
+    screenPanel.classList.toggle('expanded', expanded);
+    document.documentElement.classList.toggle('pc-fullscreen', expanded);
+    for (const section of screenPanel.parentElement.children) {
+        if (section !== screenPanel) section.inert = expanded;
+    }
+    expand.setAttribute('aria-pressed', String(expanded));
+    expand.textContent = expanded ? 'Exit full screen' : 'Full screen';
+    const focusTarget = expanded ? screen : expand;
     focusTarget.focus({preventScroll: true});
+}
+
+expand.addEventListener('click', () => setScreenExpanded(!screenPanel.classList.contains('expanded')));
+expand.addEventListener('keydown', event => {
+    if (event.code === 'Escape' && screenPanel.classList.contains('expanded')) {
+        event.preventDefault();
+        setScreenExpanded(false);
+    }
 });
 controls();

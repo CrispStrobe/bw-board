@@ -436,12 +436,29 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         get('expand').click();
         assert(get('screen-panel').classList.contains('expanded'), 'expanded screen');
         assert(document.activeElement === screen, 'full screen gives the guest keyboard focus');
+        get('demo').focus();
+        assert(document.activeElement === screen && get('media').inert && get('serial-panel').inert,
+            'covered controls cannot take focus in full screen');
+        assert(getComputedStyle(document.documentElement).overflowY === 'hidden',
+            'the background page cannot scroll in full screen');
+        get('typing-panel').open = true;
+        const screenControls = get('screen-controls');
+        const originalHint = get('typing-hint').textContent;
+        get('typing-hint').textContent = 'Guest input instructions. '.repeat(350);
+        assert(screenControls.scrollHeight > screenControls.clientHeight && screen.getBoundingClientRect().height > 0,
+            'tall controls scroll within full screen while the display stays visible');
+        get('typing-hint').textContent = originalHint;
+        get('typing-panel').open = false;
         screen.dispatchEvent(new KeyboardEvent('keydown', {code: 'Escape', shiftKey: true, cancelable: true}));
         assert(document.activeElement === get('expand') && get('screen-panel').classList.contains('expanded'),
             'Shift+Esc returns focus to Exit full screen');
-        get('expand').click();
+        get('expand').dispatchEvent(new KeyboardEvent('keydown', {code: 'Escape', cancelable: true}));
         assert(!get('screen-panel').classList.contains('expanded') && document.activeElement === get('expand'),
-            'restored screen retains focus on the toggle');
+            'Escape on the toggle exits full screen and retains focus');
+        get('demo').focus();
+        assert(document.activeElement === get('demo') && !get('media').inert && !get('serial-panel').inert &&
+            getComputedStyle(document.documentElement).overflowY !== 'hidden',
+            'leaving full screen restores the normal controls and scrolling');
         get('save').click();
         await wait(() => download, 'floppy download');
         assert(download === '386-floppy.img', 'named floppy download');
