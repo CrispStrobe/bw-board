@@ -95,6 +95,15 @@ median times of 7.45 seconds elapsed and 8.51 seconds of host CPU time.
 All nine runs reached the prompt at 40,750,000 steps and completed
 the FAT16 directory check at 45,800,000 steps.
 
+A later AT bus change handles ordinary low-memory reads before checking
+A20 and the device overlays. Conventional-memory writes reach the
+existing board write handler directly. In four runs per revision with
+alternating execution order on the same Apple M1 and Node version, the
+median prompt time fell from 10.41 to 9.59 seconds elapsed and from
+10.72 to 10.00 seconds of host CPU time. Host load was higher in this
+session, so compare timings within the run set. All eight runs reached
+the prompt and completed `DIR C:` at the same steps as before.
+
 For interactive DOS, use the functional AT/VGA profile. Use the wired
 board when diagnosing CPU, memory, or peripheral pins. Its boot time
 counts individual bus phases and needs a separate measurement from

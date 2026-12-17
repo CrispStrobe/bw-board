@@ -96,6 +96,46 @@ test('386 reads in extended RAM still dispatch to overlapping memory-mapped devi
   assert.deepEqual(reads, [0, 1]);
 });
 
+test('low memory dispatch preserves device priority, ROM and RAM write observers', () => {
+  const config = PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA;
+  const machine = new ExperimentalI80386ATMachine({
+    ...config,
+    chips: [...config.chips,
+      {kind: 'ppi', name: 'lowPpi', at: 0x2100, bus: 'mem'},
+      {kind: 'ppi', name: 'romPpi', at: 0xc0100, bus: 'mem'}],
+  });
+  const accesses = [];
+  for (const [name, value] of [['lowPpi', 0x31], ['romPpi', 0x42]]) {
+    machine.chips[name].read = register => {
+      accesses.push([name, 'read', register]);
+      return value;
+    };
+    machine.chips[name].write = (register, byte) => {
+      accesses.push([name, 'write', register, byte]);
+    };
+  }
+  const writes = [];
+  machine._nativeRamWriteObservers = new Set([page => writes.push(page)]);
+  machine.mem[0xc1000] = 0x53;
+
+  machine.cpu.write(0x1000, 0x64);
+  assert.equal(machine.cpu.read(0x1000), 0x64);
+  assert.deepEqual(writes, [1]);
+  assert.equal(machine.cpu.fetch(0x2100), 0x31);
+  assert.equal(machine.cpu.read(0xc0101), 0x42);
+  machine.cpu.write(0x2102, 0x75);
+  assert.deepEqual(accesses, [
+    ['lowPpi', 'read', 0],
+    ['romPpi', 'read', 1],
+    ['lowPpi', 'write', 2, 0x75],
+  ]);
+
+  machine.cpu.write(0xc1000, 0x86);
+  assert.equal(machine.cpu.fetch(0xc1000), 0x53);
+  machine.setA20Enabled(false);
+  assert.equal(machine.cpu.fetch(0x1c1000), 0x53);
+});
+
 test('experimental 386 physical dword reads preserve RAM and bus boundary semantics', () => {
   const machine = new ExperimentalI80386ATMachine(PCAT80386_EXPERIMENTAL_4M_HDD_XV6_SMP);
   machine.mem.set([0x11, 0x22, 0x33, 0x44], 0x100000);

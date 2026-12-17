@@ -145,10 +145,17 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
   }
 
   _read386(address) {
-    // Conventional RAM below the MP floating pointer has no A20, reset-alias,
-    // MP/APIC or VGA decode; the page table still decides it is plain RAM.
-    if ((address >>> 0) < MP_FLOAT_BASE && this._page[address >>> 12] === 1) return this.mem[address >>> 0];
-    const decoded = this._decode386(address);
+    // Conventional memory and low option/BIOS ROM never pass through A20,
+    // the reset alias, MP overlays or the VGA aperture.
+    const physical = address >>> 0;
+    if (physical < MP_FLOAT_BASE || (physical >= 0xc0000 && physical < 0x100000)) {
+      const kind = this._page[physical >>> 12];
+      if (kind === 1 || kind === 2) return this.mem[physical];
+    }
+    return this._read386Decoded(this._decode386(physical));
+  }
+
+  _read386Decoded(decoded) {
     // Option ROM, BIOS and extended RAM are outside the VGA aperture and
     // conventional MP tables. A mapped plain page there needs no device
     // decode. Resolve A20 and the reset alias first.
@@ -211,7 +218,12 @@ export class ExperimentalI80386ATMachine extends I8086Machine {
   }
 
   _write386(address, value) {
-    const decoded = this._decode386(address);
+    const physical = address >>> 0;
+    if (physical < MP_FLOAT_BASE && physical < this.memoryBytes) {
+      this._write(physical, value);
+      return;
+    }
+    const decoded = this._decode386(physical);
     if (this._xv6Mp && this._mpReady && ((decoded >= MP_FLOAT_BASE && decoded < MP_FLOAT_BASE + 16) ||
         (decoded >= MP_TABLE_BASE && decoded < MP_TABLE_BASE + 80))) return;
     if (this._xv6Mp && decoded >= LAPIC_BASE && decoded < LAPIC_BASE + 0x1000) {
