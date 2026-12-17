@@ -232,7 +232,14 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             captured = undefined;
             get('save-hdd').click();
             await wait(() => get('error').textContent.includes('finish disk I/O'), 'busy ATA export refusal');
+            assert(!get('pause').disabled, 'busy ATA export refusal preserves a running guest');
             assert(!download && !captured, 'active ATA export produces no file');
+            get('pause').click();
+            await wait(() => !get('run').disabled, 'pause before retrying busy ATA export');
+            get('save-hdd').click();
+            await wait(() => get('error').textContent.includes('finish disk I/O'), 'paused busy ATA export refusal');
+            assert(!get('run').disabled, 'busy ATA export refusal preserves a paused guest');
+            assert(!download && !captured, 'paused busy ATA export produces no file');
             get('run').click();
             await wait(() => !get('pause').disabled, 'resume pending write');
             get('discard-hdd-writes').checked = true;
@@ -652,6 +659,12 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await wait(() => get('error').textContent.includes('floppy has a write in progress') &&
             !get('pause').disabled, 'pending floppy write prevents another boot and preserves run state');
         assert(terminated === beforeGuard, 'pending write retains the old guest');
+        download = undefined;
+        captured = undefined;
+        get('save').click();
+        await wait(() => get('error').textContent.includes('floppy drive is busy'), 'busy floppy export refusal');
+        assert(!get('pause').disabled, 'busy floppy export refusal preserves a running guest');
+        assert(!download && !captured, 'active floppy export produces no file');
         pressKey('KeyC');
         await wait(() => serialText() === 'W' && !get('floppy-write-guard').hidden, 'guest write makes floppy unsaved');
         get('eject-floppy').click();
