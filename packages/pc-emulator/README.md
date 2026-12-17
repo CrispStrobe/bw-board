@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.7.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.8.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -37,7 +37,10 @@ type into the PC. For a raw ATA image with a non-default layout, enter its
 heads and sectors as `8x32` or `16x63`. The player calculates cylinders from
 the file size. When the layout field is blank, reopening a player export
 such as `386-hard-disk-8x32.img` restores its layout from the filename. In the VGA profile the **Boot order**
-selector lets the BIOS try the hard disk before the floppy while both are mounted. **Shift+Esc** releases keyboard focus. **Save floppy**
+selector lets the BIOS try the hard disk before the floppy while both are mounted.
+**Full screen** focuses the guest display for typing. **Shift+Esc** releases
+guest keyboard focus and, in full screen, moves focus to **Exit full screen**.
+**Save floppy**
 pauses the PC and downloads a copy once the drive is idle. **Save hard disk**
 does the same for the ATA master. If a save is refused, the guest returns
 to its prior run or pause state. Open **Change floppy**, choose an image and select
