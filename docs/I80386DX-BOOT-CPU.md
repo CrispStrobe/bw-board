@@ -926,6 +926,14 @@ Resume `shell.chk` with that copy of the floppy. `timing.startupMilliseconds`
 reports file I/O and board setup. Execution timing begins at the
 restored phase.
 
+The shell-only floppy reached `A:\>` from reset after 73,020,416
+wired phases, in 9 minutes 4 seconds elapsed and 5 minutes 10 seconds
+of host CPU time. The checkpoint was saved at phase 73,020,421.
+Starting a fresh terminal process restored and displayed the prompt
+in 1.91 seconds on the same host. Running `VER` and `DIR /B` then
+returned to the prompt within 12.96 seconds of launching the terminal.
+The listing contained all five visible FAT12 root entries.
+
 ### Try the native wired kernel
 
 Build the freestanding kernel with a Wasm-capable Clang and LLD.
@@ -1195,6 +1203,18 @@ retired instructions, 384,512 floppy DMA bytes, and no circuit fault.
 The CLI never saw `A:\>`, so the elapsed time gives a lower bound
 for this run on the busy host. The run was briefly paused to inspect
 the guest while diagnosing the slow progress.
+
+A follow-on run used the same original floppy from reset and saved a
+wired checkpoint at phase 380,000,003 after reaching its phase budget.
+A new process restored that checkpoint and ran another 8,004,608 phases
+before COM1 displayed `A:\>`. The prompt arrived at phase 388,004,611,
+with no circuit fault. Combined execution time was 46 minutes 46
+seconds elapsed and 27 minutes 13 seconds of host CPU time. The
+prompt checkpoint was saved at phase 388,004,615. The original boot
+image remained read-only. A new terminal process displayed the saved
+prompt in 0.61 seconds on the same host. Through the wired COM1
+UART, `VER` printed FreeCOM 0.86 and `DIR /B` listed all five visible
+FAT12 root entries before returning to the prompt.
 
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \

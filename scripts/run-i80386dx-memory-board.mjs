@@ -378,8 +378,10 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
                 }
                 const phasesSinceReset = result.phases - initial.phases;
                 const toProgress = progressPhases === undefined ? Infinity : progressPhases - phasesSinceReset % progressPhases;
-                const batch = Math.min(serialControl ? 1024 : Infinity, toProgress, endPhase - result.phases);
-                result = board.runPhases(batch);
+                const budget = Math.min(toProgress, endPhase - result.phases);
+                if (serialControl && markerSeen && reply) result = board.runPhases(Math.min(1024, budget));
+                else if (serialControl) result = board.runWhileSerialQuiet(budget, 1024);
+                else result = board.runPhases(budget);
                 const chunk = Buffer.from(board.drainSerial()).toString('latin1');
                 serial += chunk;
                 if (plainMarkers && chunk) {
@@ -387,7 +389,7 @@ async function runFloppyImage(netBackend, cpuPackage, path, {
                     pendingAnsi = text.match(ansiTail)?.[0] ?? '';
                     plainText += text.slice(0, text.length - pendingAnsi.length).replace(ansiControl, '');
                 }
-                if (batch === toProgress && result.phases - initial.phases === phasesSinceReset + batch) {
+                if (result.phases - initial.phases === phasesSinceReset + toProgress) {
                     const {cs, eip, retired} = result.cpu;
                     console.error(JSON.stringify({event: 'floppy-progress', phases: result.phases - initial.phases,
                         cs, eip, retired, dmaBytes: result.isa8237.transferred,

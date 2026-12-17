@@ -1634,6 +1634,16 @@ export function createI80386DXMemoryBoard({
             for (let i = 0; i < budget && !canStopAtHalt(); i++) stepPhase();
             return snapshot();
         },
+        runWhileSerialQuiet(budget, samplePhases) {
+            checkBudget(budget);
+            checkBudget(samplePhases);
+            const start = phases;
+            do {
+                const batch = Math.min(samplePhases, budget - (phases - start));
+                for (let i = 0; i < batch && !canStopAtHalt(); i++) stepPhase();
+            } while (phases - start < budget && !serialOutput.length && !canStopAtHalt());
+            return snapshot();
+        },
         runUntilEvent(budget, {stopOnBus = true, breakpoint, inputs} = {}) {
             checkBudget(budget);
             if (breakpoint && ![breakpoint.cs, breakpoint.eip].every(
