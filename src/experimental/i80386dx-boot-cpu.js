@@ -7,7 +7,10 @@ import {NativeI80386DXBus} from './wired-kernel/i80386dx-bus.js';
 // Keep leading-zero opcode pairs distinct from one-byte opcodes.
 const ZERO_OPCODE_TAG = 0x10000;
 
-const SEGMENT_OVERRIDES = new Map([[0x26, SEG_ES], [0x2e, SEG_CS], [0x36, SEG_SS]]);
+const SEGMENT_OVERRIDES = new Int8Array(256).fill(-1);
+SEGMENT_OVERRIDES[0x26] = SEG_ES;
+SEGMENT_OVERRIDES[0x2e] = SEG_CS;
+SEGMENT_OVERRIDES[0x36] = SEG_SS;
 const isDOSInterrupt = vector => vector >= 0x20 && vector <= 0x3f;
 
 // Admit only the instruction forms whose external accesses this adapter can
@@ -1091,8 +1094,13 @@ for (const [opcode, width] of [[0x86, 1], [0x87, 2]]) {
     }
 }
 
-const MODRM_OPCODES = new Set([...FORMS.keys()].filter(opcode => opcode >= 0x100 &&
-    ![0x66, 0xf2, 0xf3].includes(opcode >>> 8)).map(opcode => (opcode >>> 8) & 0xff));
+const formsByOpcode = new Array(ZERO_OPCODE_TAG + 256);
+const opcodeNeedsSecondByte = new Uint8Array(256);
+for (const [opcode, form] of FORMS) {
+    formsByOpcode[opcode] = form;
+    if (opcode >= 0x100) opcodeNeedsSecondByte[(opcode >>> 8) & 0xff] = 1;
+}
+opcodeNeedsSecondByte[0x66] = opcodeNeedsSecondByte[0xf2] = opcodeNeedsSecondByte[0xf3] = 1;
 
 function stackWordTransfers(kind, address, value = 0) {
     if ((address & 3) !== 3) return [{kind, address, width: 2, value}];
@@ -1108,6 +1116,7 @@ export class I80386DXBootCPU {
     #status = 'reset-required';
     #visibleState;
     #bytes = [];
+    #nextDecodeLength = 0;
     #instructionAddress = 0;
     #fetchIndex = 0;
     #pendingOutput = null;
@@ -1464,22 +1473,30 @@ export class I80386DXBootCPU {
 
     #acceptByte(value) {
         this.#bytes.push(value);
-        const override = SEGMENT_OVERRIDES.get(this.#bytes[0]) ?? null;
+        if (this.#bytes.length < this.#nextDecodeLength) return;
+        this.#nextDecodeLength = 0;
+        const segment = SEGMENT_OVERRIDES[this.#bytes[0]];
+        const override = segment < 0 ? null : segment;
         const opcodeIndex = override === null ? 0 : 1;
         if (this.#bytes.length <= opcodeIndex) return;
         let opcode = this.#bytes[opcodeIndex];
-        if (opcode === 0x66 || opcode === 0xf2 || opcode === 0xf3 || MODRM_OPCODES.has(opcode)) {
+        if (opcodeNeedsSecondByte[opcode]) {
             if (this.#bytes.length === opcodeIndex + 1) return;
             opcode = (opcode << 8) | this.#bytes[opcodeIndex + 1];
         }
-        const form = FORMS.get(this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode);
+        const form = formsByOpcode[this.#bytes[opcodeIndex] === 0 ? ZERO_OPCODE_TAG | opcode : opcode];
         if (!form || (override !== null && !form.kind && !form.allowSegmentOverride)) {
             const prefix = override === null ? '' : ` with ${['ES', 'CS', 'SS'][override]} override`;
             throw new CircuitFault('UNSUPPORTED_BOOT_OPCODE',
                 `opcode 0x${opcode.toString(16).padStart(2, '0')}${prefix}`);
         }
         const instructionLength = opcodeIndex + form.length;
-        if (this.#bytes.length < instructionLength) return;
+        // The known length is independent of the operand bytes. Fetch each
+        // byte through the bus, then decode again only when it has arrived.
+        if (this.#bytes.length < instructionLength) {
+            this.#nextDecodeLength = instructionLength;
+            return;
+        }
 
         if (form.softwareInt) {
             const vector = this.#bytes[1];
@@ -1708,6 +1725,7 @@ export class I80386DXBootCPU {
         this.#cpu.hardwareReset();
         this.#status = 'reset';
         this.#bytes = [];
+        this.#nextDecodeLength = 0;
         this.#pendingOutput = null;
         this.#pendingInput = null;
         this.#memory = null;

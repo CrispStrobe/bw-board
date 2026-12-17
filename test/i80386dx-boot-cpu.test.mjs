@@ -4232,3 +4232,15 @@ for (const netBackend of ['reference', 'compiled']) {
         assert.ok(f.completed.every(({kind}) => kind === 'code-read'));
     });
 }
+
+test('reset between the decoded opcode and immediate bytes restarts instruction fetch', () => {
+    const f = fixture({netBackend: 'compiled', program: [
+        0x66, 0xb8, 0x5a, 0x43, 0x21, 0x00, // MOV EAX,0021435Ah
+        0xe6, 0x80, 0xf4
+    ]});
+    f.runUntil(() => f.completed.at(-1)?.address === 0xf0101);
+    f.phase({reset: true});
+    f.run();
+    assert.deepEqual(f.output, [0x5a]);
+    assert.equal(f.snapshot().eax, 0x21435a);
+});

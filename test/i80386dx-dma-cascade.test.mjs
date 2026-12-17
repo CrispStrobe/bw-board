@@ -113,3 +113,17 @@ for (const backend of ['reference', 'compiled']) {
         assert.equal(board.runPhases(240).postByte, 0xef);
     });
 }
+
+test('compiled DMA resamples a held physical request after master clear', () => {
+    const rom = createI80386DX8237ROM({cascade: true});
+    rom.copyWithin(0x104, 0x100, 0x140);
+    rom.set(shortRegisterWrite(0x0d, 0), 0x100);
+    const board = boot('compiled', {rom});
+
+    until(board, receipt => receipt?.kind === 'io-write' && receipt.address === 0x0d);
+    assert.equal(board.snapshot().isa8237.channel2.dreqLevel, false);
+    board.stepPhase();
+    assert.equal(board.snapshot().isa8237.channel2.dreqLevel, true);
+    assert.equal(board.runPhases(600).isa8237.transferred, payload.length);
+    assert.equal(memory(board, 0x503), payload[0]);
+});

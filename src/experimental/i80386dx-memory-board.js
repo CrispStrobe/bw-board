@@ -956,6 +956,9 @@ export function createI80386DXMemoryBoard({
     let cascadeLines = {dreq4: 0, hold: 0, dack4_n: 1};
     let posting = false, writingRam = false;
     const dmaStreams = [...streams.values()];
+    const requestsChanged = compiled && dmaStreams.length ? circuit.watchPins(dmaStreams.map(
+        ({controller, request}) => [controller, request])) : () => true;
+    let resampleDMARequests = true;
     const handshakesChanged = compiled && dmaStreams.length ? circuit.watchPins(dmaStreams.flatMap(
         ({part, ack, tc}) => [[part, ack], [part, tc]])) : () => true;
     let lastHandshakeStream = null, lastTerminal = false;
@@ -1150,6 +1153,7 @@ export function createI80386DXMemoryBoard({
                     dmaJob = null;
                     isaDMA?.reset();
                     cascade?.reset();
+                    resampleDMARequests = true;
                     isaBusYield = 0;
                     isaTransferGranted = false;
                     burstChannel = null;
@@ -1200,11 +1204,13 @@ export function createI80386DXMemoryBoard({
                     if (driveDMAHold(Number(holdLevel))) circuit.settle();
                 }
             } else if (isaDMA && !reset && !isaTransferGranted) {
-                for (const {model, readRequest} of dmaStreams) {
-                    model.sampleRequest(readRequest());
+                if (requestsChanged() || resampleDMARequests) {
+                    for (const {model, readRequest} of dmaStreams) model.sampleRequest(readRequest());
+                    resampleDMARequests = false;
                 }
                 if (!busHeld && isaBusYield) isaBusYield--;
-                const primary = isaBusYield === 0 ? isaDMA.nextTransfer() : null;
+                // Sampling, programming and terminal count maintain HRQ.
+                const primary = isaBusYield === 0 && isaDMA.core.hrq ? isaDMA.nextTransfer() : null;
                 if (driveDMAHold(Number(holdLevel || Boolean(primary)))) circuit.settle();
                 const primaryEligible = !cascade || cascade.request(readCascadeRequest());
                 // AT channel 4 has priority over the secondary's own channel 5.
@@ -1371,8 +1377,12 @@ export function createI80386DXMemoryBoard({
             }
             if (deviceAccess) {
                 const {register, device: {core, peek, preview}} = deviceAccess;
-                if (write) core.write(register, deviceByte);
-                else if (peek) core.read(register);
+                if (write) {
+                    core.write(register, deviceByte);
+                    // Master-clear can erase a sampled DREQ while the wire
+                    // remains asserted. Recheck after programming a DMA port.
+                    if (core === isaDMA?.core || core === cascade?.port) resampleDMARequests = true;
+                } else if (peek) core.read(register);
                 else core.setState(preview.getState());
             }
             if (timer) {

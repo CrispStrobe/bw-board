@@ -228,6 +228,7 @@ export class Wired386DX8237Cascade {
     }
 
     get pendingWord() {
+        if (!this.#core.hrq) return undefined;
         const channel = this.#core.pendingChannel();
         return channel ? this.words.get(channel.n + 4) : undefined;
     }

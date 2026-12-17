@@ -14,6 +14,23 @@ const RESOLVE_PENDING = 1;
 const PUBLISH_PENDING = 2;
 const keyOf=(part,pin)=>`${part}.${String(pin).toLowerCase()}`;
 
+// Read four resolved pins per iteration. A second bit set in any pin code
+// signals X or Z, so the common binary path validates the whole word once.
+function sampleVector(levels,nets) {
+    let value=0,combined=0,i=0;
+    for(;i+3<nets.length;i+=4) {
+        const a=levels[nets[i]],b=levels[nets[i+1]],c=levels[nets[i+2]],d=levels[nets[i+3]];
+        combined|=a|b|c|d;
+        value|=(a|(b<<1)|(c<<2)|(d<<3))<<i;
+    }
+    for(;i<nets.length;i++) {
+        const bit=levels[nets[i]];
+        combined|=bit;
+        value|=bit<<i;
+    }
+    return combined>1?null:value>>>0;
+}
+
 export class CompiledDigitalCircuit {
     #roots; #rootIndices; #bindings=new Map(); #bound=new Map();
     #driverNames; #driverNets; #netDriverOffsets; #netDriverIds;
@@ -94,9 +111,7 @@ export class CompiledDigitalCircuit {
                 vector:pins=>{
                     if(!Array.isArray(pins)||pins.length>32)throw new RangeError('compiled vector width 0..32');
                     const nets=Uint32Array.from(pins,pin=>this.#lookup(id,pin).net);
-                    return ()=>{let value=0;for(let i=0;i<nets.length;i++){
-                        const bit=this.#levels[nets[i]];if(bit>1)return null;value|=bit<<i;
-                    }return value>>>0;};
+                    return ()=>sampleVector(this.#levels,nets);
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
@@ -398,16 +413,11 @@ export class CompiledDigitalCircuit {
             const nets=Uint32Array.from(infos,info=>info.net);
             const levels=this.#publishedLevels;
             return ()=>{
-                let word=0;
-                for(let i=0;i<nets.length;i++) {
-                    const value=levels[nets[i]];
-                    if(value>1) {
-                        if(allowUnresolved)return null;
-                        this.#require(infos[i]);
-                    }
-                    word|=value<<i;
+                const word=sampleVector(levels,nets);
+                if(word===null&&!allowUnresolved) {
+                    for(let i=0;i<nets.length;i++)if(levels[nets[i]]>1)this.#require(infos[i]);
                 }
-                return word>>>0;
+                return word;
             };
         };
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],

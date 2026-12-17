@@ -704,3 +704,23 @@ test('a read-only bank settles contention without sampling the data bus as input
     settle();
     assert.equal(net.require('rom', 'd0'), 0);
 });
+
+test('compiled words keep lane order, the high bit and the first unresolved pin', () => {
+    const pins = Array.from({length: 32}, (_, i) => `d${i}`);
+    const net = new CompiledDigitalCircuit({
+        enabled: true, parts: [{id: 'source', pins, outputs: pins}]
+    });
+    const source = net.bind('source');
+    const readWord = source.vectorReader(pins);
+    const readTail = source.vectorReader(pins.slice(27));
+    const tryWord = source.tryVectorReader(pins);
+    source.vectorDriver(pins)(0x98001234);
+    net.settle();
+    assert.equal(readWord(), 0x98001234);
+    assert.equal(readTail(), 0x13);
+    source.drive({d3: 'Z', d31: 'X'});
+    net.settle();
+    assert.equal(tryWord(), null);
+    assert.throws(readWord, /FLOATING: source\.d3/);
+    assert.throws(readTail, /UNKNOWN: source\.d31/);
+});

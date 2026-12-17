@@ -1013,6 +1013,18 @@ elapsed time from 7.51 to 6.69 seconds and host CPU time from 8.26 to
 time from 2.21 to 2.07 seconds. The command and startup reports matched
 at the same physical phase counts.
 
+The next revision used settled changes on the DMA request pins to
+schedule request samples. DMA register writes and resets still
+trigger a fresh sample. Packed pin reads now check several lanes at
+a time, and the boot decoder waits for the known remaining
+instruction length while the CPU fetches every byte on the bus.
+In three interleaved pairs, the same saved-prompt `DIR /B` took 6.10
+seconds elapsed and 6.79 seconds of host CPU time, down from 6.89
+and 7.57 seconds respectively. All runs completed the same 4,903,936
+wired phases and returned identical board reports and output. In
+two paired 750,000-phase starts, median host CPU time fell from 1.92
+to 1.82 seconds.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
