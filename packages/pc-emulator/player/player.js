@@ -666,15 +666,25 @@ screen.addEventListener('pointerdown', event => {
 });
 screen.addEventListener('pointermove', trackPointer);
 screen.addEventListener('pointerup', trackPointer);
-for (const type of ['pointerleave', 'pointercancel', 'lostpointercapture']) {
-    screen.addEventListener(type, () => owner?.pointer.release());
+for (const type of ['pointerleave', 'pointercancel']) {
+    screen.addEventListener(type, event => {
+        if (event.pointerType === 'mouse') owner?.pointer.release();
+    });
 }
+screen.addEventListener('lostpointercapture', event => {
+    // A normal pointerup has already recorded the release and the last position.
+    if (event.pointerType === 'mouse' && (event.buttons & 7)) owner?.pointer.release();
+});
 screen.addEventListener('contextmenu', event => {
     if (pointerIsActive()) event.preventDefault();
 });
 screen.addEventListener('keydown', event => {
     if (event.code === 'Escape' && event.shiftKey) {
-        screen.blur();
+        if (element('screen-panel').classList.contains('expanded')) {
+            element('expand').focus({preventScroll: true});
+        } else {
+            screen.blur();
+        }
         event.preventDefault();
         return;
     }
@@ -708,5 +718,7 @@ element('expand').addEventListener('click', event => {
     const expanded = element('screen-panel').classList.toggle('expanded');
     event.currentTarget.setAttribute('aria-pressed', String(expanded));
     event.currentTarget.textContent = expanded ? 'Exit full screen' : 'Full screen';
+    const focusTarget = expanded ? screen : event.currentTarget;
+    focusTarget.focus({preventScroll: true});
 });
 controls();

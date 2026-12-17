@@ -432,10 +432,16 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         get('reset').click();
         await wait(() => serialText() === '>' && !get('pause').disabled && !get('serial-send').disabled,
             'reboot clears queued COM1 text');
+        get('expand').focus();
         get('expand').click();
         assert(get('screen-panel').classList.contains('expanded'), 'expanded screen');
+        assert(document.activeElement === screen, 'full screen gives the guest keyboard focus');
+        screen.dispatchEvent(new KeyboardEvent('keydown', {code: 'Escape', shiftKey: true, cancelable: true}));
+        assert(document.activeElement === get('expand') && get('screen-panel').classList.contains('expanded'),
+            'Shift+Esc returns focus to Exit full screen');
         get('expand').click();
-        assert(!get('screen-panel').classList.contains('expanded'), 'restored screen');
+        assert(!get('screen-panel').classList.contains('expanded') && document.activeElement === get('expand'),
+            'restored screen retains focus on the toggle');
         get('save').click();
         await wait(() => download, 'floppy download');
         assert(download === '386-floppy.img', 'named floppy download');
@@ -591,8 +597,17 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'short click preserves press and release after a busy packet');
         assert(askedToReportBusy && !keyBetweenClickEdges,
             'player requests busy status and pumps a key between the click edges');
-        pointer('pointerdown', 12, 13, 2);
+        const afterClick = serialText().length;
+        pointer('lostpointercapture', 12, 13, 0);
+        pointer('pointermove', 15, 14, 0);
+        await wait(() => serialText().slice(afterClick).includes(packet(0x28, 3, 0xff)),
+            'first motion after a normal capture release reaches the guest');
+        pointer('pointerdown', 15, 14, 2);
         await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button packet');
+        pointer('lostpointercapture', 15, 14, 2);
+        await wait(() => serialText().endsWith(packet(8, 0, 0)), 'unexpected capture loss releases a held button');
+        pointer('pointerdown', 15, 14, 2);
+        await wait(() => serialText().endsWith(packet(10, 0, 0)), 'right button can be pressed again');
         const releaseStart = serialText().length;
         window.dispatchEvent(new Event('blur'));
         await wait(() => serialText().slice(releaseStart).includes(packet(8, 0, 0)), 'blur releases guest mouse');
