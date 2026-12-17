@@ -318,12 +318,14 @@ test('worker validates a batch before injecting and returns the accepted keyboar
     assert.deepEqual([...await pc.readMemory(0x500, 17)], inputs.map(({byte}) => byte));
 });
 
-test('worker delivers a PS/2 pointer packet after the guest enables reporting', async t => {
+test('worker delivers a PS/2 pointer packet after the guest enables 2:1 scaling and reporting', async t => {
     const bios = new Uint8Array(0x10000);
     bios.set([0xea, 0x00, 0x01, 0x00, 0xf0], 0xfff0);
-    // Write D4h to 64h and F4h to 60h, then consume the ACK before
-    // accepting three PS/2 bytes from port 60h into RAM.
-    bios.set([0xfa, 0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60, 0xe4, 0x60,
+    // Send E7h and F4h through the 8042, consuming each ACK
+    // before copying three PS/2 movement bytes into RAM.
+    bios.set([0xfa,
+        0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xe7, 0xe6, 0x60, 0xe4, 0x60,
+        0xb0, 0xd4, 0xe6, 0x64, 0xb0, 0xf4, 0xe6, 0x60, 0xe4, 0x60,
         0xe4, 0x60, 0xa2, 0x00, 0x05, 0xe4, 0x60, 0xa2, 0x01, 0x05, 0xe4, 0x60, 0xa2, 0x02, 0x05,
         0xf4], 0x100);
     const config = {...PCAT80386_EXPERIMENTAL,
@@ -331,15 +333,15 @@ test('worker delivers a PS/2 pointer packet after the guest enables reporting', 
     const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
     t.after(pc.close);
     assert.equal(pc.inputCapabilities.mouse, true);
-    assert.equal(await pc.mouseIn({dx: 2, dy: 3, buttons: 1}), false);
-    const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf010b});
+    assert.equal(await pc.mouseIn({dx: 2, dy: 4, buttons: 1}), false);
+    const bp = await pc.setBreakpoint({kind: 'code', addr: 0xf0115});
     await pc.resume();
     assert.equal((await pc.advance(100000)).haltReason.bp, bp);
     await pc.clearBreakpoint(bp);
     await pc.resume();
-    const update = await pc.advance(100000, {inputs: [{kind: 'mouse', dx: 2, dy: 3, buttons: 1}]});
+    const update = await pc.advance(100000, {inputs: [{kind: 'mouse', dx: 2, dy: 4, buttons: 1}]});
     assert.equal(update.acceptedInputs, 1);
-    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x29, 2, 0xfd]);
+    assert.deepEqual([...await pc.readMemory(0x500, 3)], [0x29, 1, 0xfa]);
 });
 
 test('worker reports mouse backpressure and accepts the retried packet after draining', async t => {

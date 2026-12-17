@@ -294,7 +294,7 @@ export class AT8042A20 {
         }
         if(!this.mouse.reporting||this.queueLimit<3)return false;
         if(this.outputQueue.length+3>this.queueLimit)return reportBusy?'busy':false;
-        return this._queueAux(this.mouse.packet(dx,dy,buttons));
+        return this._queueAux(this.mouse.packet(dx,dy,buttons,this.mouse.scaling21));
     }
     getState() {
         return {v:this.mouse?8:7,outputPort:this.outputPort,commandByte:this.commandByte,

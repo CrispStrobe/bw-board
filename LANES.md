@@ -1,3 +1,13 @@
+## PS/2 stream motion scaling — DONE, 2026-12-17
+
+Owner: Codex. Base: `dfd11e5`.
+Scope: apply guest-selected 2:1 scaling to streamed mouse packets,
+preserving raw Read Data counts.
+Verification: 77 focused controller, Worker, session and 386 checks,
+13 offline package checks and two installed Worker ROM checks passed.
+The scaling controller and Worker regressions failed on the previous
+implementation. Hosted CI was skipped.
+
 ## PS/2 remote-mode motion polling — DONE, 2026-12-16
 
 Owner: Codex. Base: `07b11a4`.

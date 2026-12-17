@@ -15,7 +15,7 @@ npm run pack:pc-emulator -- /tmp/pc-dist
 From your own Node project:
 
 ```sh
-npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.0.tgz
+npm install --offline /tmp/pc-dist/crispstrobe-pc-emulator-0.36.1.tgz
 npm exec -- bw-pc-run --bios bios.bin --floppy disk.img --guest-ms 6000 --report state.json
 ```
 
@@ -96,7 +96,9 @@ large movements into several PS/2 packets and keeps their unsent motion
 ahead of later clicks within the bounded input queue. A guest that selects
 PS/2 Remote Mode can poll the accumulated motion and current button state
 with Read Data (0xEB). The mouse sends no unsolicited movement packets
-in that mode. [PS/2 device command reference](https://www.infineon.com/assets/row/public/documents/30/396/infineon-ps2d-001-13681-software-module-datasheets-en.pdf#page=14)
+in that mode. Stream packets follow the PS/2 scaling curve when the guest
+selects 2:1 scaling (0xE7). Read Data continues to return raw mouse counts.
+[PS/2 device command reference](https://www.infineon.com/assets/row/public/documents/30/396/infineon-ps2d-001-13681-software-module-datasheets-en.pdf#page=14)
 
 On macOS, run the installed browser player probe from the bw-board checkout
 while the installed package is being served. Pass `--port 8000` to choose

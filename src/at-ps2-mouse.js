@@ -1,4 +1,10 @@
 const clampAxis = value => Math.max(-255, Math.min(255, value));
+const scaledCounts = [0, 1, 1, 3, 6, 9];
+
+function scaleAxis(value) {
+    const magnitude = Math.abs(value);
+    return Math.sign(value) * (scaledCounts[magnitude] ?? magnitude * 2);
+}
 
 function validateSample(dx, dy, buttons) {
     if (!Number.isInteger(dx) || !Number.isInteger(dy) || !Number.isInteger(buttons) ||
@@ -35,8 +41,12 @@ export class ATPS2Mouse {
         if (y !== this.motionY) this.motionOverflow |= 0x80;
         this.buttons = buttons;
     }
-    packet(dx=0,dy=0,buttons=this.buttons) {
+    packet(dx=0,dy=0,buttons=this.buttons,scale=false) {
         validateSample(dx, dy, buttons);
+        if (scale) {
+            dx = scaleAxis(dx);
+            dy = scaleAxis(dy);
+        }
         // Host +Y is screen-down; the PS/2 wire convention is +Y up.
         const x=clampAxis(dx);
         const y=clampAxis(-dy);
