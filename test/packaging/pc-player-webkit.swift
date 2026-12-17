@@ -67,9 +67,9 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 get('error').textContent + ', serial: ' + JSON.stringify(get('serial').textContent) + ')');
         };
         const serialText = () => get('serial').textContent.replace(/\u00aa/g, ''); // AT keyboard power-on BAT.
-        const setFile = (name, bytes) => {
+        const setFile = (name, bytes, filename = name + '.img') => {
             const files = new DataTransfer();
-            files.items.add(new File([bytes], name + '.img'));
+            files.items.add(new File([bytes], filename));
             get('media').elements.namedItem(name).files = files.files;
         };
         const bios = new Uint8Array(0x10000);
@@ -326,7 +326,7 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(get('mount-floppy').disabled, 'mount needs a selected image');
         const selectSwap = (name, bytes) => {
             const files = new DataTransfer();
-            files.items.add(new File([bytes], name + '.img'));
+            files.items.add(new File([bytes], filename));
             get('swap-floppy-file').files = files.files;
             get('swap-floppy-file').dispatchEvent(new Event('change'));
         };
@@ -566,7 +566,8 @@ final class Probe: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const savedDisk = new Uint8Array(await captured.arrayBuffer());
         assert(savedDisk.length === disk.length &&
             savedDisk.every((byte, i) => byte === (i < 512 ? (i % 2 ? 0x57 : 0x42) : 0xcc)), 'ATA copy includes guest writes');
-        setFile('hdd', savedDisk);
+        setFile('hdd', savedDisk, download);
+        get('ata-layout').value = '';
         get('boot').click();
         await wait(() => serialText() === '>' && !get('save-hdd').disabled &&
             !get('hdd-write-guard').hidden, 'reopen exported disk and start a fresh pending write');

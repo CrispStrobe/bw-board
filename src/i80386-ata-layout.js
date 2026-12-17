@@ -14,3 +14,10 @@ export function parseAtaLayout(value, byteLength) {
     }
     return {cylinders, heads, sectors};
 }
+
+/** Use a manual layout first, or recover the layout from a player export name. */
+export function resolveAtaLayout(value, byteLength, filename) {
+    const namedLayout = /^386-hard-disk-(\d{1,2}x\d{1,2})(?: \(\d+\))?\.img$/i.exec(filename)?.[1];
+    const layout = value.trim() || namedLayout;
+    return layout ? parseAtaLayout(layout, byteLength) : undefined;
+}

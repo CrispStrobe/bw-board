@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {parseAtaLayout} from '../src/i80386-ata-layout.js';
+import {resolveAtaLayout} from '../src/i80386-ata-layout.js';
 import {createI80386DemoRom} from '../src/i80386-demo-rom.js';
 import {createI80386Worker} from '../src/i80386-worker.js';
 import {createI80386WorkerSession, i80386PacedFrameBudget, I80386_MAX_FRAME_NS} from '../src/i80386-worker-session.js';
@@ -347,7 +347,8 @@ async function boot(demo = false) {
         }
         const media = demo ? {bios: createI80386DemoRom()} : await readMedia(files, active.controller.signal);
         if (!isCurrentBoot()) return;
-        const ataGeometry = media.hdd && layout ? parseAtaLayout(layout, media.hdd.length) : undefined;
+        const ataGeometry = media.hdd
+            ? resolveAtaLayout(layout, media.hdd.length, files.hdd.name) : undefined;
         const pc = await createI80386Worker({
             profile: vgaProfile ? 'freedos-vga' : undefined,
             bootOrder, nativeBlocks,
