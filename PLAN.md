@@ -1,5 +1,14 @@
 # bw-board — handover
 
+## Breadboard computers and instruments
+
+Use the [engine tasks and definitions of done](docs/BREADBOARD-ROADMAP.md).
+Start with ENG-06 and ENG-07 for stack and subroutine calls, ENG-11 for
+W65C02 audio and video, and ENG-12 for Z80 text. Each fixture needs a
+positive trace and a wiring error that the engine can distinguish.
+ENG-22 continues the wired 386DX separately. Take a task when starting
+implementation. The roadmap itself reserves no code.
+
 ## NES and Amiga native compilation — 14 December 2026
 
 **NES-02, AMIGA-01/05, RETRO-00/02/04** — planned, unclaimed. See the [cross-repository roadmap](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md). Engine owns whole-machine execution, media validation and debugger interface; Brickwright owns UI, authored source and installed compiler. Keep existing retro and circuit gates. Claim a lane before implementation; audit before vendoring, never ship proprietary ROMs or test media.
