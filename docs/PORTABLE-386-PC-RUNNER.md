@@ -69,8 +69,10 @@ prompt and the elapsed wall and host CPU time since reset. In two
 December 16 runs it appeared after 40,750,000 emulator steps, in
 21.2–25.8 seconds of wall time and 19.3–20.2 seconds of host CPU time.
 Both runs returned to the prompt with the FAT16 listing complete at
-45,800,000 steps. These timings apply to the headless functional check
-with that media and firmware. See the [earlier source-bound FreeDOS
+45,800,000 steps. Two December 17 runs with the same media and
+firmware reached the prompt at the same step count in 38.9–41.9
+seconds elapsed and 21.6–25.4 seconds of host CPU time. Both completed
+the FAT16 directory listing. See the [earlier source-bound FreeDOS
 receipt](receipts/2026-09-28-i80386-free-bios-freedos.json) and the [wired
 386DX boot notes](I80386DX-BOOT-CPU.md#relocating-a-boot-sector-and-probing-a-raw-diskette).
 

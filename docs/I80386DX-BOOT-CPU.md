@@ -1060,6 +1060,10 @@ in FreeCOM at `1118:3850`, with 14,285,735 retired instructions,
 confirmation nor a DOS prompt appeared. The run took 1,238.4
 seconds elapsed and 909.7 seconds of host CPU time.
 
+The [functional AT cold-boot check](PORTABLE-386-PC-RUNNER.md#freedos-prompt-qualification)
+qualifies interactive DOS separately with the device-level AT/VGA
+machine, Bochs firmware, and the original 1.2 MB boot floppy.
+
 ```sh
 node scripts/run-i80386dx-memory-board.mjs --experimental --pga --compiled \
   --floppy-image=/path/to/144m/x86BOOT.img --ram-kib=640 \
