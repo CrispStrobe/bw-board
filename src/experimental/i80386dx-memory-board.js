@@ -930,6 +930,8 @@ export function createI80386DXMemoryBoard({
     const driveTimerOutput = timer ? bindOutput('pit', 'out0') : null;
     const drivePICInterrupt = controller ? bindOutput('pic', 'int') : null;
     const driveDMAHold = dma ? bindOutput('dma', 'hold_out') : null;
+    const driveExternalHold = hold && !dma ? bindOutput('hold_switch', 'out') : null;
+    const driveNMI = nmi ? bindOutput('nmi_switch', 'out') : null;
     const driveCascadeHold = cascade ? bindOutput('dma_secondary', 'hold_out') : null;
     const cascadeGrantPins = compiled && cascade ?
         bindBusOutput(circuit.bind('dma_secondary'), ['dack4_n', 'word_grant']) : null;
@@ -963,6 +965,22 @@ export function createI80386DXMemoryBoard({
         ({part, ack, tc}) => [[part, ack], [part, tc]])) : () => true;
     let lastHandshakeStream = null, lastTerminal = false;
     const eopSwitches = [...eopInputs.values()];
+    let peripheralOutputsDirty = true;
+    let sampledPITGate;
+
+    function drivePeripheralOutputs(reset) {
+        let changed = false;
+        if (floppyIRQ) changed = driveFloppyIRQ(Number(diskette.irq));
+        if (uartIRQ) changed = driveUARTInterrupt() || changed;
+        for (const {model, driveRequest} of dmaStreams) changed = driveRequest(Number(model.requesting)) || changed;
+        for (const input of eopSwitches) {
+            if (reset) input.asserted = false;
+            changed = input.drive(Number(!input.asserted)) || changed;
+        }
+        peripheralOutputsDirty = false;
+        return changed;
+    }
+
 
     function selectByteDevice() {
         const sharedAddress = shareIOSelect ? firstByteDevice.readAddress() : null;
@@ -998,7 +1016,7 @@ export function createI80386DXMemoryBoard({
     function driveUARTInterrupt() {
         // The PC adapter gates IRQ with OUT2. Internal loopback leaves the
         // physical OUT2 pin inactive even when the MCR shadow bit is set.
-        driveUARTIRQ(Number(uart.irqAsserted && (uart.mcr & 0x18) === 0x08));
+        return driveUARTIRQ(Number(uart.irqAsserted && (uart.mcr & 0x18) === 0x08));
     }
 
     function samplePIC() {
@@ -1123,6 +1141,7 @@ export function createI80386DXMemoryBoard({
                 const burst = stream.model.acknowledge(transfer, {
                     readValue, terminalCount: stream.handshake[stream.tc] === 1, endOfProcess: dmaJob.endOfProcess
                 });
+                peripheralOutputsDirty = true;
                 if (burst) burstChannel = channel;
                 else yieldISABus();
             }
@@ -1140,13 +1159,15 @@ export function createI80386DXMemoryBoard({
         if (nmiLevel && !nmi) throw new RangeError('NMI input requires the wired NMI switch');
         if (holdLevel && !hold) throw new RangeError('HOLD input requires the wired HOLD switch');
         try {
+            let inputsChanged = false;
             if (drivenReset !== reset) {
                 circuit.drive('inputs', {...packageInputs, reset: Number(reset), bs16_n: 1, vcc: 1, gnd: 0});
                 drivenReset = reset;
+                inputsChanged = true;
             }
-            driveReady(1);
-            driveWriteEnable(1);
-            if (nmi) circuit.drive('nmi_switch', {out: Number(nmiLevel && !reset)});
+            inputsChanged = driveReady(1) || inputsChanged;
+            inputsChanged = driveWriteEnable(1) || inputsChanged;
+            if (nmi) inputsChanged = driveNMI(Number(nmiLevel && !reset)) || inputsChanged;
             if (dma) {
                 if (reset) {
                     dmaResult = dmaJob ? {...dmaJob, status: 'cancelled'} : null;
@@ -1166,29 +1187,24 @@ export function createI80386DXMemoryBoard({
                         driveDMAControl(0, dmaControlReleaseMask);
                     } else circuit.drive('dma', idleDMA);
                     releaseDMAPins = false;
+                    inputsChanged = true;
                 }
-                driveDMAHold(Number(holdLevel || Boolean(primaryRequestsBus)));
-            } else if (hold) circuit.drive('hold_switch', {out: Number(holdLevel)});
+                inputsChanged = driveDMAHold(Number(holdLevel || Boolean(primaryRequestsBus))) || inputsChanged;
+            } else if (hold) inputsChanged = driveExternalHold(Number(holdLevel)) || inputsChanged;
             if (uart && reset) uart.reset();
             if (diskette && reset) diskette.reset();
-            if (floppyIRQ) driveFloppyIRQ(Number(diskette.irq));
             if (dataDriversToRelease.size) {
                 for (const id of dataDriversToRelease) {
                     if (deviceDataOutputs) deviceDataOutputs.get(id)(0, 0xffffffff);
                     else circuit.drive(id, RELEASED_DATA);
                 }
                 dataDriversToRelease.clear();
+                inputsChanged = true;
             }
-            if (timer) driveTimerOutput(pitOutput);
-            if (uartIRQ) driveUARTInterrupt();
-            for (const {model, driveRequest} of dmaStreams) {
-                driveRequest(Number(model.requesting));
-            }
-            for (const input of eopSwitches) {
-                if (reset) input.asserted = false;
-                input.drive(Number(!input.asserted));
-            }
-            circuit.settle();
+            // Timer output edges are already driven before a phase ends.
+            if (timer && phases === 0) inputsChanged = driveTimerOutput(pitOutput) || inputsChanged;
+            if (reset || peripheralOutputsDirty) inputsChanged = drivePeripheralOutputs(reset) || inputsChanged;
+            if (inputsChanged) circuit.settle();
             // The nets are settled here. Each of the following device
             // transitions can skip a settle if it leaves its output latched.
             if (burstChannel !== null) {
@@ -1222,15 +1238,20 @@ export function createI80386DXMemoryBoard({
             if (timer) {
                 const timerReset = readTimerReset();
                 timerPhases = timerReset ? 0 : (timerPhases + 1) % (2 * PIT_CLOCK_HALF_PERIOD);
-                const clockLevel = Math.floor(timerPhases / PIT_CLOCK_HALF_PERIOD) % 2;
+                const clockLevel = Number(timerPhases >= PIT_CLOCK_HALF_PERIOD);
                 if (driveTimerClock(clockLevel)) circuit.settle();
                 const clock = readTimerClock();
                 if (timerReset) {
                     timer.reset();
+                    sampledPITGate = undefined;
                     pitOutput = 0;
                     pitTicks = 0;
                 } else {
-                    setPITGate(readTimerGate());
+                    const gate = readTimerGate();
+                    if (gate !== sampledPITGate) {
+                        setPITGate(gate);
+                        sampledPITGate = gate;
+                    }
                     if (pitClock === 1 && clock === 0) {
                         tickPIT();
                         pitTicks++;
@@ -1384,6 +1405,7 @@ export function createI80386DXMemoryBoard({
                     if (core === isaDMA?.core || core === cascade?.port) resampleDMARequests = true;
                 } else if (peek) core.read(register);
                 else core.setState(preview.getState());
+                if (core === diskette) peripheralOutputsDirty = true;
             }
             if (timer) {
                 if (driveTimerOutput(pitOutput)) circuit.settle();
@@ -1605,17 +1627,20 @@ export function createI80386DXMemoryBoard({
             if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new RangeError('serial byte must be 0–255');
             if (waitForRoom && !uart.canReceiveByte) return false;
             uart.rxPush(byte);
+            peripheralOutputsDirty = true;
             return true;
         },
         drainSerial() { return serialOutput.splice(0); },
         replaceFloppy(image, {writable = false} = {}) {
             if (fault || !diskette?.mediaIdle) return false;
             diskette.replaceImage(image, writable);
+            peripheralOutputsDirty = true;
             return true;
         },
         ejectFloppy() {
             if (fault || !diskette?.mediaIdle || !diskette.geometry) return false;
             diskette.eject(0);
+            peripheralOutputsDirty = true;
             return true;
         },
         exportFloppyImage() { return diskette?.exportImage() ?? null; },
@@ -1632,19 +1657,23 @@ export function createI80386DXMemoryBoard({
             return true;
         },
         stageDMA8237(dataOrLength, {channel = 2} = {}) {
-            return !fault && Boolean(streams.get(channel)?.model.stage(dataOrLength));
+            if (fault || !streams.get(channel)?.model.stage(dataOrLength)) return false;
+            peripheralOutputsDirty = true;
+            return true;
         },
         setDMA8237Request(channel, asserted) {
             if (typeof asserted !== 'boolean') throw new TypeError('DMA request level must be boolean');
             const stream = streams.get(channel);
-            if (!stream || fault) return false;
-            return stream.model.setRequest(asserted);
+            if (!stream || fault || !stream.model.setRequest(asserted)) return false;
+            peripheralOutputsDirty = true;
+            return true;
         },
         setDMA8237EOP(controller, asserted) {
             if (typeof asserted !== 'boolean') throw new TypeError('DMA EOP level must be boolean');
             const input = eopInputs.get(controller);
             if (!input || fault) return false;
             input.asserted = asserted;
+            peripheralOutputsDirty = true;
             return true;
         },
         dma8237Output(channel = 2) {

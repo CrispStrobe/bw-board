@@ -127,3 +127,19 @@ test('compiled DMA resamples a held physical request after master clear', () => 
     assert.equal(board.runPhases(600).isa8237.transferred, payload.length);
     assert.equal(memory(board, 0x503), payload[0]);
 });
+
+test('compiled DMA wakes from quiet polling after a peripheral stages its first request', () => {
+    const board = createI80386DXMemoryBoard({
+        enabled: true, cpuPackage: 'pga132', netBackend: 'compiled', atDMA: true,
+        rom: createI80386DX8237ROM({cascade: true})
+    });
+    board.stepPhase({reset: true});
+    board.runPhases(240);
+    const before = board.snapshot();
+    assert.equal(before.isa8237.transferred, 0);
+    assert.equal(before.atDMA.hold, 0);
+
+    assert.equal(board.stageDMA8237(payload), true);
+    assert.equal(board.runPhases(500).isa8237.transferred, payload.length);
+    assert.equal(memory(board, 0x503), payload[0]);
+});

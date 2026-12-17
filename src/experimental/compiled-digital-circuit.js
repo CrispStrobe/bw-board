@@ -41,6 +41,7 @@ export class CompiledDigitalCircuit {
     #netPending;
     #evaluators; #netEvaluators; #scheduled; #watchers;
     #sharedWatchers=new Map(); #watchRevision=0;
+    #wordEvaluators=new Map();
     #driveLayouts; #layouts=new Map();
     constructor(options = {}) {
         const compileEvaluators=options.compileEvaluators??false;
@@ -115,8 +116,10 @@ export class CompiledDigitalCircuit {
                 }
             })):()=>part.evaluate(read);
             if(typeof evaluate!=='function')throw new TypeError('compiled evaluator must return a function');
-            return {id,part,roots:new Set(part.pins.map(pin=>this.#lookup(id,pin).net)),evaluate,
-                outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0};
+            const entry={id,part,roots:new Set(part.pins.map(pin=>this.#lookup(id,pin).net)),evaluate,
+                outputDrivers,outputLimit:outputDrivers?2**outputDrivers.length:0,lastWord:null,boundWriter:false};
+            if(outputDrivers)this.#wordEvaluators.set(id,entry);
+            return entry;
         });
         this.#netEvaluators=this.#roots.map(()=>[]);
         this.#watchers=new Array(this.#roots.length);
@@ -150,7 +153,12 @@ export class CompiledDigitalCircuit {
         }
     }
     #drive(part,bindings,values) {
-        if(this.#driveLayouts)return this.#driveLayout(part,bindings,values);
+        const wordEvaluator=this.#wordEvaluators.get(part);
+        if(this.#driveLayouts) {
+            this.#driveLayout(part,bindings,values);
+            if(wordEvaluator)wordEvaluator.lastWord=null;
+            return;
+        }
         const updates=[];
         for(const pin of Object.keys(values)) {
             const info=bindings?.get(pin.toLowerCase()),value=values[pin];
@@ -158,6 +166,7 @@ export class CompiledDigitalCircuit {
             const code=encode(value);if(code<0)throw new Error(`invalid logic level ${value}`);
             updates.push(info.driver,code);
         }
+        if(wordEvaluator)wordEvaluator.lastWord=null;
         for(let i=0;i<updates.length;i+=2)this.#apply(updates[i],updates[i+1]);
     }
     #driveLayout(part,bindings,values) {
@@ -273,7 +282,8 @@ export class CompiledDigitalCircuit {
             // validate and apply directly without staging a second batch.
             if(this.#pendingEvaluators.length===1) {
                 const index=this.#pendingEvaluators[0];
-                const {evaluate,outputDrivers,outputLimit}=this.#evaluators[index];
+                const entry=this.#evaluators[index];
+                const {evaluate,outputDrivers,outputLimit}=entry;
                 if(outputDrivers) {
                     this.#pendingEvaluators.length=0;
                     this.#scheduled[index]=0;
@@ -281,12 +291,23 @@ export class CompiledDigitalCircuit {
                     if(!Number.isInteger(word)||word<0||word>=outputLimit)
                         throw new RangeError('invalid compiled output word');
                     let changed=false;
-                    for(let i=0;i<outputDrivers.length;i++) {
-                        const driver=outputDrivers[i],value=(word>>>i)&1;
-                        if(this.#drivers[driver]===value)continue;
-                        this.#apply(driver,value);
-                        changed=true;
+                    if(entry.lastWord!==null&&!entry.boundWriter) {
+                        // Each bit owns a distinct driver. Reapply just the
+                        // bits that changed since the last evaluation.
+                        for(let mask=word^entry.lastWord;mask;mask&=mask-1) {
+                            const i=31-Math.clz32(mask&-mask);
+                            this.#apply(outputDrivers[i],(word>>>i)&1);
+                            changed=true;
+                        }
+                    } else {
+                        for(let i=0;i<outputDrivers.length;i++) {
+                            const driver=outputDrivers[i],value=(word>>>i)&1;
+                            if(this.#drivers[driver]===value)continue;
+                            this.#apply(driver,value);
+                            changed=true;
+                        }
                     }
+                    entry.lastWord=word;
                     if(changed)continue;
                     this.#publish();
                     return delta;
@@ -303,6 +324,7 @@ export class CompiledDigitalCircuit {
                 const entry=this.#evaluators[i];
                 const {id,part,outputDrivers,outputLimit}=entry,values=entry.evaluate();
                 if(outputDrivers) {
+                    entry.lastWord=null;
                     staged.push({outputDrivers,outputLimit,word:values});
                     continue;
                 }
@@ -420,6 +442,7 @@ export class CompiledDigitalCircuit {
                 return word;
             };
         };
+        const wordEvaluator=this.#wordEvaluators.get(part);
         const bound=Object.freeze({read:pin=>decode[this.#publishedLevels[lookup(pin).net]],
             require:pin=>this.#require(lookup(pin)),drive:values=>this.#drive(part,bindings,values),
             levelReader:pin=>{
@@ -430,6 +453,7 @@ export class CompiledDigitalCircuit {
                 const info=lookup(pin);
                 if(info.driver===undefined)throw new Error(`not an output ${info.key}`);
                 const driver=info.driver;
+                if(wordEvaluator)wordEvaluator.boundWriter=true;
                 return value=>{
                     const code=encode(value);
                     if(code<0)throw new Error(`invalid logic level ${value}`);
@@ -446,6 +470,7 @@ export class CompiledDigitalCircuit {
                     const info=lookup(pin);if(info.driver===undefined)throw new Error(`not an output ${info.key}`);return info.driver;
                 });
                 const max=2**pins.length-1;
+                if(wordEvaluator)wordEvaluator.boundWriter=true;
                 return (value,zMask=0,xMask=0,changedMask=max)=>{
                     if(!Number.isInteger(value)||value<0||value>max||
                         !Number.isInteger(zMask)||zMask<0||zMask>max||

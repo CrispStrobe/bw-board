@@ -724,3 +724,28 @@ test('compiled words keep lane order, the high bit and the first unresolved pin'
     assert.throws(readWord, /FLOATING: source\.d3/);
     assert.throws(readTail, /UNKNOWN: source\.d31/);
 });
+
+for (const driveLayouts of [false, true]) test(`compiled word output recovers after an external driver write (layouts=${driveLayouts})`, () => {
+    const net = new CompiledDigitalCircuit({
+        enabled: true, compileEvaluators: true, driveLayouts,
+        parts: [
+            {id: 'source', pins: ['p'], outputs: ['p']},
+            {id: 'decode', pins: ['p', 'q'], outputs: ['q'],
+                evaluate: () => ({q: 1}), compileEvaluateWord: () => () => 1}
+        ],
+        wires: [wire('source', 'decode')]
+    });
+    net.drive('source', {p: 0});
+    net.settle();
+    assert.equal(net.require('decode', 'q'), 1);
+
+    net.drive('decode', {q: 0});
+    assert.equal(net.drives.get('decode.q'), 0);
+    net.settle();
+    assert.equal(net.require('decode', 'q'), 1);
+
+    net.bind('decode').vectorDriver(['q'])(0);
+    assert.equal(net.drives.get('decode.q'), 0);
+    net.settle();
+    assert.equal(net.require('decode', 'q'), 1);
+});

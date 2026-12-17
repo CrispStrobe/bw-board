@@ -1025,6 +1025,16 @@ wired phases and returned identical board reports and output. In
 two paired 750,000-phase starts, median host CPU time fell from 1.92
 to 1.82 seconds.
 
+The board now refreshes COM1, floppy IRQ, DMA request and EOP outputs
+after the events that can change them. The compiled solver also
+retains a word evaluator's previous output so it can drive just the
+changed bits. In three pairs from the saved original prompt, median
+`DIR /B` execution fell from 6.01 to 5.75 seconds elapsed.
+`COPY FDCONFIG.SYS NUL` fell from 6.65 to 6.01 seconds over three
+pairs. Output, final board reports and physical phase counts agreed
+in every pair. Two pairs at reset also matched through 750,000 phases,
+with median host CPU time falling from 2.03 to 1.98 seconds.
+
 Direct board callers can use `serialIn(byte, {waitForRoom: true})` to
 retry a full receive buffer. Calling `serialIn(byte)` models immediate
 arrival, including UART overrun.
