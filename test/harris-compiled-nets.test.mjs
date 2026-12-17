@@ -465,6 +465,61 @@ test('a stable memory group skips polling and wakes for writes, overrides and po
     assert.throws(() => drive({vcc: 'Z'}), /FLOATING: ram\.vcc/);
 });
 
+test('an idle peer skips address polling during a read but still sees select and power changes', () => {
+    const makeBank = (id, contents) => new DigitalBusMemoryAdapter({
+        enabled: true, id, kind: '62256', model: getDevice('62256'),
+        contents: Uint8Array.from(contents), writeJournal: true
+    });
+    const first = makeBank('first', [0x11, 0x11]);
+    const second = makeBank('second', [0x22, 0x33]);
+    const common = first.part().pins;
+    const sourcePins = [...common, 'second_select', 'second_power'];
+    const net = new CompiledDigitalCircuit({
+        enabled: true,
+        parts: [first.part(), second.part(), {id: 'source', pins: sourcePins, outputs: sourcePins}],
+        wires: [first, second].flatMap(bank => common.map(pin => ({
+            from: 'source',
+            fromTerminal: bank === second && pin === 'csb' ? 'second_select' :
+                bank === second && pin === 'vcc' ? 'second_power' : pin,
+            to: bank.id,
+            toTerminal: pin
+        })))
+    });
+    let secondBusPolls = 0;
+    const originalBinding = second.scheduledBinding.bind(second);
+    second.scheduledBinding = binding => originalBinding({...binding, watch(pins) {
+        const changed = binding.watch(pins);
+        if (!pins.includes('a0')) return changed;
+        return () => {
+            secondBusPolls++;
+            return changed();
+        };
+    }});
+
+    const settle = createScheduledBusMemorySettlement(net, [first, second]);
+    const read = net.bind('first').vectorReader(first.part().outputs);
+    const drive = values => {
+        net.drive('source', values);
+        settle();
+    };
+    drive(Object.fromEntries(sourcePins.map(pin => [
+        pin, first.part().outputs.includes(pin) ? 'Z' : Number(
+            ['vcc', 'second_power', 'second_select', 'web'].includes(pin))
+    ])));
+    assert.equal(read(), 0x11);
+    const initialPolls = secondBusPolls;
+    drive({a0: 1});
+    assert.equal(read(), 0x11);
+    assert.equal(secondBusPolls, initialPolls);
+
+    drive({csb: 1, second_select: 0});
+    assert.equal(read(), 0x33);
+    assert.ok(secondBusPolls > initialPolls);
+    drive({csb: 0, second_select: 1});
+    assert.equal(read(), 0x11);
+    assert.throws(() => drive({second_power: 'Z'}), /FLOATING: second\.vcc/);
+});
+
 test('reverse evaluator scheduling preserves part order, deduplicates and recovers after a throw',()=>{
     for(const Circuit of [DigitalCircuit,CompiledDigitalCircuit]) {
         const calls=[];let fail=false;

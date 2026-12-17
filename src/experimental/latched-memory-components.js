@@ -147,9 +147,13 @@ export class DigitalBusMemoryAdapter {
         });
         let again=true;
         return {...binding,readControl,readControlWord,readAddress,readData,driveData,needsUpdate:()=>{
-            const controlChange=controls(),busChange=bus();
-            return this.model.eventDrivenUpdate!==this.model.update || again ||
-                controlChange || (this.state._cycle!=='idle' && busChange);
+            const controlChange=controls();
+            if(this.model.eventDrivenUpdate!==this.model.update || again || controlChange) {
+                // Consume prior bus changes before previewing a waking bank.
+                bus();
+                return true;
+            }
+            return this.state._cycle!=='idle' && bus();
         },didUpdate:changed=>{again=changed;}};
     }
     preview(read, binding) {

@@ -1578,6 +1578,16 @@ fell from 41.04 to 38.60 seconds. Both versions matched the same state
 and output checks with 784,893 retired instructions and 58,880 floppy
 DMA bytes.
 
+Idle banks skip polling address and data changes while their controls
+remain steady. Select, power, and write-edge handling still uses the
+settled pins. In a separate set of three interleaved FreeDOS startup
+pairs of 1,048,576 phases each, this reduced host CPU time by 0.5–5.8%.
+An 8,388,608-phase pair in the same session took 25.12 seconds elapsed
+on the baseline and 24.09 seconds with the change. Host CPU time fell
+from 25.32 to 24.34 seconds. The pair matched CPU and device snapshots
+every 16,384 phases, with identical memory and write counts, floppy
+contents, and COM1 output at the end.
+
 A profile of the original FreeDOS floppy between phases 21,000,192
 and 25,000,000 covered roughly 350,000 retired instructions after
 language selection. No further floppy DMA completed in that interval.
