@@ -287,7 +287,7 @@ export class AT8042A20 {
         return true;
     }
     injectMouse({dx=0,dy=0,buttons=this.mouse?.buttons??0}={}, {reportBusy=false}={}) {
-        if(!this.mouse||(this.commandByte&0x20))return false;
+        if(!this.mouse||this.mouse.wrapping||(this.commandByte&0x20))return false;
         if(this.mouse.remote){
             this.mouse.sampleRemote(dx,dy,buttons);
             return true;

@@ -403,6 +403,35 @@ test('guest remote-mode polling reads accumulated host pointer input through the
     assert.deepEqual([...await pc.readMemory(0x500, 8)], [0xfa, 0x0a, 8, 3, 0xfa, 0x0a, 0, 0]);
 });
 
+test('guest PS/2 wrap diagnostics echo aux bytes and resume streaming through the Worker', async t => {
+    const bios = new Uint8Array(0x10000);
+    bios.set([0xea, 0, 1, 0, 0xf0], 0xfff0);
+    const command = byte => [0xb0, 0xd4, 0xe6, 0x64, 0xb0, byte, 0xe6, 0x60, 0xe4, 0x60, 0xaa];
+    const enter = [0xfa, 0xfc, 0xbf, 0, 5, ...command(0xf4), ...command(0xee)];
+    const wrap = [0xe4, 0x64, 0xaa, ...command(0x39), ...command(0xe9), ...command(0xec)];
+    bios.set([...enter, ...wrap, 0xe4, 0x60, 0xaa, 0xe4, 0x60, 0xaa, 0xe4, 0x60, 0xaa, 0xf4], 0x100);
+    const config = {...PCAT80386_EXPERIMENTAL,
+        a20: {...PCAT80386_EXPERIMENTAL.a20, mouse: true, inputBusyCycles: 0}};
+    const pc = await createI80386Worker({config, media: {bios}}, {worker: createNodeI80386Worker()});
+    t.after(pc.close);
+    const beforeEcho = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + enter.length});
+    const afterEcho = await pc.setBreakpoint({kind: 'code', addr: 0xf0100 + enter.length + wrap.length});
+    await pc.resume();
+    assert.equal((await pc.advance(100000)).haltReason.bp, beforeEcho);
+    await pc.clearBreakpoint(beforeEcho);
+    assert.equal(await pc.mouseIn({dx: 5, dy: 2, buttons: 1}), false);
+    await pc.resume();
+    assert.equal((await pc.advance(100000)).haltReason.bp, afterEcho);
+    await pc.clearBreakpoint(afterEcho);
+    assert.equal(await pc.mouseIn({dx: 2, dy: 3, buttons: 1}), true);
+    await pc.resume();
+    await pc.advance(100000);
+    const [enable, entered, status, echoed, statusEcho, exited, ...packet] = await pc.readMemory(0x500, 9);
+    assert.deepEqual([enable, entered, echoed, statusEcho, exited], [0xfa, 0xfa, 0x39, 0xe9, 0xfa]);
+    assert.equal(status & 1, 0);
+    assert.deepEqual(packet, [0x29, 2, 0xfd]);
+});
+
 test('aborting worker ownership cancels initialization and an in-flight slice', async () => {
     const start = new AbortController();
     const initializing = createI80386Worker({}, {worker: createNodeI80386Worker(), signal: start.signal});

@@ -1,3 +1,13 @@
+## PS/2 Wrap Mode diagnostics — DONE, 2026-12-17
+
+Owner: Codex. Base: `2d7a49c`.
+Scope: echo guest diagnostic bytes through the 8042 aux port, hold the
+prior mode across checkpoints and refused queue writes, and restore it
+when the guest exits Wrap Mode.
+Verification: 79 focused checks, 13 installed package checks, and the
+installed Worker guest ROM probe passed. Both controller and Worker
+regressions failed on the previous build. Hosted CI was skipped.
+
 ## PS/2 stream motion scaling — DONE, 2026-12-17
 
 Owner: Codex. Base: `dfd11e5`.

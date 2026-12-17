@@ -145,6 +145,47 @@ test('a refused remote reply and checkpoint restore preserve motion until a poll
     mouse: {...checkpoint.mouse, motionX: 256}}), /mouse state is invalid/);
 });
 
+test('PS/2 wrap mode echoes through the aux port and restores the previous mode', () => {
+  const controller = new AT8042A20({mouse: true, queueLimit: 4});
+  send(controller, 0xf0);
+  drain(controller);
+  controller.injectMouse({dx: 4});
+  send(controller, 0xee);
+  assert.deepEqual(drain(controller), [0xfa]);
+  assert.equal(controller.injectMouse({dx: 9, buttons: 1}), false);
+  assert.deepEqual(drain(controller), []);
+  const checkpoint = controller.getState();
+  const restored = new AT8042A20({mouse: true, queueLimit: 4});
+  restored.setState(checkpoint);
+  for (const byte of [0x00, 0xe9, 0xeb, 0xee, 0xf3, 0xf4, 0xfe]) {
+    send(restored, byte);
+    assert.equal(restored.readStatus() & 0x20, 0x20);
+    assert.deepEqual(drain(restored), [byte]);
+  }
+
+  for (const key of [0x1e, 0x30, 0x2e, 0x20]) restored.injectSet1(key);
+  assert.throws(() => send(restored, 0xec), /aux output queue full/);
+  assert.deepEqual(drain(restored), [0x1e, 0x30, 0x2e, 0x20]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xeb]);
+  send(restored, 0xec);
+  assert.deepEqual(drain(restored), [0xfa]);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x08, 0, 0]);
+  assert.equal(restored.injectMouse({dx: 3}), true);
+  send(restored, 0xeb);
+  assert.deepEqual(drain(restored), [0xfa, 0x08, 3, 0]);
+
+  send(restored, 0xee);
+  drain(restored);
+  send(restored, 0xff);
+  assert.deepEqual(drain(restored), [0xfa, 0xaa, 0x00]);
+  send(restored, 0xe9);
+  assert.deepEqual(drain(restored), [0xfa, 0, 2, 100]);
+  assert.throws(() => restored.setState({...checkpoint,
+    mouse: {...checkpoint.mouse, pending: 0xf3}}), /mouse state is invalid/);
+});
+
 test('opt-in 386 machine routes mouse packets through the slave PIC and retains legacy default',()=>{
   const defaultMachine=new Machine(PCAT80386_EXPERIMENTAL_4M_HDD_FREEDOS_VGA);
   assert.equal(defaultMachine.canTakeMouse(),false);
