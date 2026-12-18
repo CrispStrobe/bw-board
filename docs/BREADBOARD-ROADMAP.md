@@ -353,7 +353,12 @@ complete.
   `test/lab21-bcd-calculator.test.mjs` wires four 74HC283 adders with 74HC32/74HC08
   correction and invalid-input logic, proving 09+01→10, 99+01→100 with hundreds carry,
   decimal correction flags, independent arithmetic vectors and invalid BCD detection.
-  RPN, floating-point, mechanical and unconventional computer tasks remain open.
+  RPN calculator stage implemented for LAB-22: `src/rpn-calculator.js` adds
+  `RpnCalculator` with before/after trace entries for every operation and non-mutating
+  refusals for underflow, division by zero, overflow and invalid values;
+  `test/lab22-rpn-calculator.test.mjs` evaluates `7 5 - 3 *` to 6, records every stack
+  transition, and verifies refused operations leave the stack unchanged and recoverable.
+  Floating-point, mechanical and unconventional computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
