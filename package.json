@@ -15,6 +15,8 @@
     "./debug-session": "./src/debug-session.js",
     "./validate": "./src/validate.js",
     "./preflight": "./src/preflight.js",
+    "./spice-parser": "./src/spice-parser.js",
+    "./spice-sim": "./src/spice-sim.js",
     "./rcontrol": "./src/rcontrol.js",
     "./builder": "./src/builder.js",
     "./serial-debug": "./src/serial-debug.js",
