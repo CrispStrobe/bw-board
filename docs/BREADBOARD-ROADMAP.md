@@ -309,7 +309,11 @@ complete.
   and stack computers.
   **Done when** each has a carry, rounding or stack reference appropriate to its
   architecture, a trace of its physical state changes and a broken contact, clock or carry
-  control.
+  control. BCD calculator first stage implemented for LAB-21:
+  `test/lab21-bcd-calculator.test.mjs` wires four 74HC283 adders with 74HC32/74HC08
+  correction and invalid-input logic, proving 09+01→10, 99+01→100 with hundreds carry,
+  decimal correction flags, independent arithmetic vectors and invalid BCD detection.
+  RPN, floating-point, mechanical and unconventional computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
