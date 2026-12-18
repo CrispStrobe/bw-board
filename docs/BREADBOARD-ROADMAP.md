@@ -320,7 +320,12 @@ complete.
   READ/WRITE SECTORS staging, sector-bound errors and removable-card failure handling;
   `test/lab19-compactflash.test.mjs` saves/reloads a sector through the ports, checks
   bounds/unsupported commands and proves missing card/mid-write removal preserves the
-  saved image. The floppy adapter remains open.
+  saved image. Floppy adapter stage implemented for LAB-20:
+  `test/lab20-floppy-controller.test.mjs` drives the uPD765 register window to seek/read a
+  known sector, write a scratch copy and verify it after remount, and checks write
+  protection, missing/ejected media and invalid-track seek/read errors with recovery.
+  All four named storage adapters now have executable engine stages; cross-repo UI/link
+  integration remains open.
 
 - [ ] **ENG-34 · P2–P4 · Audio and DSP.** After ENG-04, test wavetable synthesis, drum
   timing, sampling and vocoding, then FIR, echo and pitch effects.
