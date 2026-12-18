@@ -292,7 +292,13 @@ complete.
   `FskReceiver`/`demodulateFsk`; `test/lab14-fsk-modem.test.mjs` traces alternating
   1200/2200 Hz symbol tones, recovers the pattern with zero errors, confirms an in-band
   150 Hz receiver offset still decodes, and shows a 400 Hz out-of-band offset reports
-  measurable symbol errors rather than aliasing. Packet bridge remains open.
+  measurable symbol errors rather than aliasing. Packet-radio stage implemented for LAB-16:
+  `src/packet-radio.js` adds `PacketRadioChannel`/`PacketRadioEndpoint` with addressed
+  frames, CRC-16/CCITT integrity, bounded data/ACK retries and duplicate suppression, plus
+  `test/lab16-packet-radio.test.mjs` proving two endpoints exchange addressed packets while
+  a third ignores them, a dropped frame retries within `maxRetries`, and corrupted frames
+  fail CRC without delivering payloads. All five named link primitives now have executable
+  engine stages; cross-machine/UI integration remains open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
