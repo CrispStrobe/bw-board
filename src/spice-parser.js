@@ -1034,21 +1034,32 @@ function parseElementLine(tokens, line, params) {
     }
 
     case 'M': {
-      if (tokens.length < 6) {
-        throw new SpiceParseError(`MOSFET "${rawName}" requires drain, gate, source, bulk, and model name`, {
+      // Support both 4-terminal SPICE MOSFET (`M1 d g s b model [k=v ...]`)
+      // and 3-terminal power VDMOS (`M1 d g s model [k=v ...]`, where bulk = source).
+      let kvStart = tokens.length;
+      for (let i = 1; i < tokens.length; i++) {
+        if (tokens[i].includes('=')) {
+          kvStart = i;
+          break;
+        }
+      }
+      const head = tokens.slice(1, kvStart);
+      if (head.length < 4) {
+        throw new SpiceParseError(`MOSFET "${rawName}" requires drain, gate, source, [bulk], and model name`, {
           line, elementIds: [rawName],
         });
       }
-      const nd = normalizeNodeName(tokens[1]);
-      const ng = normalizeNodeName(tokens[2]);
-      const ns = normalizeNodeName(tokens[3]);
-      const nb = normalizeNodeName(tokens[4]);
-      const model = tokens[5];
-      const { kv } = parseKeyValueTokens(tokens.slice(6));
+      const nd = normalizeNodeName(head[0]);
+      const ng = normalizeNodeName(head[1]);
+      const ns = normalizeNodeName(head[2]);
+      const isThreeTerminal = head.length === 4;
+      const nb = isThreeTerminal ? ns : normalizeNodeName(head[3]);
+      const model = isThreeTerminal ? head[3] : head[4];
+      const { kv } = parseKeyValueTokens(tokens.slice(isThreeTerminal ? 5 : 6));
       return {
         kind: 'M',
         name: rawName,
-        nodes: [nd, ng, ns, nb],
+        nodes: isThreeTerminal ? [nd, ng, ns] : [nd, ng, ns, nb],
         model,
         rawParams: kv,
         line,
@@ -1420,10 +1431,11 @@ function parseBlock(lines, startIdx = 0, isSubckt = false) {
           typeTok = typeTok.slice(0, parenIdx);
           restTokens = [glued, ...restTokens];
         }
-        const { kv } = parseKeyValueTokens(restTokens);
+        const { kv, positional } = parseKeyValueTokens(restTokens);
         models.set(name.toLowerCase(), {
           name,
           type: typeTok.toUpperCase(),
+          flags: positional.map((p) => p.toLowerCase()),
           rawParams: kv,
           params: {},
           line,
@@ -1552,9 +1564,18 @@ function evaluateModels(modelMap, resolvedParams) {
       const v = tryEvalExpr(pv, resolvedParams);
       evalParams[pk] = v !== null ? v : pv;
     }
+    const flags = m.flags ?? [];
+    if (m.type === 'VDMOS') {
+      if (flags.includes('pchan') || evalParams.pchan === true || String(evalParams.channel ?? '').toLowerCase() === 'pchan') {
+        evalParams.channel = 'pchan';
+      } else if (!evalParams.channel) {
+        evalParams.channel = 'nchan';
+      }
+    }
     out.set(key, {
       name: m.name,
       type: m.type,
+      flags,
       params: evalParams,
       line: m.line,
     });

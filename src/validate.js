@@ -41,6 +41,7 @@ const KNOWN_TERMINALS = {
   zener: ['anode', 'cathode'],
   nmos: ['gate', 'drain', 'source', 'bulk'],
   pmos: ['gate', 'drain', 'source', 'bulk'],
+  vdmos: ['gate', 'drain', 'source'],
   opamp: ['inp', 'inn', 'out'],
   vsource: ['pos', 'neg'],
   isource: ['pos', 'neg'],

@@ -1751,7 +1751,181 @@ function prepareMnaTopology(parts, nets, powerOff, testNodeB) {
   return { nets, groundNetId, mergedGndIds, partMap, nodeIndex, nodeCount, explicitGround };
 }
 
+/**
+ * Normalize transient integration method selector (`'trapezoidal' | 'trap'` → `'trap'`,
+ * `'euler' | 'be'` → `'be'`, defaulting to `'be'` for backward compatibility with stiff
+ * digital/MCU circuits).
+ *
+ * @param {string | undefined | null} method
+ * @returns {'trap' | 'be'}
+ */
+export function normalizeIntegrationMethod(method) {
+  if (typeof method === 'string') {
+    const m = method.trim().toLowerCase();
+    if (m === 'trap' || m === 'trapezoidal') return 'trap';
+    if (m === 'euler' || m === 'be' || m === 'backward-euler' || m === 'backward_euler') return 'be';
+  }
+  return 'be';
+}
+
+/**
+ * Expand optional first-class passive parasitics on capacitors (`esr`, `esl`, `rleak`)
+ * and inductors (`dcr`, `rcore`, `cp`) into explicit internal MNA nodes and elements.
+ *
+ * Equivalent networks:
+ *   - Capacitor (a--b): a --[C]-- (nC) --[ESR]-- (nESL) --[ESL]-- b, with [Rleak] across a--b.
+ *   - Inductor  (a--b): a --[L]-- (nDCR) --[DCR]-- b, with [Rcore] and [Cp] across a--b.
+ *
+ * Idempotent: stripped parasitic keys are removed from the expanded core part, so
+ * repeated calls return `{ parts, nets, expanded: false }` with zero allocations.
+ *
+ * @param {import('./types.js').Part[]} parts
+ * @param {import('./types.js').Net[]} nets
+ * @returns {{ parts: import('./types.js').Part[], nets: import('./types.js').Net[], expanded: boolean }}
+ */
+export function expandPassiveParasitics(parts, nets) {
+  let hasAny = false;
+  for (const p of parts) {
+    const P = p.params;
+    if (!P) continue;
+    if (p.kind === 'capacitor'
+        && ((Number(P.esr) > 0) || (Number(P.esl) > 0) || (Number(P.rleak) > 0))) {
+      hasAny = true;
+      break;
+    }
+    if (p.kind === 'inductor'
+        && ((Number(P.dcr) > 0) || (Number(P.rcore) > 0) || (Number(P.cp) > 0))) {
+      hasAny = true;
+      break;
+    }
+  }
+  if (!hasAny) return { parts, nets, expanded: false };
+
+  const outParts = [];
+  const outNets = nets.map((n) => ({ ...n, terminals: n.terminals.map((t) => ({ ...t })) }));
+  const netById = new Map(outNets.map((n) => [n.id, n]));
+  const ensureNet = (id) => {
+    let net = netById.get(id);
+    if (!net) {
+      net = { id, terminals: [] };
+      outNets.push(net);
+      netById.set(id, net);
+    }
+    return net;
+  };
+  const findNetObj = (partId, terminal) =>
+    outNets.find((n) => n.terminals.some((t) => t.part === partId && t.terminal === terminal));
+  const moveTerminal = (fromNet, partId, terminal, toNetId) => {
+    const idx = fromNet.terminals.findIndex((t) => t.part === partId && t.terminal === terminal);
+    if (idx >= 0) fromNet.terminals.splice(idx, 1);
+    ensureNet(toNetId).terminals.push({ part: partId, terminal });
+  };
+
+  for (const p of parts) {
+    const P = p.params ?? {};
+    if (p.kind === 'capacitor') {
+      const esr = Number(P.esr) > 0 ? Number(P.esr) : 0;
+      const esl = Number(P.esl) > 0 ? Number(P.esl) : 0;
+      const rleak = Number(P.rleak) > 0 ? Number(P.rleak) : 0;
+      if (!esr && !esl && !rleak) {
+        outParts.push(p);
+        continue;
+      }
+      const netA = findNetObj(p.id, 'a');
+      const netB = findNetObj(p.id, 'b');
+      if (!netA || !netB) {
+        outParts.push(p);
+        continue;
+      }
+      const coreParams = { ...P };
+      delete coreParams.esr;
+      delete coreParams.esl;
+      delete coreParams.rleak;
+      outParts.push({ ...p, params: coreParams });
+
+      if (esr > 0 || esl > 0) {
+        const nC = `__par_${p.id}_c`;
+        moveTerminal(netB, p.id, 'b', nC);
+        let curNetId = nC;
+        if (esr > 0) {
+          const esrId = `__par_${p.id}_esr`;
+          const nextNetId = esl > 0 ? `__par_${p.id}_esl` : netB.id;
+          outParts.push({ id: esrId, kind: 'resistor', params: { ohms: esr }, terminals: ['a', 'b'] });
+          ensureNet(curNetId).terminals.push({ part: esrId, terminal: 'a' });
+          ensureNet(nextNetId).terminals.push({ part: esrId, terminal: 'b' });
+          curNetId = nextNetId;
+        }
+        if (esl > 0) {
+          const eslId = `__par_${p.id}_esl`;
+          outParts.push({ id: eslId, kind: 'inductor', params: { henrys: esl }, terminals: ['a', 'b'] });
+          ensureNet(curNetId).terminals.push({ part: eslId, terminal: 'a' });
+          netB.terminals.push({ part: eslId, terminal: 'b' });
+        }
+      }
+      if (rleak > 0) {
+        const rleakId = `__par_${p.id}_rleak`;
+        outParts.push({ id: rleakId, kind: 'resistor', params: { ohms: rleak }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: rleakId, terminal: 'a' });
+        netB.terminals.push({ part: rleakId, terminal: 'b' });
+      }
+      continue;
+    }
+
+    if (p.kind === 'inductor') {
+      const dcr = Number(P.dcr) > 0 ? Number(P.dcr) : 0;
+      const rcore = Number(P.rcore) > 0 ? Number(P.rcore) : 0;
+      const cp = Number(P.cp) > 0 ? Number(P.cp) : 0;
+      if (!dcr && !rcore && !cp) {
+        outParts.push(p);
+        continue;
+      }
+      const netA = findNetObj(p.id, 'a');
+      const netB = findNetObj(p.id, 'b');
+      if (!netA || !netB) {
+        outParts.push(p);
+        continue;
+      }
+      const coreParams = { ...P };
+      delete coreParams.dcr;
+      delete coreParams.rcore;
+      delete coreParams.cp;
+      outParts.push({ ...p, params: coreParams });
+
+      if (dcr > 0) {
+        const nDcr = `__par_${p.id}_dcr`;
+        const dcrId = `__par_${p.id}_dcr`;
+        moveTerminal(netB, p.id, 'b', nDcr);
+        outParts.push({ id: dcrId, kind: 'resistor', params: { ohms: dcr }, terminals: ['a', 'b'] });
+        ensureNet(nDcr).terminals.push({ part: dcrId, terminal: 'a' });
+        netB.terminals.push({ part: dcrId, terminal: 'b' });
+      }
+      if (rcore > 0) {
+        const rcoreId = `__par_${p.id}_rcore`;
+        outParts.push({ id: rcoreId, kind: 'resistor', params: { ohms: rcore }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: rcoreId, terminal: 'a' });
+        netB.terminals.push({ part: rcoreId, terminal: 'b' });
+      }
+      if (cp > 0) {
+        const cpId = `__par_${p.id}_cp`;
+        outParts.push({ id: cpId, kind: 'capacitor', params: { farads: cp }, terminals: ['a', 'b'] });
+        netA.terminals.push({ part: cpId, terminal: 'a' });
+        netB.terminals.push({ part: cpId, terminal: 'b' });
+      }
+      continue;
+    }
+
+    outParts.push(p);
+  }
+
+  return { parts: outParts, nets: outNets, expanded: true };
+}
+
 export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
+  const parExp = expandPassiveParasitics(parts, nets);
+  if (parExp.expanded) {
+    parts = parExp.parts;
+    nets = parExp.nets;
+  }
   const powerOff = opts.powerOff ?? false;
   const testNodeA = opts.testNodeA;
   const testNodeB = opts.testNodeB;
@@ -1769,7 +1943,17 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   benchTemperatureC = opts.temperatureC ?? 25;
   tempVfShiftV = (benchTemperatureC - 25) * JUNCTION_TEMPCO_V_PER_K;
   partTemperatures = opts.partTemperatures && opts.partTemperatures.size ? opts.partTemperatures : null;
-  const transient = opts.transient ?? null;
+  const rawTransient = opts.transient ?? null;
+  const transient = rawTransient
+    ? {
+        ...rawTransient,
+        method: normalizeIntegrationMethod(
+          rawTransient.integrationMethod ?? rawTransient.method ?? opts.integrationMethod,
+        ),
+        capVoltages: rawTransient.capVoltages ?? new Map(),
+        inductorCurrents: rawTransient.inductorCurrents ?? new Map(),
+      }
+    : null;
   const reuseTopology = opts.reuseBoardTopology === true && !powerOff && !testNodeA && !testNodeB;
   const cached = reuseTopology ? LIVE_MNA_TOPOLOGY.get(nets) : undefined;
   const cachedTopology = cached?.parts === parts ? cached.topology : undefined;
@@ -1886,6 +2070,37 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     if (em.rc > 0) {
       const key = `\u0000intrinsic-collector:${part.id}`;
       bjtCollectorIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+  }
+
+  // VDMOS power MOSFET intrinsic nodes when series rd, rs, or rg > 0.
+  /** @type {Map<string, number>} */
+  const vdmosDrainIndex = new Map();
+  /** @type {Map<string, number>} */
+  const vdmosSourceIndex = new Map();
+  /** @type {Map<string, number>} */
+  const vdmosGateIndex = new Map();
+  for (const part of parts) {
+    if (part.kind !== 'vdmos') continue;
+    const vp = vdmosParams(part);
+    if (reuseTopology && preparedTopology.explicitGround
+        && (vp.rd > 0 || vp.rs > 0 || vp.rg > 0) && nodeIndex === preparedTopology.nodeIndex) {
+      nodeIndex = new Map(nodeIndex);
+    }
+    if (vp.rd > 0) {
+      const key = `\u0000vdmos-drain:${part.id}`;
+      vdmosDrainIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+    if (vp.rs > 0) {
+      const key = `\u0000vdmos-source:${part.id}`;
+      vdmosSourceIndex.set(part.id, nodeCount);
+      nodeIndex.set(key, nodeCount++);
+    }
+    if (vp.rg > 0) {
+      const key = `\u0000vdmos-gate:${part.id}`;
+      vdmosGateIndex.set(part.id, nodeCount);
       nodeIndex.set(key, nodeCount++);
     }
   }
@@ -2097,7 +2312,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       && (!findNet(nets, part.id, 'anode') || !findNet(nets, part.id, 'cathode'))) continue;
     if (part.kind === 'led' || part.kind === 'diode' || part.kind === 'npn'
         || part.kind === 'pnp' || part.kind === 'zener'
-        || part.kind === 'nmos' || part.kind === 'pmos') {
+        || part.kind === 'nmos' || part.kind === 'pmos' || part.kind === 'vdmos') {
       diodeVoltages.set(part.id, 0); // initial guess
       if ((part.kind === 'npn' || part.kind === 'pnp') && ebersMollParams(part)) {
         bjtVbc.set(part.id, 0);
@@ -2109,6 +2324,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           mosVsb.set(part.id, 0);
           mosVdb.set(part.id, 0);
         }
+      }
+      if (part.kind === 'vdmos') {
+        mosVds.set(part.id, 0);
       }
     }
     // Region memory (`opts.opampRegionsGuess`, the previous solution's map):
@@ -2253,6 +2471,10 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         if (mosVdb.has(part.id)) mosVdb.set(part.id, s * (wv(part.id, 'drain') - wv(part.id, 'bulk')));
         const region = warm.mosRegions?.get(part.id);
         if (typeof region === 'string') mosRegions.set(part.id, region);
+      } else if (k === 'vdmos') {
+        const vp = vdmosParams(part);
+        diodeVoltages.set(part.id, vp.sign * (wv(part.id, 'gate') - wv(part.id, 'source')));
+        if (mosVds.has(part.id)) mosVds.set(part.id, vp.sign * (wv(part.id, 'drain') - wv(part.id, 'source')));
       } else {
         diodeVoltages.set(part.id, wv(part.id, 'anode') - wv(part.id, 'cathode'));
       }
@@ -2788,6 +3010,11 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           stampParasitics(A, b, part, nets, nodeIndex, transient ?? parasiticHold, parasiticsOf.get(part.id));
           break;
 
+        case 'vdmos':
+          stampVDMOS(A, b, part, nets, nodeIndex, diodeVoltages, mosVds,
+            vdmosDrainIndex, vdmosSourceIndex, vdmosGateIndex, transient);
+          break;
+
         case 'opamp':
           stampOpamp(A, b, part, nets, nodeIndex, groundNetId, vsIndex, opampRegions, vcc, srcScale);
           break;
@@ -3094,6 +3321,15 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         const vG = idxG !== undefined ? solution[idxG] : 0;
         const vS = idxS !== undefined ? solution[idxS] : 0;
         vNew = part.kind === 'nmos' ? (vG - vS) : (vS - vG);
+      } else if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        const netG = findNet(nets, part.id, 'gate');
+        const netS = findNet(nets, part.id, 'source');
+        const idxG = vdmosGateIndex.get(part.id) ?? (netG ? nodeIndex.get(netG) : undefined);
+        const idxS = vdmosSourceIndex.get(part.id) ?? (netS ? nodeIndex.get(netS) : undefined);
+        const vG = idxG !== undefined ? solution[idxG] : 0;
+        const vS = idxS !== undefined ? solution[idxS] : 0;
+        vNew = vp.sign * (vG - vS);
       } else {
         // LED, diode, zener: anode - cathode
         const anodeNet = findNet(nets, part.id, 'anode');
@@ -3144,17 +3380,40 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
 
       if (mosVds.has(part.id)) {
-        const netD3 = findNet(nets, part.id, 'drain');
-        const netS3 = findNet(nets, part.id, 'source');
-        const iD3 = netD3 ? nodeIndex.get(netD3) : undefined;
-        const iS3 = netS3 ? nodeIndex.get(netS3) : undefined;
-        const vD3 = iD3 !== undefined ? solution[iD3] : 0;
-        const vS3 = iS3 !== undefined ? solution[iS3] : 0;
-        const vNew3 = part.kind === 'nmos' ? (vD3 - vS3) : (vS3 - vD3);
-        const vOld3 = mosVds.get(part.id) ?? 0;
-        maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
-        mosVds.set(part.id,
-          vOld3 + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, vNew3 - vOld3)));
+        if (part.kind === 'vdmos') {
+          const vp = vdmosParams(part);
+          const netD3 = findNet(nets, part.id, 'drain');
+          const netS3 = findNet(nets, part.id, 'source');
+          const iD3 = vdmosDrainIndex.get(part.id) ?? (netD3 ? nodeIndex.get(netD3) : undefined);
+          const iS3 = vdmosSourceIndex.get(part.id) ?? (netS3 ? nodeIndex.get(netS3) : undefined);
+          const vD3 = iD3 !== undefined ? solution[iD3] : 0;
+          const vS3 = iS3 !== undefined ? solution[iS3] : 0;
+          const vNew3 = vp.sign * (vD3 - vS3);
+          const vOld3 = mosVds.get(part.id) ?? 0;
+          maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
+          // In reverse drain-source polarity (vNew3 < 0), the intrinsic body diode is
+          // forward-biased (-vNew3 > 0): apply logarithmic pnjlim to prevent exp() overflow.
+          if (vNew3 < 0 || vOld3 < 0) {
+            const nVt = vp.n * JUNCTION_THERMAL_VOLTAGE;
+            const vcrit = junctionVcrit(vp.is, nVt);
+            const vBodyLim = pnjlim(-vNew3, -vOld3, nVt, vcrit);
+            mosVds.set(part.id, -vBodyLim);
+          } else {
+            mosVds.set(part.id, vNew3);
+          }
+        } else {
+          const netD3 = findNet(nets, part.id, 'drain');
+          const netS3 = findNet(nets, part.id, 'source');
+          const iD3 = netD3 ? nodeIndex.get(netD3) : undefined;
+          const iS3 = netS3 ? nodeIndex.get(netS3) : undefined;
+          const vD3 = iD3 !== undefined ? solution[iD3] : 0;
+          const vS3 = iS3 !== undefined ? solution[iS3] : 0;
+          const vNew3 = part.kind === 'nmos' ? (vD3 - vS3) : (vS3 - vD3);
+          const vOld3 = mosVds.get(part.id) ?? 0;
+          maxDelta = Math.max(maxDelta, Math.abs(vNew3 - vOld3));
+          mosVds.set(part.id,
+            vOld3 + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, vNew3 - vOld3)));
+        }
       }
 
       // SECOND JUNCTION, EBERS-MOLL ONLY. Vbc (npn) / Vcb (pnp) is an
@@ -3260,6 +3519,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         const vth = Math.abs(/** @type {number} */ (
           part.params.vth ?? (part.kind === 'nmos' ? 2.0 : -2.0)));
         vLimited = fetlim(vNew, vOld, vth);
+      } else if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        vLimited = fetlim(vNew, vOld, Math.abs(vp.vthMag));
       } else if (part.kind === 'zener') {
         vLimited = vOld + Math.max(-NR_MAX_STEP, Math.min(NR_MAX_STEP, rawDelta));
       } else {
@@ -4359,6 +4621,50 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
     }
 
+    if (part.kind === 'vdmos') {
+      const vp = vdmosParams(part);
+      const netG = findNet(nets, part.id, 'gate');
+      const netD = findNet(nets, part.id, 'drain');
+      const netS = findNet(nets, part.id, 'source');
+      const vExtG = netG ? (nodeVoltages.get(netG) ?? 0) : 0;
+      const vExtD = netD ? (nodeVoltages.get(netD) ?? 0) : 0;
+      const vExtS = netS ? (nodeVoltages.get(netS) ?? 0) : 0;
+      const vG = vdmosGateIndex.has(part.id) ? solution[vdmosGateIndex.get(part.id)] : vExtG;
+      const vD = vdmosDrainIndex.has(part.id) ? solution[vdmosDrainIndex.get(part.id)] : vExtD;
+      const vS = vdmosSourceIndex.has(part.id) ? solution[vdmosSourceIndex.get(part.id)] : vExtS;
+      const vgs = vG - vS;
+      const vds = vD - vS;
+      const ch = vdmosChannelEval(vgs, vds, vp);
+      const vBody = vp.isPchan ? vds : -vds;
+      const bd = vdmosBodyDiodeEval(vBody, vp);
+      // Total intrinsic current flowing D' -> S'
+      let iDIn = ch.id - vp.sign * bd.iBody;
+      let iGIn = 0;
+      let iSIn = -iDIn;
+      if (transient) {
+        const h = Math.max(transient.dtSec, 1e-15);
+        const trap = transient.method === 'trap';
+        const capI = (key, C, vNow) => {
+          if (!(C > 0)) return 0;
+          const g = (trap ? 2 : 1) * C / h;
+          const vPrev = transient.capVoltages?.get(key) ?? 0;
+          const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+          return g * (vNow - vPrev) - (trap ? iPrev : 0);
+        };
+        const iCgs = capI(`${part.id}:cgs`, vp.cgs, vG - vS);
+        const cgdVal = vdmosCgd(vG - vD, vp);
+        const iCgd = capI(`${part.id}:cgd`, cgdVal, vG - vD);
+        const iCds = capI(`${part.id}:cds`, vp.cds, vD - vS);
+        iGIn += iCgs + iCgd;
+        iDIn += iCds - iCgd;
+        iSIn -= iCgs + iCds;
+      }
+      // Out-of-part positive convention: negative of current entering each terminal
+      currents.set('drain', -iDIn);
+      currents.set('source', -iSIn);
+      currents.set('gate', -iGIn);
+    }
+
     if (part.kind === 'isource') {
       const amps = dcSources ? sourceDcValue(part, 0.001) : sourceCurrent(part, tSeconds);
       currents.set('pos', amps);
@@ -4679,6 +4985,30 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         capVoltagesNext.set(bjtHistoryKey(part.id, 'bc'), vbc);
         capCurrentsNext.set(bjtHistoryKey(part.id, 'be'), dyn.ibe);
         capCurrentsNext.set(bjtHistoryKey(part.id, 'bc'), dyn.ibc);
+      }
+      if (part.kind === 'vdmos') {
+        const vp = vdmosParams(part);
+        if (vp.cgs > 0 || vp.cgd > 0 || vp.cgdmax > 0 || vp.cds > 0) {
+          const netG = findNet(nets, part.id, 'gate');
+          const netD = findNet(nets, part.id, 'drain');
+          const netS = findNet(nets, part.id, 'source');
+          const vG = vdmosGateIndex.has(part.id) ? solution[vdmosGateIndex.get(part.id)] : (netG ? (nodeVoltages.get(netG) ?? 0) : 0);
+          const vD = vdmosDrainIndex.has(part.id) ? solution[vdmosDrainIndex.get(part.id)] : (netD ? (nodeVoltages.get(netD) ?? 0) : 0);
+          const vS = vdmosSourceIndex.has(part.id) ? solution[vdmosSourceIndex.get(part.id)] : (netS ? (nodeVoltages.get(netS) ?? 0) : 0);
+          const h = Math.max(transient.dtSec, 1e-15);
+          const trap = transient.method === 'trap';
+          const recordCap = (key, C, vNow) => {
+            if (!(C > 0)) return;
+            const g = (trap ? 2 : 1) * C / h;
+            const vPrev = transient.capVoltages?.get(key) ?? 0;
+            const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+            capVoltagesNext.set(key, vNow);
+            capCurrentsNext.set(key, g * (vNow - vPrev) - (trap ? iPrev : 0));
+          };
+          recordCap(`${part.id}:cgs`, vp.cgs, vG - vS);
+          recordCap(`${part.id}:cgd`, vdmosCgd(vG - vD, vp), vG - vD);
+          recordCap(`${part.id}:cds`, vp.cds, vD - vS);
+        }
       }
       if (part.kind === 'capacitor') {
         const netA = findNet(nets, part.id, 'a');
@@ -6569,6 +6899,213 @@ function stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, regi
       A.add(idxD, idxS, -gds);
       A.add(idxS, idxD, -gds);
     }
+  }
+}
+
+// ─── VDMOS power MOSFET model (ngspice-compatible nchan/pchan) ─────────────
+
+/**
+ * Parse and normalize ngspice-compatible VDMOS power MOSFET parameters.
+ * Supports `nchan` (default) and `pchan`, series `rd`/`rs`/`rg`, intrinsic
+ * anti-parallel body diode (`is`, `n`, `rb`), and `cgs`/`cgd`/`cds` (`cjo`).
+ *
+ * @param {import('./types.js').Part} part
+ */
+export function vdmosParams(part) {
+  const P = part.params ?? {};
+  const chRaw = String(P.channel ?? P.polarity ?? (P.pchan ? 'pchan' : 'nchan')).toLowerCase();
+  const isPchan = chRaw === 'pchan' || chRaw === 'p' || chRaw === 'pmos';
+  const sign = isPchan ? -1 : 1;
+  const vtoRaw = Number.isFinite(Number(P.vto)) ? Number(P.vto)
+    : Number.isFinite(Number(P.vth)) ? Number(P.vth)
+      : (isPchan ? -2.0 : 2.0);
+  const vthMag = isPchan ? Math.abs(vtoRaw) : vtoRaw;
+  const m = Number(P.m) > 0 ? Number(P.m) : 1;
+  const hasKp = P.kp !== undefined && Number.isFinite(Number(P.kp)) && Number(P.kp) > 0;
+  const kp = hasKp ? Number(P.kp) : 1.0;
+  const k = (!hasKp && P.k !== undefined && Number.isFinite(Number(P.k)) && Number(P.k) > 0)
+    ? Number(P.k) * m
+    : 0.5 * kp * m;
+  const lambda = Number(P.lambda) >= 0 ? Number(P.lambda) : 0;
+  const rd = Number(P.rd) > 0 ? Number(P.rd) / m : 0;
+  const rs = Number(P.rs) > 0 ? Number(P.rs) / m : 0;
+  const rg = Number(P.rg) > 0 ? Number(P.rg) / m : 0;
+  const is = Number(P.is) > 0 ? Number(P.is) * m : 1e-14 * m;
+  const n = Number(P.n) > 0 ? Number(P.n) : 1.0;
+  const rb = Number(P.rb) > 0 ? Number(P.rb) / m : 0;
+  const cgs = Number(P.cgs) > 0 ? Number(P.cgs) * m : 0;
+  const cgd = Number(P.cgd) > 0 ? Number(P.cgd) * m : 0;
+  const cgdmin = Number(P.cgdmin) > 0 ? Number(P.cgdmin) * m : 0;
+  const cgdmax = Number(P.cgdmax) > 0 ? Number(P.cgdmax) * m : 0;
+  const a = Number(P.a) > 0 ? Number(P.a) : 1.0;
+  const cds = Number(P.cds) > 0 ? Number(P.cds) * m
+    : (Number(P.cjo) > 0 ? Number(P.cjo) * m : 0);
+  return {
+    isPchan, sign, vto: vtoRaw, vthMag, kp, k, lambda, rd, rs, rg,
+    is, n, rb, cgs, cgd, cgdmin, cgdmax, a, cds, m,
+  };
+}
+
+/**
+ * Voltage-dependent gate-drain capacitance Cgd(Vgd) for VDMOS.
+ * Returns fixed `cgd` if provided, else smooth transition between `cgdmin` and `cgdmax`.
+ */
+export function vdmosCgd(vgd, p) {
+  if (p.cgd > 0) return p.cgd;
+  if (p.cgdmax > 0) {
+    const vgdEff = p.sign * vgd;
+    const cMin = Math.min(p.cgdmin, p.cgdmax);
+    const s = 0.5 + Math.atan(p.a * vgdEff) / Math.PI;
+    return cMin + (p.cgdmax - cMin) * s;
+  }
+  return 0;
+}
+
+/**
+ * Smooth Level-1 VDMOS channel evaluation (triode + saturation + third-quadrant).
+ * `vgs = V(G') - V(S')`, `vds = V(D') - V(S')`.
+ * Returns `{ id, gm, gds }` where `id` flows D' -> S'.
+ */
+export function vdmosChannelEval(vgs, vds, p) {
+  const vgsEff = p.sign * vgs;
+  const vdsEff = p.sign * vds;
+  if (vdsEff >= 0) {
+    const [vov, dVov] = smoothVov(vgsEff - p.vthMag, 0.01);
+    let id0, gm0, gds0;
+    if (vdsEff < vov) {
+      id0 = p.k * (2 * vov * vdsEff - vdsEff * vdsEff);
+      gm0 = 2 * p.k * vdsEff * dVov;
+      gds0 = 2 * p.k * (vov - vdsEff);
+    } else {
+      id0 = p.k * vov * vov;
+      gm0 = 2 * p.k * vov * dVov;
+      gds0 = 0;
+    }
+    const mod = 1 + p.lambda * vdsEff;
+    const idChan = id0 * mod;
+    const gm = gm0 * mod;
+    const gds = gds0 * mod + id0 * p.lambda + 1e-12;
+    return { id: p.sign * idChan, gm, gds };
+  }
+  // Third-quadrant conduction (reverse drain-source polarity with gate enhanced)
+  const vgsRev = vgsEff - vdsEff;
+  const vdsRev = -vdsEff;
+  const [vov, dVov] = smoothVov(vgsRev - p.vthMag, 0.01);
+  let id0, gm0, gds0;
+  if (vdsRev < vov) {
+    id0 = p.k * (2 * vov * vdsRev - vdsRev * vdsRev);
+    gm0 = 2 * p.k * vdsRev * dVov;
+    gds0 = 2 * p.k * (vov - vdsRev);
+  } else {
+    id0 = p.k * vov * vov;
+    gm0 = 2 * p.k * vov * dVov;
+    gds0 = 0;
+  }
+  const mod = 1 + p.lambda * vdsRev;
+  const idRev = id0 * mod;
+  const gmRev = gm0 * mod;
+  const gdsRev = gds0 * mod + id0 * p.lambda + 1e-12;
+  return { id: -p.sign * idRev, gm: -gmRev, gds: gmRev + gdsRev };
+}
+
+/**
+ * Intrinsic anti-parallel body diode of a VDMOS power MOSFET.
+ * `vBody = V(S') - V(D')` for nchan, `V(D') - V(S')` for pchan.
+ */
+export function vdmosBodyDiodeEval(vBody, p) {
+  const sp = shockleyParams({ is: p.is, n: p.n, rs: p.rb }, 0.7);
+  const vJ = sp.rs > 0
+    ? shockleyJunctionFromTotal(vBody, Math.min(vBody, 0.7), sp)
+    : vBody;
+  const { i, gj } = shockleyEval(vJ, sp);
+  const gBody = sp.rs > 0 ? gj / (1 + gj * sp.rs) : gj;
+  return { iBody: i, gBody: Math.max(gBody, 1e-12) };
+}
+
+/**
+ * Stamp a VDMOS power MOSFET (series rd/rs/rg, intrinsic channel, anti-parallel
+ * body diode, and optional transient cgs/cgd/cds capacitances).
+ */
+function stampVDMOS(A, b, part, nets, nodeIndex, diodeVoltages, mosVds,
+  vdmosDrainIndex, vdmosSourceIndex, vdmosGateIndex, transient) {
+  const vp = vdmosParams(part);
+  const netG = findNet(nets, part.id, 'gate');
+  const netD = findNet(nets, part.id, 'drain');
+  const netS = findNet(nets, part.id, 'source');
+
+  const extG = netG ? nodeIndex.get(netG) : undefined;
+  const extD = netD ? nodeIndex.get(netD) : undefined;
+  const extS = netS ? nodeIndex.get(netS) : undefined;
+
+  const idxG = vdmosGateIndex.get(part.id) ?? extG;
+  const idxD = vdmosDrainIndex.get(part.id) ?? extD;
+  const idxS = vdmosSourceIndex.get(part.id) ?? extS;
+
+  const stampIdxRes = (ia, ib, r) => {
+    if (!(r > 0)) return;
+    const g = 1 / r;
+    if (ia !== undefined) A.add(ia, ia, g);
+    if (ib !== undefined) A.add(ib, ib, g);
+    if (ia !== undefined && ib !== undefined) {
+      A.add(ia, ib, -g);
+      A.add(ib, ia, -g);
+    }
+  };
+  if (vp.rd > 0) stampIdxRes(extD, idxD, vp.rd);
+  if (vp.rs > 0) stampIdxRes(extS, idxS, vp.rs);
+  if (vp.rg > 0) stampIdxRes(extG, idxG, vp.rg);
+
+  const vgsEff = diodeVoltages.get(part.id) ?? 0;
+  const vdsEff = mosVds.get(part.id) ?? 0;
+  const vgs = vp.sign * vgsEff;
+  const vds = vp.sign * vdsEff;
+
+  const ch = vdmosChannelEval(vgs, vds, vp);
+  const vBody = -vdsEff; // V(S')-V(D') for nchan, V(D')-V(S') for pchan
+  const bd = vdmosBodyDiodeEval(vBody, vp);
+
+  // Total intrinsic D' -> S' current and Jacobian:
+  //   iTot = ch.id - sign * bd.iBody
+  //   d(iTot)/d(vgs) = ch.gm
+  //   d(iTot)/d(vds) = ch.gds + bd.gBody
+  const iTot = ch.id - vp.sign * bd.iBody;
+  const gm = ch.gm;
+  const gdsTot = ch.gds + bd.gBody;
+  const iEq = iTot - gm * vgs - gdsTot * vds;
+
+  if (idxD !== undefined) A.add(idxD, idxD, gdsTot);
+  if (idxS !== undefined) A.add(idxS, idxS, gdsTot);
+  if (idxD !== undefined && idxS !== undefined) {
+    A.add(idxD, idxS, -gdsTot);
+    A.add(idxS, idxD, -gdsTot);
+  }
+  if (idxD !== undefined && idxG !== undefined) A.add(idxD, idxG, gm);
+  if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gm);
+  if (idxS !== undefined && idxG !== undefined) A.add(idxS, idxG, -gm);
+  if (idxS !== undefined) A.add(idxS, idxS, gm);
+  if (idxD !== undefined) b[idxD] -= iEq;
+  if (idxS !== undefined) b[idxS] += iEq;
+
+  // Transient terminal capacitances (cgs, cgd, cds)
+  if (transient) {
+    const h = Math.max(transient.dtSec, 1e-15);
+    const trap = transient.method === 'trap';
+    const stampCapIdx = (ia, ib, key, C) => {
+      if (!(C > 0)) return;
+      const g = (trap ? 2 : 1) * C / h;
+      const vPrev = transient.capVoltages?.get(key) ?? 0;
+      const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+      const iHist = g * vPrev + iPrev;
+      if (ia !== undefined) { A.add(ia, ia, g); b[ia] += iHist; }
+      if (ib !== undefined) { A.add(ib, ib, g); b[ib] -= iHist; }
+      if (ia !== undefined && ib !== undefined) {
+        A.add(ia, ib, -g);
+        A.add(ib, ia, -g);
+      }
+    };
+    stampCapIdx(idxG, idxS, `${part.id}:cgs`, vp.cgs);
+    stampCapIdx(idxG, idxD, `${part.id}:cgd`, vdmosCgd(vgs - vds, vp));
+    stampCapIdx(idxD, idxS, `${part.id}:cds`, vp.cds);
   }
 }
 

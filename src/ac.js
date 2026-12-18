@@ -23,7 +23,8 @@ import {
   findNet, junctionOpts, pwlKneeCurrent, smoothVov, MOS_GDS_FLOOR, MOS_SMOOTH_DELTA,
   ebersMollChargeCompanion, ebersMollCompanion, ebersMollParams, mosGds, mosK, mosOverdrive, mosTriode, mosVth,
   shockleyParams, shockleyEval, shockleyJunctionFromTotal, kneeFromVf, JUNCTION_RD, junctionRd,
-  chooseGroundReference } from './mna.js';
+  chooseGroundReference, expandPassiveParasitics,
+  vdmosParams, vdmosChannelEval, vdmosBodyDiodeEval, vdmosCgd } from './mna.js';
 import { ComplexCooMatrix, ComplexSparseLU, toComplexCSC } from './sparse.js';
 import { getDevice } from './devices.js';
 import { ntcResistanceAt } from './thermal.js';
@@ -116,7 +117,7 @@ function invertSmall(M) {
  *   outOfLinear?: Array<{part: string, kind: string, region: string}>}>}
  */
 export function acSweep(args) {
-  const {
+  let {
     parts, nets, pinSources, controls, vcc, opVoltages, opBranchCurrents,
     deviceStates, opRegions, sourceId, freqs, probes,
     nodeRegularizationSiemens = 1e-12, analysisProfile = 'interactive-v1',
@@ -125,6 +126,11 @@ export function acSweep(args) {
     rf = null,
     dense = false,
   } = args;
+  const parExp = expandPassiveParasitics(parts, nets);
+  if (parExp.expanded) {
+    parts = parExp.parts;
+    nets = parExp.nets;
+  }
   if (!Number.isFinite(nodeRegularizationSiemens) || nodeRegularizationSiemens < 0) {
     throw new Error('acSweep: nodeRegularizationSiemens must be finite and >= 0');
   }
@@ -184,7 +190,19 @@ export function acSweep(args) {
   const exactNpn = new Map();
   const bjtBaseIndex = new Map();
   const bjtCollectorIndex = new Map();
+  const vdmosMap = new Map();
+  const vdmosDrainIndex = new Map();
+  const vdmosSourceIndex = new Map();
+  const vdmosGateIndex = new Map();
   for (const part of parts) {
+    if (part.kind === 'vdmos') {
+      const vp = vdmosParams(part);
+      vdmosMap.set(part.id, vp);
+      if (vp.rd > 0) vdmosDrainIndex.set(part.id, nodeCount++);
+      if (vp.rs > 0) vdmosSourceIndex.set(part.id, nodeCount++);
+      if (vp.rg > 0) vdmosGateIndex.set(part.id, nodeCount++);
+      continue;
+    }
     if (part.kind !== 'npn' || part.params?.model !== 'shockley') continue;
     const params = ebersMollParams(part);
     if (!params) continue;
@@ -596,6 +614,63 @@ export function acSweep(args) {
           if (iS !== undefined) addC(iS, iS, gmb, 0);
           break;
         }
+        case 'vdmos': {
+          const vp = vdmosMap.get(part.id) ?? vdmosParams(part);
+          const nG = netOf(part.id, 'gate');
+          const nD = netOf(part.id, 'drain');
+          const nS = netOf(part.id, 'source');
+          const iExtG = idxOf(nG);
+          const iExtD = idxOf(nD);
+          const iExtS = idxOf(nS);
+          const iG = vdmosGateIndex.get(part.id) ?? iExtG;
+          const iD = vdmosDrainIndex.get(part.id) ?? iExtD;
+          const iS = vdmosSourceIndex.get(part.id) ?? iExtS;
+          let vG = vOp(nG);
+          let vD = vOp(nD);
+          let vS = vOp(nS);
+          const br = opBranchCurrents?.get(part.id);
+          if (vp.rd > 0) {
+            const idIn = br?.get('drain') ?? 0;
+            vD -= idIn * vp.rd;
+            addGIndexes(iExtD, iD, 1 / vp.rd);
+          }
+          if (vp.rs > 0) {
+            const isIn = br?.get('source') ?? 0;
+            vS -= isIn * vp.rs;
+            addGIndexes(iExtS, iS, 1 / vp.rs);
+          }
+          if (vp.rg > 0) {
+            const igIn = br?.get('gate') ?? 0;
+            vG -= igIn * vp.rg;
+            addGIndexes(iExtG, iG, 1 / vp.rg);
+          }
+          const vgs = vG - vS;
+          const vds = vD - vS;
+          const ch = vdmosChannelEval(vgs, vds, vp);
+          const vBody = vp.isPchan ? vds : -vds;
+          const bd = vdmosBodyDiodeEval(vBody, vp);
+          const gdsTot = ch.gds + bd.gBody;
+          const gm = ch.gm;
+          addGIndexes(iD, iS, gdsTot);
+          if (iD !== undefined && iG !== undefined) addC(iD, iG, gm, 0);
+          if (iD !== undefined && iS !== undefined) addC(iD, iS, -gm, 0);
+          if (iS !== undefined && iG !== undefined) addC(iS, iG, -gm, 0);
+          if (iS !== undefined) addC(iS, iS, gm, 0);
+          const addCapIdx = (ia, ib, cap) => {
+            if (!(cap > 0)) return;
+            const susc = omega * cap;
+            if (ia !== undefined) addC(ia, ia, 0, susc);
+            if (ib !== undefined) addC(ib, ib, 0, susc);
+            if (ia !== undefined && ib !== undefined) {
+              addC(ia, ib, 0, -susc);
+              addC(ib, ia, 0, -susc);
+            }
+          };
+          addCapIdx(iG, iS, vp.cgs);
+          addCapIdx(iG, iD, vdmosCgd(vG - vD, vp));
+          addCapIdx(iD, iS, vp.cds);
+          break;
+        }
         case 'opamp': {
           if (!rowIndex.has(part.id)) break;
           const row = nodeCount + rowIndex.get(part.id);
@@ -899,7 +974,7 @@ export function acSweep(args) {
     }
     const { re: xRe, im: xIm } = lu.solve(b);
     const results = new Map();
-    const report = probes ?? [...nodeIndex.keys()];
+    const report = probes ?? [...nodeIndex.keys()].filter((id) => !id.startsWith('__par_'));
     for (const netId of report) {
       if (grounded.has(netId)) {
         results.set(netId, { mag: 0, phaseDeg: 0 });
