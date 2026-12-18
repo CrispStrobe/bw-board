@@ -358,7 +358,12 @@ complete.
   refusals for underflow, division by zero, overflow and invalid values;
   `test/lab22-rpn-calculator.test.mjs` evaluates `7 5 - 3 *` to 6, records every stack
   transition, and verifies refused operations leave the stack unchanged and recoverable.
-  Floating-point, mechanical and unconventional computer tasks remain open.
+  Floating-point calculator stage implemented for LAB-23: `src/floating-calculator.js`
+  publishes binary16 field layout with round-to-nearest ties-to-even, overflow to
+  Infinity and exact-zero cancellation; `test/lab23-floating-calculator.test.mjs` verifies
+  exponent alignment, tie-to-even in both directions, cancellation and overflow against
+  independently encoded half-precision bit patterns. Mechanical and unconventional
+  computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
