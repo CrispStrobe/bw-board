@@ -31,6 +31,7 @@ import { getDevice } from './devices.js';
 import { JUNCTION_TEMPCO_V_PER_K, ntcResistanceAt } from './thermal.js';
 import { CooMatrix, SparseLU, toCSC } from './sparse.js';
 import { spiceExpValue, spicePulseVoltage, spicePwlValue, spiceSineValue } from './source-waveforms.js';
+import { bsim3Params, bsim3Eval, isBsim3Part } from './mos-bsim3.js';
 
 class Matrix {
   /**
@@ -2248,6 +2249,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // dense semantics; reset() keeps the slot pattern across NR iterations.
   const A = new CooMatrix(dim);
   const b = new Float64Array(dim);
+  const useMosBatch = opts.useMosBatch !== false;
+  const mosBatch = useMosBatch ? buildMosBatch(parts, nets, nodeIndex, groundNetId, A) : null;
 
   // ─── Stamp elements ─────────────────────────────────────────────────────
 
@@ -3001,12 +3004,16 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           break;
 
         case 'nmos':
-          stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          if (!mosBatch) {
+            stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          }
           stampParasitics(A, b, part, nets, nodeIndex, transient ?? parasiticHold, parasiticsOf.get(part.id));
           break;
 
         case 'pmos':
-          stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          if (!mosBatch) {
+            stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosRegions.get(part.id), mosVds, mosVsb, mosVdb);
+          }
           stampParasitics(A, b, part, nets, nodeIndex, transient ?? parasiticHold, parasiticsOf.get(part.id));
           break;
 
@@ -3205,6 +3212,10 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       const idxB = nodeIndex.get(testNodeB);
       if (idxA !== undefined) b[idxA] += testCurrent;
       if (idxB !== undefined) b[idxB] -= testCurrent;
+    }
+
+    if (mosBatch) {
+      stampMosBatch(mosBatch, A, b, diodeVoltages, mosRegions, mosVds, mosVsb, mosVdb);
     }
 
     // GMIN, AND WHERE NGSPICE ACTUALLY PUTS IT.
@@ -3717,6 +3728,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     // to the convergence loop; choose its value from the exact boundary.
     for (const part of parts) {
       if (part.kind !== 'nmos' && part.kind !== 'pmos') continue;
+      if (isBsim3Part(part)) continue; // BSIM3v3 is C-infinity smooth across all regions
       const netD = findNet(nets, part.id, 'drain');
       const netS = findNet(nets, part.id, 'source');
       const idxD = netD ? nodeIndex.get(netD) : undefined;
@@ -4539,6 +4551,33 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       const rawVds = part.kind === 'nmos' ? vD - vS : vS - vD;
       const rawVsb = part.kind === 'nmos' ? vS - vB : vB - vS;
       const rawVdb = part.kind === 'nmos' ? vD - vB : vB - vD;
+      if (isBsim3Part(part)) {
+        const bp = bsim3Params(part);
+        const ev = bsim3Eval(vG - vS, vD - vS, vB - vS, bp);
+        // ev.ids is positive for NMOS drain->source and negative for PMOS drain->source
+        // Convention here: positive = out of part into net, so drain gets -ev.ids.
+        currents.set('drain', -ev.ids);
+        currents.set('source', ev.ids);
+        currents.set('gate', 0);
+        if (part.params?.bulkAtGround || part.params?.bulkOnSource || netB !== undefined) {
+          const stateS = part.kind === 'nmos' ? (vS - vB) : (vB - vS);
+          const stateD = part.kind === 'nmos' ? (vD - vB) : (vB - vD);
+          const nodeIsCathode = part.kind === 'nmos' ? 1 : -1;
+          const jS = mosBulkJunction(-stateS, part.params);
+          const jD = mosBulkJunction(-stateD, part.params);
+          const iS = (jS.iEq + jS.gEq * -stateS) * nodeIsCathode;
+          const iD = (jD.iEq + jD.gEq * -stateD) * nodeIsCathode;
+          currents.set('drain', (currents.get('drain') ?? 0) + iD);
+          if (part.params?.bulkOnSource && netB === undefined) {
+            currents.set('source', (currents.get('source') ?? 0) - iD);
+          } else {
+            currents.set('source', (currents.get('source') ?? 0) + iS);
+            currents.set('bulk', -(iS + iD));
+          }
+        }
+        branchCurrents.set(part.id, currents);
+        continue;
+      }
       const bias = mosChannelBias(part, rawVgs, rawVds, rawVsb, rawVdb);
       const vth = mosVth(
         { ...part.params, vth: part.params.vth ?? (part.kind === 'nmos' ? 2.0 : -2.0),
@@ -6710,7 +6749,69 @@ function mosChannelBias(part, vgs, vds, vsb = 0, vdb = 0) {
   };
 }
 
+/**
+ * Stamp a BSIM3v3 (`LEVEL=49`) NMOS or PMOS transistor into the MNA system
+ * using its smooth channel current and consistent small-signal derivatives
+ * (`gm`, `gds`, `gmb`).
+ */
+function stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb) {
+  const netG = findNet(nets, part.id, 'gate');
+  const netD = findNet(nets, part.id, 'drain');
+  const netS = findNet(nets, part.id, 'source');
+  const netB = findNet(nets, part.id, 'bulk');
+
+  const idxG = netG ? nodeIndex.get(netG) : undefined;
+  const authoredIdxD = netD ? nodeIndex.get(netD) : undefined;
+  const authoredIdxS = netS ? nodeIndex.get(netS) : undefined;
+  const idxB = netB ? nodeIndex.get(netB) : (part.params?.bulkOnSource ? authoredIdxS : undefined);
+
+  const bias = mosChannelBias(part, diodeVoltages.get(part.id) ?? 0,
+    mosVds?.get(part.id) ?? 0, mosVsb?.get(part.id) ?? 0, mosVdb?.get(part.id) ?? 0);
+  const idxD = bias.reverse ? authoredIdxS : authoredIdxD;
+  const idxS = bias.reverse ? authoredIdxD : authoredIdxS;
+
+  stampMosBulkDiodes(A, b, part, nets, nodeIndex, groundNetId,
+    authoredIdxS, authoredIdxD, mosVsb, mosVdb, mosVds);
+
+  const bp = part._bsim3Params ?? (part._bsim3Params = bsim3Params(part));
+  const ev = bsim3Eval(bias.vgs, bias.vds, -bias.vsb, bp, { normalized: true });
+  const gm = ev.gm;
+  const gds = ev.gds;
+  const gmb = ev.gmb;
+  const iEq = ev.ids - gm * bias.vgs - gds * bias.vds + gmb * bias.vsb;
+
+  if (idxD !== undefined) A.add(idxD, idxD, gds);
+  if (idxS !== undefined) A.add(idxS, idxS, gds);
+  if (idxD !== undefined && idxS !== undefined) {
+    A.add(idxD, idxS, -gds);
+    A.add(idxS, idxD, -gds);
+  }
+  if (idxD !== undefined && idxG !== undefined) A.add(idxD, idxG, gm);
+  if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gm);
+  if (idxS !== undefined && idxG !== undefined) A.add(idxS, idxG, -gm);
+  if (idxS !== undefined) A.add(idxS, idxS, gm);
+
+  if (gmb !== 0) {
+    if (idxD !== undefined && idxB !== undefined) A.add(idxD, idxB, gmb);
+    if (idxD !== undefined && idxS !== undefined) A.add(idxD, idxS, -gmb);
+    if (idxS !== undefined && idxB !== undefined) A.add(idxS, idxB, -gmb);
+    if (idxS !== undefined) A.add(idxS, idxS, gmb);
+  }
+
+  if (part.kind === 'nmos') {
+    if (idxD !== undefined) b[idxD] -= iEq;
+    if (idxS !== undefined) b[idxS] += iEq;
+  } else {
+    if (idxS !== undefined) b[idxS] -= iEq;
+    if (idxD !== undefined) b[idxD] += iEq;
+  }
+}
+
 function stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, region = 'saturation', mosVds, mosVsb, mosVdb) {
+  if (isBsim3Part(part)) {
+    stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb);
+    return;
+  }
   // ONE definition of the threshold, read by the stamp, the region FSM and the
   // extraction alike. Three readers of one number is how the vceSat split
   // happened; this one is a function call in all three places.
@@ -6824,6 +6925,10 @@ function stampNMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, regi
 
 /** P-channel MOSFET: mirror of NMOS with reversed gate sense. */
 function stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, region = 'saturation', mosVds, mosVsb, mosVdb) {
+  if (isBsim3Part(part)) {
+    stampBSIM3(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, mosVds, mosVsb, mosVdb);
+    return;
+  }
   // See stampNMOS. A p-channel's Vsb is V(bulk) - V(source); with the bulk at
   // ground and the source above it that is negative, i.e. a forward-biased
   // body junction, and `mosVth` clamps it to the no-shift case rather than
@@ -6898,6 +7003,635 @@ function stampPMOS(A, b, part, nets, nodeIndex, groundNetId, diodeVoltages, regi
     if (idxD !== undefined && idxS !== undefined) {
       A.add(idxD, idxS, -gds);
       A.add(idxS, idxD, -gds);
+    }
+  }
+}
+
+// ─── Structure-of-Arrays (SoA) Batch MOSFET Evaluation (`SPICE-BATCH-MOS`) ──
+
+/**
+ * Group Level-1 and BSIM3v3 MOSFETs into contiguous Structure-of-Arrays (SoA)
+ * typed-array buffers with pre-resolved `CooMatrix` slots so Newton–Raphson
+ * inner iterations evaluate and stamp all MOSFETs in tight monomorphic loops
+ * with zero per-device object allocations and zero `findNet`/`_slot` lookups.
+ *
+ * Returns `null` when the circuit contains no `nmos`/`pmos` parts.
+ *
+ * @param {import('./types.js').Part[]} parts
+ * @param {import('./types.js').Net[]} nets
+ * @param {Map<string, number>} nodeIndex
+ * @param {string|null|undefined} groundNetId
+ * @param {CooMatrix} A
+ */
+export function buildMosBatch(parts, nets, nodeIndex, groundNetId, A) {
+  const l1Parts = [];
+  const b3Parts = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.kind !== 'nmos' && p.kind !== 'pmos') continue;
+    if (isBsim3Part(p)) b3Parts.push(p);
+    else l1Parts.push(p);
+  }
+  const nL1 = l1Parts.length;
+  const nB3 = b3Parts.length;
+  if (nL1 === 0 && nB3 === 0) return null;
+
+  const slotOf = (r, c) => (r >= 0 && c >= 0 ? A._slot(r, c) : -1);
+  const idxGround = groundNetId !== undefined && groundNetId !== null
+    ? (nodeIndex.get(groundNetId) ?? -1) : -1;
+
+  // ── Level-1 SoA arrays ────────────────────────────────────────────────
+  const l1Ids = new Array(nL1);
+  const l1IsPmos = new Uint8Array(nL1);
+  const l1BulkMode = new Uint8Array(nL1); // 0=none, 1=explicitBulk, 2=bulkOnSource, 3=bulkAtGround
+  const l1BulkOnSource = new Uint8Array(nL1);
+  const l1BulkUnplaced = new Uint8Array(nL1);
+  const l1BodyActive = new Uint8Array(nL1);
+  const l1IdxG = new Int32Array(nL1);
+  const l1IdxD = new Int32Array(nL1);
+  const l1IdxS = new Int32Array(nL1);
+  const l1IdxB = new Int32Array(nL1);
+  const l1K = new Float64Array(nL1);
+  const l1Vth0 = new Float64Array(nL1);
+  const l1Gamma = new Float64Array(nL1);
+  const l1Phi = new Float64Array(nL1);
+  const l1SqrtPhi = new Float64Array(nL1);
+  const l1Lambda = new Float64Array(nL1);
+  const l1Ksub = new Float64Array(nL1);
+  const l1BulkIs = new Float64Array(nL1);
+  const l1SlotDD = new Int32Array(nL1);
+  const l1SlotSS = new Int32Array(nL1);
+  const l1SlotDS = new Int32Array(nL1);
+  const l1SlotSD = new Int32Array(nL1);
+  const l1SlotDG = new Int32Array(nL1);
+  const l1SlotSG = new Int32Array(nL1);
+  const l1SlotBB = new Int32Array(nL1);
+  const l1SlotDB = new Int32Array(nL1);
+  const l1SlotBD = new Int32Array(nL1);
+  const l1SlotSB = new Int32Array(nL1);
+  const l1SlotBS = new Int32Array(nL1);
+
+  for (let i = 0; i < nL1; i++) {
+    const part = l1Parts[i];
+    const P = part.params ?? {};
+    const isP = part.kind === 'pmos';
+    l1Ids[i] = part.id;
+    l1IsPmos[i] = isP ? 1 : 0;
+
+    const netG = findNet(nets, part.id, 'gate');
+    const netD = findNet(nets, part.id, 'drain');
+    const netS = findNet(nets, part.id, 'source');
+    const netB = findNet(nets, part.id, 'bulk');
+    const explicitBulk = netB !== undefined;
+
+    const iG = netG ? (nodeIndex.get(netG) ?? -1) : -1;
+    const iD = netD ? (nodeIndex.get(netD) ?? -1) : -1;
+    const iS = netS ? (nodeIndex.get(netS) ?? -1) : -1;
+    let iB = -1;
+    let bMode = 0;
+    if (!P.bulkUnplaced) {
+      if (explicitBulk) {
+        bMode = 1;
+        iB = netB ? (nodeIndex.get(netB) ?? -1) : -1;
+      } else if (P.bulkOnSource || !P.bulkAtGround) {
+        bMode = 2;
+        iB = iS;
+      } else if (P.bulkAtGround) {
+        bMode = 3;
+        iB = idxGround;
+      }
+    }
+
+    l1BulkMode[i] = bMode;
+    l1BulkOnSource[i] = P.bulkOnSource ? 1 : 0;
+    l1BulkUnplaced[i] = P.bulkUnplaced ? 1 : 0;
+    l1IdxG[i] = iG;
+    l1IdxD[i] = iD;
+    l1IdxS[i] = iS;
+    l1IdxB[i] = iB;
+
+    l1K[i] = /** @type {number} */ (mosK(P));
+    const vth0 = Number(P.vth ?? (isP ? -2.0 : 2.0));
+    l1Vth0[i] = vth0;
+    const gamma = Number(P.gamma ?? 0);
+    const phi = Number(P.phi ?? 0.6);
+    const bodyOn = Number.isFinite(gamma) && gamma !== 0
+      && (Boolean(P.bulkAtGround) || explicitBulk)
+      && Number.isFinite(phi) && phi > 0;
+    l1BodyActive[i] = bodyOn ? 1 : 0;
+    l1Gamma[i] = bodyOn ? gamma : 0;
+    l1Phi[i] = bodyOn ? phi : 0.6;
+    l1SqrtPhi[i] = bodyOn ? Math.sqrt(phi) : 0;
+
+    const rawLam = Number(P.lambda ?? 0);
+    l1Lambda[i] = Number.isFinite(rawLam) && rawLam > 0 ? rawLam : 0;
+    l1Ksub[i] = mosKsubthres(part);
+    l1BulkIs[i] = Number.isFinite(P.bulkIs) && P.bulkIs > 0 ? P.bulkIs : MOS_BULK_IS;
+
+    l1SlotDD[i] = slotOf(iD, iD);
+    l1SlotSS[i] = slotOf(iS, iS);
+    l1SlotDS[i] = slotOf(iD, iS);
+    l1SlotSD[i] = slotOf(iS, iD);
+    l1SlotDG[i] = slotOf(iD, iG);
+    l1SlotSG[i] = slotOf(iS, iG);
+    l1SlotBB[i] = slotOf(iB, iB);
+    l1SlotDB[i] = slotOf(iD, iB);
+    l1SlotBD[i] = slotOf(iB, iD);
+    l1SlotSB[i] = slotOf(iS, iB);
+    l1SlotBS[i] = slotOf(iB, iS);
+  }
+
+  // ── BSIM3v3 SoA arrays ────────────────────────────────────────────────
+  const b3Ids = new Array(nB3);
+  const b3Params = new Array(nB3);
+  const b3IsPmos = new Uint8Array(nB3);
+  const b3BulkMode = new Uint8Array(nB3);
+  const b3BulkOnSource = new Uint8Array(nB3);
+  const b3BulkUnplaced = new Uint8Array(nB3);
+  const b3IdxG = new Int32Array(nB3);
+  const b3IdxD = new Int32Array(nB3);
+  const b3IdxS = new Int32Array(nB3);
+  const b3IdxB = new Int32Array(nB3);
+  const b3BulkIs = new Float64Array(nB3);
+  const b3SlotDD = new Int32Array(nB3);
+  const b3SlotSS = new Int32Array(nB3);
+  const b3SlotDS = new Int32Array(nB3);
+  const b3SlotSD = new Int32Array(nB3);
+  const b3SlotDG = new Int32Array(nB3);
+  const b3SlotSG = new Int32Array(nB3);
+  const b3SlotBB = new Int32Array(nB3);
+  const b3SlotDB = new Int32Array(nB3);
+  const b3SlotBD = new Int32Array(nB3);
+  const b3SlotSB = new Int32Array(nB3);
+  const b3SlotBS = new Int32Array(nB3);
+
+  for (let i = 0; i < nB3; i++) {
+    const part = b3Parts[i];
+    const P = part.params ?? {};
+    b3Ids[i] = part.id;
+    b3Params[i] = part._bsim3Params ?? (part._bsim3Params = bsim3Params(part));
+    b3IsPmos[i] = part.kind === 'pmos' ? 1 : 0;
+
+    const netG = findNet(nets, part.id, 'gate');
+    const netD = findNet(nets, part.id, 'drain');
+    const netS = findNet(nets, part.id, 'source');
+    const netB = findNet(nets, part.id, 'bulk');
+    const explicitBulk = netB !== undefined;
+
+    const iG = netG ? (nodeIndex.get(netG) ?? -1) : -1;
+    const iD = netD ? (nodeIndex.get(netD) ?? -1) : -1;
+    const iS = netS ? (nodeIndex.get(netS) ?? -1) : -1;
+    let iB = -1;
+    let bMode = 0;
+    if (!P.bulkUnplaced) {
+      if (explicitBulk) {
+        bMode = 1;
+        iB = netB ? (nodeIndex.get(netB) ?? -1) : -1;
+      } else if (P.bulkOnSource || !P.bulkAtGround) {
+        bMode = 2;
+        iB = iS;
+      } else if (P.bulkAtGround) {
+        bMode = 3;
+        iB = idxGround;
+      }
+    }
+
+    b3BulkMode[i] = bMode;
+    b3BulkOnSource[i] = P.bulkOnSource ? 1 : 0;
+    b3BulkUnplaced[i] = P.bulkUnplaced ? 1 : 0;
+    b3IdxG[i] = iG;
+    b3IdxD[i] = iD;
+    b3IdxS[i] = iS;
+    b3IdxB[i] = iB;
+    b3BulkIs[i] = Number.isFinite(P.bulkIs) && P.bulkIs > 0 ? P.bulkIs : MOS_BULK_IS;
+
+    b3SlotDD[i] = slotOf(iD, iD);
+    b3SlotSS[i] = slotOf(iS, iS);
+    b3SlotDS[i] = slotOf(iD, iS);
+    b3SlotSD[i] = slotOf(iS, iD);
+    b3SlotDG[i] = slotOf(iD, iG);
+    b3SlotSG[i] = slotOf(iS, iG);
+    b3SlotBB[i] = slotOf(iB, iB);
+    b3SlotDB[i] = slotOf(iD, iB);
+    b3SlotBD[i] = slotOf(iB, iD);
+    b3SlotSB[i] = slotOf(iS, iB);
+    b3SlotBS[i] = slotOf(iB, iS);
+  }
+
+  return {
+    level1: {
+      count: nL1,
+      ids: l1Ids,
+      isPmos: l1IsPmos,
+      bulkMode: l1BulkMode,
+      bulkOnSource: l1BulkOnSource,
+      bulkUnplaced: l1BulkUnplaced,
+      bodyActive: l1BodyActive,
+      idxG: l1IdxG,
+      idxD: l1IdxD,
+      idxS: l1IdxS,
+      idxB: l1IdxB,
+      k: l1K,
+      vth0: l1Vth0,
+      gamma: l1Gamma,
+      phi: l1Phi,
+      sqrtPhi: l1SqrtPhi,
+      lambda: l1Lambda,
+      ksub: l1Ksub,
+      bulkIs: l1BulkIs,
+      slotDD: l1SlotDD,
+      slotSS: l1SlotSS,
+      slotDS: l1SlotDS,
+      slotSD: l1SlotSD,
+      slotDG: l1SlotDG,
+      slotSG: l1SlotSG,
+      slotBB: l1SlotBB,
+      slotDB: l1SlotDB,
+      slotBD: l1SlotBD,
+      slotSB: l1SlotSB,
+      slotBS: l1SlotBS,
+    },
+    bsim3: {
+      count: nB3,
+      ids: b3Ids,
+      params: b3Params,
+      isPmos: b3IsPmos,
+      bulkMode: b3BulkMode,
+      bulkOnSource: b3BulkOnSource,
+      bulkUnplaced: b3BulkUnplaced,
+      idxG: b3IdxG,
+      idxD: b3IdxD,
+      idxS: b3IdxS,
+      idxB: b3IdxB,
+      bulkIs: b3BulkIs,
+      slotDD: b3SlotDD,
+      slotSS: b3SlotSS,
+      slotDS: b3SlotDS,
+      slotSD: b3SlotSD,
+      slotDG: b3SlotDG,
+      slotSG: b3SlotSG,
+      slotBB: b3SlotBB,
+      slotDB: b3SlotDB,
+      slotBD: b3SlotBD,
+      slotSB: b3SlotSB,
+      slotBS: b3SlotBS,
+    },
+  };
+}
+
+/**
+ * Scalar Shockley bulk-diode evaluation without object allocation (writes into
+ * a reusable 2-element scratch `Float64Array`: `[gEq, iEq]`).
+ */
+const _bulkScratch = new Float64Array(2);
+const _bulkNVt = MOS_BULK_N * MOS_BULK_THERMAL_VOLTAGE;
+
+function evalBulkJunctionFast(vAcross, is) {
+  const vClamped = Math.min(vAcross, _bulkNVt * 80);
+  const expV = DMath.exp(vClamped / _bulkNVt);
+  const iVal = is * (expV - 1) + JUNCTION_GMIN * vClamped;
+  const gj = Math.min(is * expV / _bulkNVt + JUNCTION_GMIN, 1e6);
+  _bulkScratch[0] = gj;
+  _bulkScratch[1] = iVal - gj * vAcross;
+}
+
+/**
+ * Evaluate and stamp all batched Level-1 and BSIM3v3 MOSFETs directly into
+ * `A.v` slots and `b` in tight monomorphic loops (zero per-device object
+ * allocation inside the Newton–Raphson inner loop, bit-identical to scalar
+ * `stampNMOS` / `stampPMOS`).
+ *
+ * @param {ReturnType<typeof buildMosBatch>} batch
+ * @param {CooMatrix} A
+ * @param {Float64Array} b
+ * @param {Map<string, number>} diodeVoltages
+ * @param {Map<string, string>} mosRegions
+ * @param {Map<string, number>} mosVds
+ * @param {Map<string, number>} mosVsb
+ * @param {Map<string, number>} mosVdb
+ */
+export function stampMosBatch(batch, A, b, diodeVoltages, mosRegions, mosVds, mosVsb, mosVdb) {
+  if (!batch) return;
+  const Av = A.v;
+
+  // ── 1. Level-1 MOSFET tight monomorphic loop ──────────────────────────
+  const l1 = batch.level1;
+  const nL1 = l1.count;
+  if (nL1 > 0) {
+    const {
+      ids, isPmos, bulkMode, bulkOnSource, bulkUnplaced, bodyActive,
+      idxD, idxS, idxB, k: kArr, vth0: vth0Arr, gamma: gammaArr,
+      phi: phiArr, sqrtPhi: sqrtPhiArr, lambda: lamArr, ksub: ksubArr,
+      bulkIs: bIsArr,
+      slotDD, slotSS, slotDS, slotSD, slotDG, slotSG,
+      slotBB, slotDB, slotBD, slotSB, slotBS,
+    } = l1;
+
+    for (let i = 0; i < nL1; i++) {
+      const id = ids[i];
+      const isP = isPmos[i] === 1;
+      const rawVgs = diodeVoltages.get(id) ?? 0;
+      const rawVds = mosVds ? (mosVds.get(id) ?? 0) : 0;
+      const rawVsb = mosVsb ? (mosVsb.get(id) ?? 0) : 0;
+      const rawVdb = mosVdb ? (mosVdb.get(id) ?? 0) : 0;
+
+      const reverse = bulkUnplaced[i] === 0 && rawVds < 0;
+      const vgs = reverse ? rawVgs - rawVds : rawVgs;
+      const vds = reverse ? -rawVds : rawVds;
+      const vsb = bulkUnplaced[i] === 1
+        ? rawVsb
+        : (bulkOnSource[i] === 1 ? (reverse ? rawVds : 0) : (reverse ? rawVdb : rawVsb));
+
+      let vth = vth0Arr[i];
+      if (bodyActive[i] === 1) {
+        const vPos = vsb > 0 ? vsb : 0;
+        vth = vth + gammaArr[i] * (Math.sqrt(phiArr[i] + vPos) - sqrtPhiArr[i]);
+      }
+
+      const authD = idxD[i];
+      const authS = idxS[i];
+      const iB = idxB[i];
+      const bMode = bulkMode[i];
+
+      // Bulk diodes (exact same slot writes as stampMosBulkDiodes)
+      if (bMode === 1 || bMode === 3) {
+        if (mosVsb && mosVdb) {
+          const nodeIsCathode = isP ? -1 : 1;
+          const bIs = bIsArr[i];
+          if (authS >= 0) {
+            evalBulkJunctionFast(-rawVsb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotSS[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotSB[i]] += -gEq;
+              Av[slotBS[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authS] += nodeIsCathode * iEq;
+          }
+          if (authD >= 0) {
+            evalBulkJunctionFast(-rawVdb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotDD[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotDB[i]] += -gEq;
+              Av[slotBD[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authD] += nodeIsCathode * iEq;
+          }
+        }
+      } else if (bMode === 2) {
+        if (authD >= 0 && mosVds) {
+          evalBulkJunctionFast(-rawVds, bIsArr[i]);
+          const gEq = _bulkScratch[0];
+          const iEq = _bulkScratch[1];
+          const nodeIsCathode = isP ? -1 : 1;
+          Av[slotDD[i]] += gEq;
+          b[authD] += nodeIsCathode * iEq;
+          if (authS >= 0) {
+            Av[slotSS[i]] += gEq;
+            Av[slotDS[i]] += -gEq;
+            Av[slotSD[i]] += -gEq;
+            b[authS] -= nodeIsCathode * iEq;
+          }
+        }
+      }
+
+      // Effective drain/source slots (swap D/S when reverse === true)
+      const effD = reverse ? authS : authD;
+      const effS = reverse ? authD : authS;
+      const sDD = reverse ? slotSS[i] : slotDD[i];
+      const sSS = reverse ? slotDD[i] : slotSS[i];
+      const sDS = reverse ? slotSD[i] : slotDS[i];
+      const sSD = reverse ? slotDS[i] : slotSD[i];
+      const sDG = reverse ? slotSG[i] : slotDG[i];
+      const sSG = reverse ? slotDG[i] : slotSG[i];
+
+      const k = kArr[i];
+      const lam = lamArr[i];
+      const ksub = ksubArr[i];
+      const vovRaw = isP ? vgs - Math.abs(vth) : vgs - vth;
+
+      // Inline smoothVov (zero array allocation)
+      let vovS;
+      let dVovS;
+      if (ksub > 0) {
+        const u = vovRaw / ksub;
+        if (u > 30) {
+          vovS = vovRaw;
+          dVovS = 1;
+        } else if (u < -30) {
+          vovS = 0;
+          dVovS = 0;
+        } else {
+          const ex = Math.exp(u);
+          vovS = ksub * Math.log1p(ex);
+          dVovS = ex / (1 + ex);
+        }
+      } else if (vovRaw <= 0) {
+        vovS = 0;
+        dVovS = 0;
+      } else if (vovRaw >= MOS_SMOOTH_DELTA) {
+        vovS = vovRaw;
+        dVovS = 1;
+      } else {
+        const u = vovRaw / MOS_SMOOTH_DELTA;
+        vovS = MOS_SMOOTH_DELTA * u * u * (2 - u);
+        dVovS = u * (4 - 3 * u);
+      }
+
+      const inTriode = mosRegions.get(id) === 'triode';
+      if (inTriode) {
+        const vdsPos = vds > 0 ? vds : 0;
+        const vovPos = vovS > 0 ? vovS : 0;
+        const vdsEff = vdsPos < vovPos ? vdsPos : vovPos;
+        const mod = 1 + lam * vdsEff;
+        const base = 2 * vovS * vdsEff - vdsEff * vdsEff;
+        const idTri = k * base * mod;
+        const gds = k * (2 * (vovS - vdsEff) * mod + base * lam) + MOS_GDS_FLOOR;
+        const gm = 2 * k * vdsEff * dVovS * mod;
+        const iEq = idTri - gm * vgs - gds * vdsEff;
+
+        if (sDD >= 0) Av[sDD] += gds;
+        if (sSS >= 0) Av[sSS] += gds;
+        if (sDS >= 0) {
+          Av[sDS] += -gds;
+          Av[sSD] += -gds;
+        }
+        if (!isP) {
+          if (sDG >= 0) Av[sDG] += gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sSS >= 0) Av[sSS] += gm;
+          if (effD >= 0) b[effD] -= iEq;
+          if (effS >= 0) b[effS] += iEq;
+        } else {
+          if (sSS >= 0) Av[sSS] += gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sDG >= 0) Av[sDG] += gm;
+          if (effS >= 0) b[effS] -= iEq;
+          if (effD >= 0) b[effD] += iEq;
+        }
+      } else {
+        const gm = 2 * k * vovS * dVovS;
+        const id0 = k * vovS * vovS;
+        const iEq = id0 - gm * vgs;
+
+        if (!isP) {
+          if (sDG >= 0) Av[sDG] += gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sSS >= 0) Av[sSS] += gm;
+          if (effD >= 0) b[effD] -= iEq;
+          if (effS >= 0) b[effS] += iEq;
+        } else {
+          if (sSS >= 0) Av[sSS] += gm;
+          if (sSG >= 0) Av[sSG] += -gm;
+          if (sDS >= 0) Av[sDS] += -gm;
+          if (sDG >= 0) Av[sDG] += gm;
+          if (effS >= 0) b[effS] -= iEq;
+          if (effD >= 0) b[effD] += iEq;
+        }
+
+        const modelGds = lam > 0 ? lam * Math.abs(id0) : 0;
+        const gds = (modelGds + MOS_GDS_FLOOR) * dVovS * dVovS;
+        if (sDD >= 0) Av[sDD] += gds;
+        if (sSS >= 0) Av[sSS] += gds;
+        if (sDS >= 0) {
+          Av[sDS] += -gds;
+          Av[sSD] += -gds;
+        }
+      }
+    }
+  }
+
+  // ── 2. BSIM3v3 (`LEVEL=49`) tight monomorphic loop ────────────────────
+  const b3 = batch.bsim3;
+  const nB3 = b3.count;
+  if (nB3 > 0) {
+    const {
+      ids, params, isPmos, bulkMode, bulkOnSource, bulkUnplaced,
+      idxD, idxS, idxB, bulkIs: bIsArr,
+      slotDD, slotSS, slotDS, slotSD, slotDG, slotSG,
+      slotBB, slotDB, slotBD, slotSB, slotBS,
+    } = b3;
+
+    for (let i = 0; i < nB3; i++) {
+      const id = ids[i];
+      const isP = isPmos[i] === 1;
+      const rawVgs = diodeVoltages.get(id) ?? 0;
+      const rawVds = mosVds ? (mosVds.get(id) ?? 0) : 0;
+      const rawVsb = mosVsb ? (mosVsb.get(id) ?? 0) : 0;
+      const rawVdb = mosVdb ? (mosVdb.get(id) ?? 0) : 0;
+
+      const reverse = bulkUnplaced[i] === 0 && rawVds < 0;
+      const vgs = reverse ? rawVgs - rawVds : rawVgs;
+      const vds = reverse ? -rawVds : rawVds;
+      const vsb = bulkUnplaced[i] === 1
+        ? rawVsb
+        : (bulkOnSource[i] === 1 ? (reverse ? rawVds : 0) : (reverse ? rawVdb : rawVsb));
+
+      const authD = idxD[i];
+      const authS = idxS[i];
+      const iB = idxB[i];
+      const bMode = bulkMode[i];
+
+      if (bMode === 1 || bMode === 3) {
+        if (mosVsb && mosVdb) {
+          const nodeIsCathode = isP ? -1 : 1;
+          const bIs = bIsArr[i];
+          if (authS >= 0) {
+            evalBulkJunctionFast(-rawVsb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotSS[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotSB[i]] += -gEq;
+              Av[slotBS[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authS] += nodeIsCathode * iEq;
+          }
+          if (authD >= 0) {
+            evalBulkJunctionFast(-rawVdb, bIs);
+            const gEq = _bulkScratch[0];
+            const iEq = _bulkScratch[1];
+            Av[slotDD[i]] += gEq;
+            if (iB >= 0) {
+              Av[slotBB[i]] += gEq;
+              Av[slotDB[i]] += -gEq;
+              Av[slotBD[i]] += -gEq;
+              b[iB] -= nodeIsCathode * iEq;
+            }
+            b[authD] += nodeIsCathode * iEq;
+          }
+        }
+      } else if (bMode === 2) {
+        if (authD >= 0 && mosVds) {
+          evalBulkJunctionFast(-rawVds, bIsArr[i]);
+          const gEq = _bulkScratch[0];
+          const iEq = _bulkScratch[1];
+          const nodeIsCathode = isP ? -1 : 1;
+          Av[slotDD[i]] += gEq;
+          b[authD] += nodeIsCathode * iEq;
+          if (authS >= 0) {
+            Av[slotSS[i]] += gEq;
+            Av[slotDS[i]] += -gEq;
+            Av[slotSD[i]] += -gEq;
+            b[authS] -= nodeIsCathode * iEq;
+          }
+        }
+      }
+
+      const effD = reverse ? authS : authD;
+      const effS = reverse ? authD : authS;
+      const sDD = reverse ? slotSS[i] : slotDD[i];
+      const sSS = reverse ? slotDD[i] : slotSS[i];
+      const sDS = reverse ? slotSD[i] : slotDS[i];
+      const sSD = reverse ? slotDS[i] : slotSD[i];
+      const sDG = reverse ? slotSG[i] : slotDG[i];
+      const sSG = reverse ? slotDG[i] : slotSG[i];
+      const sDB = reverse ? slotSB[i] : slotDB[i];
+      const sSB = reverse ? slotDB[i] : slotSB[i];
+
+      const ev = bsim3Eval(vgs, vds, -vsb, params[i], { normalized: true });
+      const gm = ev.gm;
+      const gds = ev.gds;
+      const gmb = ev.gmb;
+      const iEq = ev.ids - gm * vgs - gds * vds + gmb * vsb;
+
+      if (sDD >= 0) Av[sDD] += gds;
+      if (sSS >= 0) Av[sSS] += gds;
+      if (sDS >= 0) {
+        Av[sDS] += -gds;
+        Av[sSD] += -gds;
+      }
+      if (sDG >= 0) Av[sDG] += gm;
+      if (sDS >= 0) Av[sDS] += -gm;
+      if (sSG >= 0) Av[sSG] += -gm;
+      if (sSS >= 0) Av[sSS] += gm;
+
+      if (gmb !== 0) {
+        if (sDB >= 0) Av[sDB] += gmb;
+        if (sDS >= 0) Av[sDS] += -gmb;
+        if (sSB >= 0) Av[sSB] += -gmb;
+        if (sSS >= 0) Av[sSS] += gmb;
+      }
+
+      if (!isP) {
+        if (effD >= 0) b[effD] -= iEq;
+        if (effS >= 0) b[effS] += iEq;
+      } else {
+        if (effS >= 0) b[effS] -= iEq;
+        if (effD >= 0) b[effD] += iEq;
+      }
     }
   }
 }

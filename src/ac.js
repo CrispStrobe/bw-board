@@ -25,6 +25,7 @@ import {
   shockleyParams, shockleyEval, shockleyJunctionFromTotal, kneeFromVf, JUNCTION_RD, junctionRd,
   chooseGroundReference, expandPassiveParasitics,
   vdmosParams, vdmosChannelEval, vdmosBodyDiodeEval, vdmosCgd } from './mna.js';
+import { isBsim3Part, bsim3Params, bsim3Eval } from './mos-bsim3.js';
 import { ComplexCooMatrix, ComplexSparseLU, toComplexCSC } from './sparse.js';
 import { getDevice } from './devices.js';
 import { ntcResistanceAt } from './thermal.js';
@@ -545,13 +546,51 @@ export function acSweep(args) {
           const nG = netOf(part.id, 'gate');
           const nD = netOf(part.id, 'drain');
           const nS = netOf(part.id, 'source');
+          const nB = netOf(part.id, 'bulk');
+          if (isBsim3Part(part)) {
+            const bp = bsim3Params(part);
+            const vG = vOp(nG);
+            const vD = vOp(nD);
+            const vS = vOp(nS);
+            const vB = nB ? vOp(nB) : (P.bulkOnSource ? vS : 0);
+            const ev = bsim3Eval(vG - vS, vD - vS, vB - vS, bp);
+            const iD = idxOf(nD);
+            const iG = idxOf(nG);
+            const iS = idxOf(nS);
+            const iB = nB ? idxOf(nB) : (P.bulkOnSource ? iS : undefined);
+            addG2(nD, nS, ev.gds);
+            if (iD !== undefined && iG !== undefined) addC(iD, iG, ev.gm, 0);
+            if (iD !== undefined && iS !== undefined) addC(iD, iS, -ev.gm, 0);
+            if (iS !== undefined && iG !== undefined) addC(iS, iG, -ev.gm, 0);
+            if (iS !== undefined) addC(iS, iS, ev.gm, 0);
+            if (ev.gmb !== 0) {
+              if (iD !== undefined && iB !== undefined) addC(iD, iB, ev.gmb, 0);
+              if (iD !== undefined && iS !== undefined) addC(iD, iS, -ev.gmb, 0);
+              if (iS !== undefined && iB !== undefined) addC(iS, iB, -ev.gmb, 0);
+              if (iS !== undefined) addC(iS, iS, ev.gmb, 0);
+            }
+            const addCapIdx = (ia, ib, cap) => {
+              if (!(cap > 0)) return;
+              const susc = omega * cap;
+              if (ia !== undefined) addC(ia, ia, 0, susc);
+              if (ib !== undefined) addC(ib, ib, 0, susc);
+              if (ia !== undefined && ib !== undefined) {
+                addC(ia, ib, 0, -susc);
+                addC(ib, ia, 0, -susc);
+              }
+            };
+            addCapIdx(iG, iS, ev.cgs);
+            addCapIdx(iG, iD, ev.cgd);
+            addCapIdx(iG, iB, ev.cgb);
+            break;
+          }
           const vgs = part.kind === 'nmos'
             ? vOp(nG) - vOp(nS)
             : vOp(nS) - vOp(nG);
           let gm;
           let gds;
           const exactGroundedLevel1Base = part.kind === 'nmos' && P.model === 'level1'
-            && P.bulkAtGround === true
+            && (P.bulkAtGround === true || (nB !== undefined && idxOf(nB) === undefined))
             && Number.isFinite(P.vth) && Number.isFinite(P.kp) && P.kp > 0
             && Number.isFinite(P.w) && P.w > 0 && Number.isFinite(P.l) && P.l > 0
             && Number.isFinite(P.lambda) && P.lambda >= 0;
