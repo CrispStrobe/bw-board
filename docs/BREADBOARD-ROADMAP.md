@@ -52,14 +52,22 @@ complete.
   tone and MC6845 raster across 5/10/20 ms slices, sync-loss invalidation, disconnect
   silence/no-frame, and refusal of register-rendered captures for wire-level measurement.
 
-- [ ] **ENG-05 · P1 pilot, P4 expansion · Faster digital execution.** Reuse the [execution policy](EXECUTION-POLICY-AND-OPTIMIZATION.md), event-driven updates and staged memory
+- [x] **ENG-05 · P1 pilot ✅ · P4 expansion open · Faster digital execution.** Reuse the [execution policy](EXECUTION-POLICY-AND-OPTIMIZATION.md), event-driven updates and staged memory
   writes. Keep electrical solving, logical netlist simulation and accelerated logical
   execution separately selectable.
   **Done when** a declared supported subset matches the reference digital run at every
   observed edge, write, wait, fault and halt for stack and video fixtures. Compare
   electrical thresholds only on valid settled samples. Reject unsupported timing, floating
   inputs and conflicting drives explicitly. Report throughput, memory and Stop latency
-  against the same workload.
+  against the same workload. P1 pilot implemented: `scripts/lib/breadboard-execution-parity.mjs`
+  and `test/execution-parity.test.mjs` compare W65C02 VIA-stack WAI fast-forward,
+  W65C02+TMS9918 raster VBLANK fast-forward and the Harris 80C286 interrupt workload
+  (compiled/scheduled/packed/drive-layout/staged-write-journal backend) against explicit
+  reference stepping with exact ordered events/writes/waits, final state/frame digest and
+  fault parity (missing READY `FLOATING`, conflicting-drive `CONTENTION`); `nextWake`
+  veto and compiled-backend opt-in refuse unverified acceleration; the measured receipt is
+  [BREADBOARD-EXECUTION-PARITY.md](BREADBOARD-EXECUTION-PARITY.md). P4 expansion remains
+  open.
 
 ## BB-TTL · Continue the wired computer ladder
 
