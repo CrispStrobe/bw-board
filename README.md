@@ -1,6 +1,6 @@
 # bw-board
 
-The circuit-simulation and emulated-board engine behind Brickwright. It connects
+The circuit-simulation and emulated-board engine behind CrispWright. It connects
 a microcontroller's firmware pin activity to a netlist, solves the electrical
 behaviour, updates device models, and exposes readings for a circuit editor or
 command-line instruments. It runs in the browser and in Node.js as an ES-module
