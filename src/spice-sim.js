@@ -647,6 +647,28 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
           break;
         }
         const isPmos = model?.type === 'PMOS';
+        const levelNum = Number(mp.level);
+        if (levelNum === 49 || levelNum === 8) {
+          const params = {
+            ...mp,
+            level: 49,
+            model: 'bsim3',
+            w: Number.isFinite(ip.w) ? ip.w : (Number.isFinite(mp.w) ? mp.w : 5e-6),
+            l: Number.isFinite(ip.l) ? ip.l : (Number.isFinite(mp.l) ? mp.l : 5e-6),
+            ...(Number.isFinite(ip.m) ? { m: ip.m } : (Number.isFinite(mp.m) ? { m: mp.m } : {})),
+          };
+          parts.push({
+            id: el.name,
+            kind: isPmos ? 'pmos' : 'nmos',
+            params,
+            terminals: ['drain', 'gate', 'source', 'bulk'],
+          });
+          connect(el.nodes[0], el.name, 'drain');
+          connect(el.nodes[1], el.name, 'gate');
+          connect(el.nodes[2], el.name, 'source');
+          connect(el.nodes[3] ?? el.nodes[2], el.name, 'bulk');
+          break;
+        }
         const params = {
           model: 'level1',
           vth: Number.isFinite(mp.vto) ? mp.vto : (Number.isFinite(mp.vth) ? mp.vth : (isPmos ? -0.7 : 0.7)),
