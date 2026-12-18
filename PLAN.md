@@ -207,3 +207,18 @@ See `BLOCKED.md`:
 - **Never return a plausible 0 when the answer is "not available".** Refuse with a reason.
 - **Non-convergence must be reported, never returned as a plausible answer.**
 - **A fallback silently worse than the real thing is a bug, not resilience.**
+
+## Next wave: VCD instruments, control plants, maker ICs & repository rename
+
+- **VCD-01 — IEEE-1364 VCD capture & pin-stimulus playback:** Add a streaming IEEE-1364 VCD writer (1-bit/multi-bit digital buses + analog `real` channels) and a deterministic `vcd_player` stimulus device that drives circuit nodes from parsed VCD timestamps.
+  *Done when:* a round-trip test captures digital/analog transitions to valid IEEE-1364 VCD (parsed cleanly by an independent parser) and replays a VCD trace into a circuit with bit-exact pin timing.
+- **PLANT-01 — Closed-loop thermal plant & discrete transfer-function block:** Add a `thermal_plant` device coupling heater drive + cooling fan PWM/tach + ambient temperature + thermal time constant $\tau$ to a sensor output, and a `z_transfer` discrete $H(z)$ block for control-loop labs.
+  *Done when:* an open-loop step response matches the analytic exponential curve within 1% and a closed-loop PI fixture settles at setpoint without non-convergence.
+- **SW-BOUNCE — Opt-in mechanical switch contact bounce:** Add a configurable `bounceMs` edge-chatter model to `button`, `switch`, `dip_switch`, and `keypad_4x4` (default 0 ms for backward compatibility).
+  *Done when:* a bouncing button produces measurable sub-millisecond transitions on `SignalCapture` / scope traces and a software-debounce fixture filters them deterministically.
+- **PARTS-MAKER — Missing high-value maker peripherals:** Implement pin-accurate models for `mcp23017` (I2C 16-bit + `INTA`/`INTB`), `mcp23s17` (SPI), `pcd8544` (Nokia 5110 SPI LCD), `adxl345`, `sht3x`, `ds1621` (with `Tout`), and `w5500` (SPI-to-virtual-socket bridge).
+  *Done when:* each device passes a pin-edge driver test (reads, writes, interrupts, and reset/invalid-address controls) without UI shortcuts.
+- **BOARDS-32 — Breadboard-ready STM32F103 Blue Pill, ESP32-DevKitC, and ESP32-C3-DevKitC models:** Register pin-complete models matching `CrispLLVM`'s `stm32f103`, `esp32`, and `esp32c3` runtimes and `CrispStrobe/esp32sim`'s `BwBoard` Wasm bridge.
+  *Done when:* compiled blink/UART/I2C fixtures execute on each board model and drive wired LEDs and sensors end-to-end.
+- **RENAME-CW — Final repository & package prefix rename (`bw-*` → `cw-*`):** Once active release and feature waves settle, rename `bw-board` → `cw-board` (and update sibling pins/imports atomically in one coordinated sweep).
+
