@@ -20,6 +20,7 @@
 import { Z80Machine, SEARLE, CPM64K } from './z80-machine.js';
 import { getDevice } from './devices.js';
 import { PS2Keyboard, PS2Capture } from './ps2.js';
+import { createPs2AsciiDecoder } from './ps2-ascii.js';
 import { installCpmSystem, BIOS as CPM_BIOS } from './cpm-system.js';
 
 export function createZ80Adapter(opts = {}) {
@@ -28,6 +29,9 @@ export function createZ80Adapter(opts = {}) {
     let unloggedBoardInputs = false;
     const stats = { serialCount: 0, advanceToCount: 0 };
     let serialListener = null;
+    let ps2BufferChip = null;
+    let ps2Ascii = null;
+    const ps2Chars = [];
 
     // Collect buffer chip names for syncInputs
     const bufferChips = (config.ports || []).filter(p => p.kind === 'buffer').map(p => p.name);
@@ -154,12 +158,40 @@ export function createZ80Adapter(opts = {}) {
                         pending = null;
                         return byte;
                     };
+                    ps2BufferChip = chip;
+                    ps2Ascii = createPs2AsciiDecoder();
+                    ps2Chars.length = 0;
                 }
             }
 
             machine.attachDevice(`ps2_${part.id}`, cap);
         }
     }
+
+    // The CP/M shim stands in for the BDOS/BIOS. On a wired Z80 terminal
+    // map, the BIOS console reads the PS/2 byte from the same $40 buffer the
+    // guest sees and turns Code Set 2 make/break frames into ASCII. Serial
+    // bytes queued by sendSerial remain the fallback when no PS/2 is wired.
+    const pumpPs2Console = () => {
+        if (!ps2BufferChip || !ps2Ascii) return;
+        for (let i = 0; i < 16 && ps2Chars.length === 0; i++) {
+            let byte;
+            try { byte = ps2BufferChip.read(); } catch { break; }
+            if (byte === 0 || byte === 0xff) break;
+            const chars = ps2Ascii.feed(byte);
+            if (chars.length) ps2Chars.push(...chars);
+        }
+    };
+    const hasConsoleKey = () => {
+        pumpPs2Console();
+        return ps2Chars.length > 0 || rxKeys.length > 0;
+    };
+    const readConsoleKey = () => {
+        pumpPs2Console();
+        if (ps2Chars.length) return ps2Chars.shift();
+        if (rxKeys.length) return rxKeys.shift();
+        return null;
+    };
 
     // ── Interactive CP/M console (opts.cpm = { com }) ────────────────
     // BBCBASIC.COM (zlib, rtrussell/BBCZ80) or any .COM boots at $0100
@@ -184,16 +216,21 @@ export function createZ80Adapter(opts = {}) {
         machine.pcTraps.set(BDOS, () => {
             switch (cpu.c) {
                 case 0: cpmExited = true; cpu.halted = 1; break;
-                case 1:
-                    if (!rxKeys.length) return 40;
-                    setA(rxKeys.shift()); break;
+                case 1: {
+                    const ch = readConsoleKey();
+                    if (ch === null) return 40;
+                    setA(ch); break;
+                }
                 case 2: emit(cpu.e); break;
                 case 6:
-                    if (cpu.e === 0xff) setA(rxKeys.length ? rxKeys.shift() : 0);
-                    else if (cpu.e === 0xfe) setA(rxKeys.length ? 0xff : 0);
+                    if (cpu.e === 0xff) {
+                        const ch = readConsoleKey();
+                        setA(ch === null ? 0 : ch);
+                    } else if (cpu.e === 0xfe) setA(hasConsoleKey() ? 0xff : 0);
                     else if (cpu.e === 0xfd) {
-                        if (!rxKeys.length) return 40;
-                        setA(rxKeys.shift());
+                        const ch = readConsoleKey();
+                        if (ch === null) return 40;
+                        setA(ch);
                     } else emit(cpu.e);
                     break;
                 case 9: {
@@ -210,8 +247,8 @@ export function createZ80Adapter(opts = {}) {
                     const buf = cpu.de;
                     const max = mem[buf];
                     while (cpmLineLength < max) {
-                        if (!rxKeys.length) return 40;
-                        const ch = rxKeys.shift();
+                        const ch = readConsoleKey();
+                        if (ch === null) return 40;
                         if (ch === 13) break;
                         mem[(buf + 2 + cpmLineLength) & 0xffff] = ch;
                         emit(ch);
@@ -222,7 +259,7 @@ export function createZ80Adapter(opts = {}) {
                     emit(13); emit(10);
                     break;
                 }
-                case 11: setA(rxKeys.length ? 0xff : 0); break;
+                case 11: setA(hasConsoleKey() ? 0xff : 0); break;
                 case 12: cpu.hl = 0x0022; setA(0x22); break;
                 default: setA(0); break;
             }
@@ -251,6 +288,9 @@ export function createZ80Adapter(opts = {}) {
             // through them, so a board on a config without one changes no
             // input net and needs no refusal.
             unloggedBoardInputs = bufferChips.length > 0 && typeof b?.readPin === 'function';
+            ps2BufferChip = null;
+            ps2Ascii = null;
+            ps2Chars.length = 0;
             bridgePS2(b);
             machine.cpu.pc = opts.pc ?? (opts.cpm ? 0x0100 : (opts.cpmSystem ? CPM_BIOS : 0));
             if (opts.cpm) {

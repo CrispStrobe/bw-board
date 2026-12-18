@@ -490,6 +490,46 @@ test('Z80 PS/2 bridge requires the DA wire and delivers a captured byte once', (
     }
 });
 
+test('Z80 CP/M console reads PS/2 keys through the wired $40 buffer', () => {
+    const r = extractZ80Machine(textTerminalCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const kbd = new PS2Keyboard();
+    const nets = [{ id: 'n_da', terminals: [{ part: 'kbd1', terminal: 'da' }, { part: 'cpu1', terminal: 'intb' }] }];
+    for (let bit = 0; bit < 8; bit++) {
+        const group = bit < 4 ? 1 : 2;
+        nets.push({ id: `n_d${bit}`, terminals: [
+            { part: 'kbd1', terminal: `d${bit}` },
+            { part: 'buf1', terminal: `${group}a${bit % 4}` },
+        ] });
+    }
+    const board = {
+        parts: [{ id: 'kbd1', kind: 'ps2' }, { id: 'buf1', kind: '74hc244' }],
+        nets,
+        getDeviceState(id) { return id === 'kbd1' ? { _kbd: kbd } : null; },
+        readPin() { return 0; }, setPin() {}, advanceTo() {},
+    };
+    // A three-character console program: read char, echo it, repeat, warm boot.
+    const com = [];
+    for (let i = 0; i < 3; i++) {
+        com.push(0x0e, 0x01, 0xcd, 0x05, 0x00, // LD C,1; CALL 5 (console input)
+            0x5f, 0x0e, 0x02, 0xcd, 0x05, 0x00); // LD E,A; LD C,2; CALL 5 (console output)
+    }
+    com.push(0x0e, 0x00, 0xcd, 0x05, 0x00, 0x76); // LD C,0; CALL 5; HALT
+    const serial = [];
+    const adapter = createZ80Adapter({
+        config: { clockHz: 4_000_000, regions: r.regions, ports: r.ports, peripherals: r.peripherals },
+        cpm: { com: Uint8Array.from(com) },
+    });
+    adapter.onSerial(byte => serial.push(byte));
+    adapter.attachBoard(board);
+    kbd.fifo.push(
+        SCAN_CODES['6'], 0xf0, SCAN_CODES['6'],
+        SCAN_CODES.lshift, SCAN_CODES['8'], 0xf0, SCAN_CODES['8'], 0xf0, SCAN_CODES.lshift,
+        SCAN_CODES['7'], 0xf0, SCAN_CODES['7']);
+    for (let i = 0; i < 30 && serial.length < 3; i++) adapter.advanceNs(1_000_000);
+    assert.equal(String.fromCharCode(...serial), '6*7', 'Shift+8 became *, proving Set 2 decoding');
+});
+
 test('Z80 passive peripheral snapshot exposes CRTC geometry/registers and PS/2 capture byte', async () => {
     const r = extractZ80Machine(textTerminalCircuit());
     assert.ok(r.ok, r.reasons.join('; '));
