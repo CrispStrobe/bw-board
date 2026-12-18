@@ -337,6 +337,13 @@ complete.
   differential equations, oscillators and trajectories.
   **Done when** each fixture matches an independent reference at two step sizes within
   published tolerances and invalid acquisition, saturation or solver failure is reported.
+  First-order decay stage implemented for LAB-25: `src/differential-solver.js` provides
+  `Integrator` (explicit Euler step with supply-limit clamping and saturation witnesses)
+  and `FirstOrderSolver` (feedback wire `(input - output) / timeConstant`);
+  `test/lab25-differential-solver.test.mjs` compares decay at one and two time constants
+  against `exp(-t/tau)`, repeats at half the timestep and checks the Euler error shrinks,
+  and identifies saturation when an input drives the output past its limit. Coupled
+  oscillators, trajectories and instrument acquisition remain open.
 
 - [ ] **ENG-36 · P2–P4 · Control systems.** Reuse shaft, motor, encoder and sensor models
   for PID, PLC scans, CNC stepping and discrete line-following and obstacle-avoidance
