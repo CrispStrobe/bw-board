@@ -209,9 +209,10 @@ export class VgaPictureSram {
 }
 
 /**
- * Single-port SRAM arbiter. Policy: scanout owns visible-pixel cycles; CPU
- * requests wait while scanout is active and are granted in blanking. Trace
- * stores ownership transitions (bounded ring) and cumulative wait counts.
+ * Single-port SRAM arbiter. Policy: scanout owns visible-pixel cycles;
+ * CPU requests wait while scanout is active and are granted first in
+ * blanking, followed by 2D-engine requests. Trace stores ownership
+ * transitions (bounded ring) and cumulative wait counts.
  */
 export class VgaBusArbiter {
     constructor({ traceLimit = 128 } = {}) {
@@ -226,27 +227,33 @@ export class VgaBusArbiter {
         this.cycle = 0;
         this.scanoutGrants = 0;
         this.cpuGrants = 0;
+        this.engineGrants = 0;
         this.idleCycles = 0;
         this.cpuWaitCycles = 0;
+        this.engineWaitCycles = 0;
         this.scanoutWaitCycles = 0;
         this.trace = [];
         this.lastDecision = null;
     }
 
-    arbitrate({ scanRequest = false, cpuRequest = false } = {}) {
+    arbitrate({ scanRequest = false, cpuRequest = false, engineRequest = false } = {}) {
         const cycle = this.cycle++;
         let owner = null;
-        if (scanRequest && cpuRequest) {
+        if (scanRequest) {
             owner = 'scanout';
-            this.cpuWaitCycles++;
-        } else if (scanRequest) {
-            owner = 'scanout';
+            if (cpuRequest) this.cpuWaitCycles++;
+            if (engineRequest) this.engineWaitCycles++;
         } else if (cpuRequest) {
             owner = 'cpu';
+            if (engineRequest) this.engineWaitCycles++;
+        } else if (engineRequest) {
+            owner = 'engine';
         }
         const cpuWait = !!(cpuRequest && owner !== 'cpu');
+        const engineWait = !!(engineRequest && owner !== 'engine');
         if (owner === 'scanout') this.scanoutGrants++;
         else if (owner === 'cpu') this.cpuGrants++;
+        else if (owner === 'engine') this.engineGrants++;
         else this.idleCycles++;
         if (scanRequest && owner !== 'scanout') this.scanoutWaitCycles++;
         const decision = {
@@ -256,10 +263,15 @@ export class VgaBusArbiter {
             owner,
             cpuWait,
         };
+        if (engineRequest) {
+            decision.engineRequest = true;
+            decision.engineWait = engineWait;
+        }
         const previous = this.trace[this.trace.length - 1];
         if (!previous || previous.owner !== owner
             || previous.scanRequest !== decision.scanRequest
-            || previous.cpuRequest !== decision.cpuRequest) {
+            || previous.cpuRequest !== decision.cpuRequest
+            || (previous.engineRequest ?? false) !== (decision.engineRequest ?? false)) {
             this.trace.push(decision);
             if (this.trace.length > this.traceLimit) this.trace.shift();
         }
@@ -279,6 +291,7 @@ export class SramVGA {
         image = null,
         arbiter = null,
         sram = null,
+        engine = null,
     } = {}) {
         const timing = deriveVgaTiming(profile);
         const visiblePixels = profile.hVisible * profile.vVisible;
@@ -309,8 +322,27 @@ export class SramVGA {
         } else {
             this.arbiter = new VgaBusArbiter();
         }
+        this.engine = null;
         if (image !== null && image !== undefined) this.loadImage(image);
         this.reset();
+        if (engine !== null && engine !== undefined) this.attachEngine(engine);
+    }
+
+    /** Attach a 2D engine that requests SRAM cycles through this bus arbiter. */
+    attachEngine(engine) {
+        if (!engine || typeof engine.requestBus !== 'function' || typeof engine.grant !== 'function') {
+            throw new TypeError('engine must implement requestBus() and grant()');
+        }
+        if (this.engine && this.engine !== engine) {
+            throw new Error('a 2D engine is already attached');
+        }
+        this.engine = engine;
+        return engine;
+    }
+
+    detachEngine(engine = this.engine) {
+        if (engine && this.engine === engine) this.engine = null;
+        return engine;
     }
 
     loadImage(bytes) {
@@ -385,7 +417,13 @@ export class SramVGA {
         const scanRequest = !blanking;
         const request = this._cpuRequest;
         const cpuRequest = request !== null;
-        const decision = this.arbiter.arbitrate({ scanRequest, cpuRequest });
+        const engine = this.engine;
+        const engineReq = engine ? engine.requestBus() : null;
+        const decision = this.arbiter.arbitrate({
+            scanRequest,
+            cpuRequest,
+            ...(engineReq ? { engineRequest: true } : {}),
+        });
 
         let code = 0;
         if (decision.owner === 'scanout') {
@@ -419,6 +457,14 @@ export class SramVGA {
             if (request.write) this.cpuWrites++;
             else this.cpuReads++;
             if (waitCycles > this.maxCpuWaitCycles) this.maxCpuWaitCycles = waitCycles;
+        } else if (decision.owner === 'engine') {
+            const access = this.sram.cycleAccess({
+                cpuEnable: true,
+                cpuWrite: !!engineReq.write,
+                addr: engineReq.addr,
+                data: engineReq.data ?? 0,
+            });
+            engine.grant(engineReq, access, decision);
         } else {
             this.sram.cycleAccess({});
         }
@@ -426,6 +472,9 @@ export class SramVGA {
         if (cpuRequest && decision.owner !== 'cpu') {
             this._cpuWaitCycles++;
             this.cpuWaitCycles++;
+        }
+        if (engineReq && decision.owner !== 'engine' && typeof engine.noteWait === 'function') {
+            engine.noteWait();
         }
 
         let rVolts = 0;
@@ -459,6 +508,11 @@ export class SramVGA {
             cpuWaiting: cpuRequest && decision.owner !== 'cpu',
             cpuGranted: decision.owner === 'cpu' ? request.id : null,
             cpuWrite: decision.owner === 'cpu' ? request.write : false,
+            ...(engine ? {
+                engineRequest: !!engineReq,
+                engineWaiting: !!engineReq && decision.owner !== 'engine',
+                engineGranted: decision.owner === 'engine',
+            } : {}),
         };
 
         this.pixels++;

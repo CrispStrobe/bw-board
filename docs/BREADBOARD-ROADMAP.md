@@ -174,23 +174,23 @@ complete.
   sees the picture change when a DAC colour bit is removed, and keeps `SimpleVGA`
   independent.
 
-- [ ] **ENG-18 · P4 · Shared framebuffer, sprites and blitter.** After ENG-05 and ENG-17,
+- [x] **ENG-18 · P4 · Shared framebuffer, sprites and blitter.** After ENG-05 and ENG-17,
   arbitrate scanout, CPU and 2D copy accesses.
   **Done when** simultaneous requests yield a deterministic grant and wait trace, sprite
   priority and collision pass overlapping fixtures, and clipped and overlapping rectangle
-  copies match an independent pixel reference. First stage implemented for VID-05 in
-  `src/sram-vga.js`: a 512Kx8 writable pixel SRAM shared by scanout and a queued CPU port
-  through `VgaBusArbiter` (scanout owns visible cycles, CPU wins the first blanking cycle,
-  waits and ownership transitions are traced, conflicting scanout/CPU enables are refused
-  by `VgaPictureSram`). `test/vid05-sram-vga.test.mjs` proves the overlap grant/wait trace,
-  a single CPU write changing exactly one scanned pixel, guard-address CPU read/write, and
-  conflict detection. Second stage implemented for VID-06 in `src/sprite-vga.js`:
-  `SpriteVGA` adds coordinate comparators for 32 clipped sprites, a priority wire
-  selecting lower/higher sprite index, transparency and composed RGB output, plus
-  per-frame collision pixel, mask and pair state. `test/vid06-sprite-vga.test.mjs`
-  verifies moving, overlapping and partially clipped sprites against independent expected
-  frames, priority-wire swapping, transparency and collision transitions. The 2D blitter
-  remains open.
+  copies match an independent pixel reference. Complete: `src/sram-vga.js` provides the
+  512Kx8 writable pixel SRAM and `VgaBusArbiter` (scanout owns visible cycles, CPU wins the
+  first blanking cycle, 2D engine follows, ownership transitions and waits are traced,
+  conflicting scanout/CPU enables are refused by `VgaPictureSram`); `test/vid05-sram-vga.test.mjs`
+  proves the overlap grant/wait trace, one changed scanned pixel, guard-address CPU access
+  and conflict detection. `src/sprite-vga.js` adds coordinate comparators for 32 clipped
+  sprites, priority-wire selection, transparency, composed RGB output and per-frame
+  collision state; `test/vid06-sprite-vga.test.mjs` checks moving/overlapping/clipped
+  sprites against independent frames and priority-wire changes. `src/vga-2d.js` adds
+  `Vga2DEngine` with busy/done completion signals, snapshot-semantics overlap blits,
+  clipped fills, eight-octant Bresenham lines and bus-arbitrated requests;
+  `test/vid07-vga-2d.test.mjs` checks all operations against independent pixel arrays,
+  scanout/CPU/2D ownership/wait trace, and unchanged SRAM guard bytes.
 
 ## BB-PC · Wired x86
 
