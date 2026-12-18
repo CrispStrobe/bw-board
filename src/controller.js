@@ -39,6 +39,7 @@ export const WIDGET_TYPES = /** @type {const} */ ({
   MONO_LCD:  'mono_lcd',
   RGB_LIGHT: 'rgb_light',
   AUDIO:     'audio',
+  STATUS:    'status',
   TEXT:      'text',
   IMAGE:     'image',
   MACHINE:   'machine',
@@ -108,6 +109,9 @@ export const WIDGET_DEFAULTS = {
   // AUDIO summary display: live machine voices [{hz,on,vol}] + VIA port B,
   // mirror-fed by the host audio path (read-only, like simplevga).
   audio: { voices: [], viaB: null, registers: [] },
+  // STATUS summary display: arbitrary labelled state lines fed by the host
+  // (CRTC geometry, PS/2 byte, register readouts). Read-only.
+  status: { title: '', lines: [] },
   // Decorations (presentation only, never bound):
   text:     { text: 'Label', fontSize: 16, color: '#334155' },
   image:    { src: '', alt: '' },
@@ -207,6 +211,7 @@ export class ControllerPanel {
     if (type === 'rgb_light') w.state = { value: config.value ?? 0 };
     if (type === 'keyboard') w.state = { lastKey: 0, _fifo: [] };
     if (type === 'audio') w.state = { voices: [], viaB: null, registers: [], _sig: '' };
+    if (type === 'status') w.state = { title: '', lines: [], _sig: '' };
     this._widgets.set(name, w);
     this._emit('add', { name, type });
     return w;
@@ -604,6 +609,24 @@ export class ControllerPanel {
     this._emit('input', { name, voices, viaB, registers });
   }
 
+  /**
+   * Mirror host-derived status lines (CRTC geometry, PS/2 byte, register
+   * readouts) into a read-only status widget. Identical updates are ignored.
+   */
+  setStatusState(name, state = {}) {
+    const w = this._requireWidget(name, 'status');
+    const title = state.title == null ? (w.config.title || '') : String(state.title);
+    const lines = Array.isArray(state.lines)
+      ? state.lines.map((line) => String(line))
+      : (state.lines == null ? [] : String(state.lines).split(/\r?\n/));
+    const sig = JSON.stringify([title, lines]);
+    if (w.state._sig === sig) return;
+    w.state._sig = sig;
+    w.state.title = title;
+    w.state.lines = lines;
+    this._emit('input', { name, title, lines });
+  }
+
   /** Mirror a machine video card frame into a VGA widget. */
   setVgaFrame(name, frame) {
     const w = this._requireWidget(name, 'simplevga');
@@ -725,6 +748,8 @@ export class ControllerPanel {
         return w.state.value;
       case 'audio':
         return (w.state.voices || []).find((v) => v.on)?.hz || 0;
+      case 'status':
+        return 0;
       case 'button':
         return w.state.pressed ? 1 : 0;
       case 'joystick':

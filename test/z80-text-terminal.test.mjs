@@ -13,6 +13,7 @@ import { extractZ80Machine } from '../src/z80-extract.js';
 import { Z80Machine } from '../src/z80-machine.js';
 import { FUNSCII } from '../src/funscii-font.js';
 import { PS2Keyboard, PS2Capture } from '../src/ps2.js';
+import { createDebugTarget } from '../src/debug-target-factory.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -319,3 +320,35 @@ test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
     assert.ok(f.rgba.some((v) => v > 0), 'the terminal frame contains rendered glyph pixels');
 });
 
+
+
+test('Z80 passive peripheral snapshot exposes CRTC geometry/registers and PS/2 capture byte', async () => {
+    const r = extractZ80Machine(textTerminalCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const crtcPort = r.ports.find((p) => p.kind === 'crtc');
+    crtcPort.charset = FONT;
+    const { target, adapter } = await createDebugTarget('z80', {
+        config: { clockHz: 1_000_000, regions: r.regions, ports: r.ports, peripherals: r.peripherals },
+        rom: terminalRom(),
+    });
+    adapter.machine.chips.buf1.read = () => 0;
+    adapter.advanceNs(5_000_000);
+    const crtc = target.peripheralState('crtc');
+    assert.equal(crtc.cols, 40);
+    assert.equal(crtc.rows, 25);
+    assert.equal(crtc.charH, 8);
+    assert.equal(crtc.fontMissing, false);
+    assert.equal(crtc.cells[0], 0x41, 'the live screen cell is A');
+    assert.equal(crtc.regs[1], 40);
+    assert.equal(target.peripheralState('ps2'), null, 'no capture attached yet');
+
+    const kbd = new PS2Keyboard();
+    const cap = new PS2Capture(kbd);
+    adapter.machine.attachDevice('ps2_kbd1', cap);
+    kbd.fifo.push(0x32);
+    adapter.advanceNs(5_000_000);
+    const ps2 = target.peripheralState('ps2');
+    assert.equal(ps2.byte, 0x32);
+    assert.equal(ps2.parityOk, true);
+    assert.equal(target.peripheralState('vdp'), null);
+});
