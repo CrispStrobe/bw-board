@@ -107,7 +107,7 @@ export const WIDGET_DEFAULTS = {
   rgb_light: { mode: 'rgb', value: 0 },
   // AUDIO summary display: live machine voices [{hz,on,vol}] + VIA port B,
   // mirror-fed by the host audio path (read-only, like simplevga).
-  audio: { voices: [], viaB: null },
+  audio: { voices: [], viaB: null, registers: [] },
   // Decorations (presentation only, never bound):
   text:     { text: 'Label', fontSize: 16, color: '#334155' },
   image:    { src: '', alt: '' },
@@ -206,7 +206,7 @@ export class ControllerPanel {
     if (type === 'mono_lcd') w.state = { buffer: null, text: '' };
     if (type === 'rgb_light') w.state = { value: config.value ?? 0 };
     if (type === 'keyboard') w.state = { lastKey: 0, _fifo: [] };
-    if (type === 'audio') w.state = { voices: [], viaB: null, _sig: '' };
+    if (type === 'audio') w.state = { voices: [], viaB: null, registers: [], _sig: '' };
     this._widgets.set(name, w);
     this._emit('add', { name, type });
     return w;
@@ -590,13 +590,18 @@ export class ControllerPanel {
     const voices = Array.isArray(state.voices)
       ? state.voices.map((v) => ({ hz: Number(v?.hz) || 0, on: !!v?.on, vol: Number(v?.vol) || 0 }))
       : [];
-    const viaB = state.viaB == null ? null : (Number(state.viaB) & 0xff);
-    const sig = JSON.stringify([voices, viaB]);
+    const viaB = state.viaB == null || !Number.isFinite(Number(state.viaB))
+      ? null : (Number(state.viaB) & 0xff);
+    const registers = Array.isArray(state.registers)
+      ? state.registers.map((v) => Number(v) & 0xff)
+      : [];
+    const sig = JSON.stringify([voices, viaB, registers]);
     if (w.state._sig === sig) return;
     w.state._sig = sig;
     w.state.voices = voices;
     w.state.viaB = viaB;
-    this._emit('input', { name, voices, viaB });
+    w.state.registers = registers;
+    this._emit('input', { name, voices, viaB, registers });
   }
 
   /** Mirror a machine video card frame into a VGA widget. */

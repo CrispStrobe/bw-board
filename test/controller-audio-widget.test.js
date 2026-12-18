@@ -13,6 +13,7 @@ describe('ControllerPanel — audio summary widget', () => {
     const w = p.addWidget('ay', 'audio');
     assert.deepEqual(w.state.voices, []);
     assert.equal(w.state.viaB, null);
+    assert.deepEqual(w.state.registers, []);
   });
 
   it('mirrors live voices and VIA B, deduplicating identical updates', () => {
@@ -20,14 +21,21 @@ describe('ControllerPanel — audio summary widget', () => {
     p.addWidget('ay', 'audio');
     const events = [];
     p.addListener((event, detail) => { if (event === 'input') events.push(detail); });
-    p.setAudioState('ay', { voices: [{ hz: 440, on: true, vol: 15 }], viaB: 0x10 });
-    p.setAudioState('ay', { voices: [{ hz: 440, on: true, vol: 15 }], viaB: 0x10 });
+    const registers = [71, 0, 0, 0, 0, 0, 0, 0x3e, 15, 0, 0, 0, 0, 0, 0, 0];
+    p.setAudioState('ay', { voices: [{ hz: 440, on: true, vol: 15 }], viaB: 0x10, registers });
+    p.setAudioState('ay', { voices: [{ hz: 440, on: true, vol: 15 }], viaB: 0x10, registers });
     assert.equal(events.length, 1, 'same state does not spam input events');
     assert.equal(p.getValue('ay'), 440);
-    p.setAudioState('ay', { voices: [{ hz: 440, on: false, vol: 0 }], viaB: 0x55 });
+    assert.deepEqual(p.getWidget('ay').state.registers, registers);
+    p.setAudioState('ay', { voices: [{ hz: 440, on: false, vol: 0 }], viaB: 0x55,
+      registers: registers.with(8, 0) });
     assert.equal(events.length, 2);
     assert.equal(p.getValue('ay'), 0);
     assert.equal(p.getWidget('ay').state.viaB, 0x55);
+    assert.equal(p.getWidget('ay').state.registers[8], 0);
+    p.setAudioState('ay', { voices: [], viaB: NaN, registers: null });
+    assert.equal(p.getWidget('ay').state.viaB, null);
+    assert.deepEqual(p.getWidget('ay').state.registers, []);
   });
 
   it('is display-only on part bindings and round-trips through JSON defaults', () => {
@@ -41,6 +49,6 @@ describe('ControllerPanel — audio summary widget', () => {
     binding.dispose();
     const restored = ControllerPanel.fromJSON(p.toJSON());
     assert.equal(restored.getWidget('ay').type, 'audio');
-    assert.deepEqual(restored.getWidget('ay').config, { voices: [], viaB: null });
+    assert.deepEqual(restored.getWidget('ay').config, { voices: [], viaB: null, registers: [] });
   });
 });

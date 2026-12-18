@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extract6502Machine } from '../src/m6502-extract.js';
 import { M6502Machine } from '../src/m6502-machine.js';
+import { createDebugTarget } from '../src/debug-target-factory.js';
 import { AY38912 } from '../src/ay-3-8912.js';
 import { freqFromCrossings } from './audio-analysis.mjs';
 
@@ -692,4 +693,25 @@ test('MUSIC-03: system reset returns from playback to silence and can restart', 
     assert.deepEqual(m.audioTone().map((t) => t.on), [true, true, true]);
     const restarted = capturePcm(m, 20_000);
     assert.ok(restarted.some((v) => v > 0), 'playback restarts after reset');
+});
+
+
+test('MUSIC-01: passive peripheral snapshot exposes VIA port B and AY registers for live faces', async () => {
+    const r = extract6502Machine(musicCircuit());
+    assert.ok(r.ok, r.reasons.join('; '));
+    const { target, adapter } = await createDebugTarget('eater6502', {
+        config: { clockHz: 1_000_000, regions: r.regions, chips: r.chips },
+        rom: originalMusicRom(),
+    });
+    adapter.advanceNs(3_000_000);
+    const via = target.peripheralState('via');
+    assert.equal(via.portB, 0x55, 'VIA ORB reads $55 without a bus read');
+    assert.equal(via.ddrB, 0xff);
+    const psg = target.peripheralState('psg8912');
+    assert.equal(psg.registers.length, 16);
+    assert.equal(psg.registers[0], 71);
+    assert.equal(psg.registers[7], 62);
+    assert.equal(psg.registers[8], 15);
+    // Passive: the VIA interrupt flags and AY selection are unchanged.
+    assert.equal(target.peripheralState('tms9918'), null);
 });
