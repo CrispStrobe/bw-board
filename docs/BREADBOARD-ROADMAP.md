@@ -178,7 +178,13 @@ complete.
   arbitrate scanout, CPU and 2D copy accesses.
   **Done when** simultaneous requests yield a deterministic grant and wait trace, sprite
   priority and collision pass overlapping fixtures, and clipped and overlapping rectangle
-  copies match an independent pixel reference.
+  copies match an independent pixel reference. First stage implemented for VID-05 in
+  `src/sram-vga.js`: a 512Kx8 writable pixel SRAM shared by scanout and a queued CPU port
+  through `VgaBusArbiter` (scanout owns visible cycles, CPU wins the first blanking cycle,
+  waits and ownership transitions are traced, conflicting scanout/CPU enables are refused
+  by `VgaPictureSram`). `test/vid05-sram-vga.test.mjs` proves the overlap grant/wait trace,
+  a single CPU write changing exactly one scanned pixel, guard-address CPU read/write, and
+  conflict detection. Sprites, collision and the 2D blitter remain open.
 
 ## BB-PC · Wired x86
 
