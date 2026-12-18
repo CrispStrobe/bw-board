@@ -548,6 +548,13 @@ test('Z80 passive peripheral snapshot exposes CRTC geometry/registers and PS/2 c
     assert.equal(crtc.fontMissing, false);
     assert.equal(crtc.cells[0], 0x41, 'the live screen cell is A');
     assert.equal(crtc.regs[1], 40);
+    assert.equal(crtc.firstCellAddr, 0);
+    assert.equal(crtc.lastCellAddr, 40 * 25 - 1, 'observable MA address of the last visible cell');
+    assert.deepEqual(crtc.scanRow[0], {
+        addr: 0, char: 0x41, scanLine: 0,
+        glyphByte: FONT[0x41 * 8], cursor: false,
+        bits: Array.from({ length: 8 }, (_, px) => Boolean((FONT[0x41 * 8] >> (7 - px)) & 1)),
+    });
     assert.equal(target.peripheralState('ps2'), null, 'no capture attached yet');
 
     const kbd = new PS2Keyboard();

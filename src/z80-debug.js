@@ -710,6 +710,10 @@ export function createZ80DebugTarget(adapter, opts = {}) {
           fontMissing: !!chip.fontMissing,
           startAddr: chip.startAddr,
           cursorAddr: chip.cursorAddr,
+          firstCellAddr: chip.displayAddress(0, 0),
+          lastCellAddr: chip.displayAddress(chip.cols - 1, chip.rows - 1),
+          scanRow: Array.from({ length: Math.min(8, chip.cols) },
+            (_, c) => chip.scanCell(c, 0, 0)),
           regs: Array.from(chip.regs),
           cells,
         };
