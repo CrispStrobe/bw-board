@@ -315,7 +315,12 @@ complete.
   `encodeCassetteWav`/`decodeCassetteWav`); `test/lab17-cassette-loader.test.mjs` saves
   and replays a small Z80 program, executes the recovered bytes to two memory stores,
   and rejects truncated well-formed and damaged WAV recordings with `CassetteLoadError`.
-  CompactFlash and floppy adapters remain open.
+  CompactFlash stage implemented for LAB-19: `src/compactflash.js` provides an 8-bit
+  task-file port model (`CompactFlash8`) with data/status-command ports, LBA registers,
+  READ/WRITE SECTORS staging, sector-bound errors and removable-card failure handling;
+  `test/lab19-compactflash.test.mjs` saves/reloads a sector through the ports, checks
+  bounds/unsupported commands and proves missing card/mid-write removal preserves the
+  saved image. The floppy adapter remains open.
 
 - [ ] **ENG-34 · P2–P4 · Audio and DSP.** After ENG-04, test wavetable synthesis, drum
   timing, sampling and vocoding, then FIR, echo and pitch effects.
