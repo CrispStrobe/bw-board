@@ -16,6 +16,7 @@ import { PS2Keyboard, PS2Capture } from '../src/ps2.js';
 import { createDebugTarget } from '../src/debug-target-factory.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ancestorCandidates } from './helpers/sibling-checkout.mjs';
 
 // The CRTC renderer reads glyph bytes MSB-left; FUNSCII is LSB-left.
 const FONT = Uint8Array.from(FUNSCII, (byte) => {
@@ -216,7 +217,7 @@ test('removing the CRTC chip select refuses by pin name', () => {
 test('BBC BASIC evaluates 6*7 through the CRTC terminal path', (t) => {
     const candidates = [
         process.env.BBCZ80_COM,
-        join(import.meta.dirname, '..', '..', 'brickwright', 'overlay', 'scratch-gui', 'static', 'roms', 'bbcbasic.com'),
+        ...ancestorCandidates(import.meta.dirname, ['brickwright', 'overlay', 'scratch-gui', 'static', 'roms', 'bbcbasic.com']),
         join(process.env.HOME || '', 'code', 'BBCZ80', 'bin', 'cpm', 'BBCBASIC.COM'),
     ].filter(Boolean);
     const comPath = candidates.find((p) => existsSync(p));
