@@ -184,7 +184,13 @@ complete.
   waits and ownership transitions are traced, conflicting scanout/CPU enables are refused
   by `VgaPictureSram`). `test/vid05-sram-vga.test.mjs` proves the overlap grant/wait trace,
   a single CPU write changing exactly one scanned pixel, guard-address CPU read/write, and
-  conflict detection. Sprites, collision and the 2D blitter remain open.
+  conflict detection. Second stage implemented for VID-06 in `src/sprite-vga.js`:
+  `SpriteVGA` adds coordinate comparators for 32 clipped sprites, a priority wire
+  selecting lower/higher sprite index, transparency and composed RGB output, plus
+  per-frame collision pixel, mask and pair state. `test/vid06-sprite-vga.test.mjs`
+  verifies moving, overlapping and partially clipped sprites against independent expected
+  frames, priority-wire swapping, transparency and collision transitions. The 2D blitter
+  remains open.
 
 ## BB-PC · Wired x86
 
