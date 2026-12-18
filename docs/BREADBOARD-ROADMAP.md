@@ -160,11 +160,19 @@ complete.
   glyph row alters the expected pixels in every referencing cell, a tile change affects
   one cell and a reversed row select produces a distinguishable frame.
 
-- [ ] **ENG-17 · P2 · Discrete VGA.** Use counters, decode gates, blanking and an
+- [x] **ENG-17 · P2 · Discrete VGA.** Use counters, decode gates, blanking and an
   observable pixel stream.
   **Done when** a documented timing profile matches its line, porch, pulse and frame
   counts over two frames, an invalid divider loses lock and the monitor changes when a
-  colour bit is removed.
+  colour bit is removed. Implemented in `src/discrete-vga.js`: `VGA_PROFILE` documents
+  640×480@60 with 25.175 MHz pixel clock (800×525 pixels, negative sync, 0.7 V 3-3-2
+  resistor DAC), `DiscreteVGA` counts pixels and reads a 28C256 picture EEPROM in 8×8
+  blocks, and `VgaMonitor` observes only RGB/sync wires. `test/vid04-discrete-vga.test.mjs`
+  checks line/porch/pulse/frame counts over two frames, locks after two clean frames with
+  exact colour bars and measured 31.78 µs / 16.683 ms periods, loses lock on missing or
+  wrong sync and relocks after two clean frames, refuses an invalid 816-pixel divider,
+  sees the picture change when a DAC colour bit is removed, and keeps `SimpleVGA`
+  independent.
 
 - [ ] **ENG-18 · P4 · Shared framebuffer, sprites and blitter.** After ENG-05 and ENG-17,
   arbitrate scanout, CPU and 2D copy accesses.
