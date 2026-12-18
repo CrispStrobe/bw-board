@@ -1582,7 +1582,7 @@ const WINDING_TERMINALS = { inductor: ['a', 'b'], transformer: ['p1', 'p2', 's1'
 const LIVE_MNA_TOPOLOGY = new WeakMap();
 
 const SOURCE_SPAN_PARAMS = ['volts', 'emf', 'vcc'];
-const VOLTAGE_ROW_KINDS = new Set(['vcc', 'opamp', 'vcvs', 'vsource', 'capacitor']);
+const VOLTAGE_ROW_KINDS = new Set(['vcc', 'opamp', 'vcvs', 'ccvs', 'cccs', 'vsource', 'capacitor']);
 
 function indexMnaParts(parts) {
   const bipolars = [], voltageSources = [], voltageRows = [], capacitors = [];
@@ -1894,6 +1894,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   let vsCount = 0;
   /** @type {Map<string, number>} part id → voltage source index in the extra rows */
   const vsIndex = new Map();
+  /** @type {Map<string, number>} part id → 0V sensing branch index (ccvs/cccs) */
+  const senseIndex = new Map();
   const railOwner = new Map();   // vcc netId -> the part that owns its row
   /** Rails driven to two different voltages — a short, worth reporting. */
   const railConflicts = [];
@@ -1940,6 +1942,30 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         if ((outpNet && nodeIndex.has(outpNet)) ||
             (outnNet && nodeIndex.has(outnNet))) {
           vsIndex.set(part.id, vsCount++);
+        }
+      }
+      // Current-controlled voltage source (H): 0V sensing branch + controlled output row
+      if (part.kind === 'ccvs') {
+        const inpNet = findNet(nets, part.id, 'inp');
+        const innNet = findNet(nets, part.id, 'inn');
+        if ((inpNet && nodeIndex.has(inpNet)) ||
+            (innNet && nodeIndex.has(innNet))) {
+          senseIndex.set(part.id, vsCount++);
+        }
+        const outpNet = findNet(nets, part.id, 'outp');
+        const outnNet = findNet(nets, part.id, 'outn');
+        if ((outpNet && nodeIndex.has(outpNet)) ||
+            (outnNet && nodeIndex.has(outnNet))) {
+          vsIndex.set(part.id, vsCount++);
+        }
+      }
+      // Current-controlled current source (F): 0V sensing branch row
+      if (part.kind === 'cccs') {
+        const inpNet = findNet(nets, part.id, 'inp');
+        const innNet = findNet(nets, part.id, 'inn');
+        if ((inpNet && nodeIndex.has(inpNet)) ||
+            (innNet && nodeIndex.has(innNet))) {
+          senseIndex.set(part.id, vsCount++);
         }
       }
       // Independent voltage source (may have current limit for CC mode)
@@ -2775,6 +2801,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           // meaning and makes the macromodel's operating point a clamp±
           // ping-pong through the rails — so it engages only in transient.
           stampVCCS(A, b, part, nets, nodeIndex, transient ? vccsClamps : null);
+          break;
+
+        case 'ccvs':
+          stampCCVS(A, b, part, nets, nodeIndex, vsIndex, senseIndex);
+          break;
+
+        case 'cccs':
+          stampCCCS(A, b, part, nets, nodeIndex, senseIndex);
           break;
 
         case 'vsource':
@@ -4476,6 +4510,37 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       currents.set('outn', -i);
       currents.set('inp', 0);
       currents.set('inn', 0);
+    }
+
+    if (part.kind === 'ccvs') {
+      if (vsIndex.has(part.id)) {
+        const iOut = solution[nodeCount + /** @type {number} */ (vsIndex.get(part.id))];
+        currents.set('outp', -iOut);
+        currents.set('outn', iOut);
+      } else {
+        currents.set('outp', 0);
+        currents.set('outn', 0);
+      }
+      if (senseIndex.has(part.id)) {
+        const iSense = solution[nodeCount + /** @type {number} */ (senseIndex.get(part.id))];
+        currents.set('inp', -iSense);
+        currents.set('inn', iSense);
+      } else {
+        currents.set('inp', 0);
+        currents.set('inn', 0);
+      }
+    }
+
+    if (part.kind === 'cccs') {
+      const beta = /** @type {number} */ (part.params.beta ?? part.params.gain ?? 1);
+      const iSense = senseIndex.has(part.id)
+        ? solution[nodeCount + /** @type {number} */ (senseIndex.get(part.id))]
+        : 0;
+      const iOut = beta * iSense;
+      currents.set('outp', iOut);
+      currents.set('outn', -iOut);
+      currents.set('inp', -iSense);
+      currents.set('inn', iSense);
     }
 
     if (part.kind === 'vsource' && vsIndex.has(part.id)) {
@@ -6675,6 +6740,70 @@ function stampVCCS(A, b, part, nets, nodeIndex, vccsClamps) {
   if (iOp !== undefined && iIn !== undefined) A.add(iOp, iIn, gm);
   if (iOn !== undefined && iIp !== undefined) A.add(iOn, iIp, gm);
   if (iOn !== undefined && iIn !== undefined) A.add(iOn, iIn, -gm);
+}
+
+/**
+ * Current-controlled voltage source (H):
+ * 0 V sensing branch: V(inp) − V(inn) = 0, branch current I_sense (inp → inn).
+ * Controlled output:  V(outp) − V(outn) − rm · I_sense = 0.
+ */
+function stampCCVS(A, b, part, nets, nodeIndex, vsIndex, senseIndex) {
+  const idx = (t) => {
+    const n = findNet(nets, part.id, t);
+    return n ? nodeIndex.get(n) : undefined;
+  };
+  const senseIdx = senseIndex.get(part.id);
+  let senseRow = -1;
+  if (senseIdx !== undefined) {
+    senseRow = nodeIndex.size + senseIdx;
+    const iIp = idx('inp');
+    const iIn = idx('inn');
+    if (iIp !== undefined) { A.add(iIp, senseRow, 1); A.add(senseRow, iIp, 1); }
+    if (iIn !== undefined) { A.add(iIn, senseRow, -1); A.add(senseRow, iIn, -1); }
+    b[senseRow] = 0;
+  }
+  const vsIdx = vsIndex.get(part.id);
+  if (vsIdx === undefined) return;
+  const outRow = nodeIndex.size + vsIdx;
+  const iOp = idx('outp');
+  const iOn = idx('outn');
+  if (iOp !== undefined) { A.add(iOp, outRow, 1); A.add(outRow, iOp, 1); }
+  if (iOn !== undefined) { A.add(iOn, outRow, -1); A.add(outRow, iOn, -1); }
+  const rout = /** @type {number} */ (part.params.rout ?? 0);
+  if (rout !== 0) A.add(outRow, outRow, -rout);
+  if (senseRow >= 0) {
+    const rm = /** @type {number} */ (part.params.rm ?? part.params.gain ?? 1);
+    if (rm !== 0) A.add(outRow, senseRow, -rm);
+  }
+  b[outRow] = 0;
+}
+
+/**
+ * Current-controlled current source (F):
+ * 0 V sensing branch: V(inp) − V(inn) = 0, branch current I_sense (inp → inn).
+ * Controlled output:  beta · I_sense injected INTO outp, extracted from outn.
+ */
+function stampCCCS(A, b, part, nets, nodeIndex, senseIndex) {
+  const senseIdx = senseIndex.get(part.id);
+  if (senseIdx === undefined) return;
+  const senseRow = nodeIndex.size + senseIdx;
+  const idx = (t) => {
+    const n = findNet(nets, part.id, t);
+    return n ? nodeIndex.get(n) : undefined;
+  };
+  const iIp = idx('inp');
+  const iIn = idx('inn');
+  if (iIp !== undefined) { A.add(iIp, senseRow, 1); A.add(senseRow, iIp, 1); }
+  if (iIn !== undefined) { A.add(iIn, senseRow, -1); A.add(senseRow, iIn, -1); }
+  b[senseRow] = 0;
+  const beta = /** @type {number} */ (part.params.beta ?? part.params.gain ?? 1);
+  if (beta !== 0) {
+    const iOp = idx('outp');
+    const iOn = idx('outn');
+    // Injection into outp = +beta·I_sense → LHS: A[outp][senseRow] −= beta
+    if (iOp !== undefined) A.add(iOp, senseRow, -beta);
+    if (iOn !== undefined) A.add(iOn, senseRow, beta);
+  }
 }
 
 /**

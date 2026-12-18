@@ -94,13 +94,13 @@ const ledStepped = (was, now) => Math.abs(now - was) > 1e-3 * LED_I_RATED + 1e-3
  */
 const MNA_ONLY_KINDS = new Set([
   'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'zener', 'diode', 'vsource', 'isource', 'vcvs', 'vccs',
-  'transformer',
+  'ccvs', 'cccs', 'transformer',
 ]);
 
 /** Exact first public DC-analysis envelope. Expanding it requires a model proof. */
 const OPERATING_POINT_KINDS = new Set([
   'resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'npn', 'nmos', 'pmos', 'vsource', 'isource',
-  'vcvs', 'vccs', 'gnd', 'vcc',
+  'vcvs', 'vccs', 'ccvs', 'cccs', 'gnd', 'vcc',
 ]);
 
 const DIODE_OPERATING_POINT_PARAMS = new Set(['model', 'is', 'n', 'rs']);
@@ -187,6 +187,15 @@ function dcFloatingNets(parts, nets) {
       // propagates a DC reference. Its ideal control pins draw no current and
       // impose no common-mode constraint. A VCCS fixes no voltage anywhere.
       join(netFor(part, 'outp'), netFor(part, 'outn'));
+    } else if (part.kind === 'ccvs') {
+      // A CCVS has a 0V sensing short across (inp, inn) and a controlled
+      // voltage branch across (outp, outn); both pairs propagate DC reference.
+      join(netFor(part, 'inp'), netFor(part, 'inn'));
+      join(netFor(part, 'outp'), netFor(part, 'outn'));
+    } else if (part.kind === 'cccs') {
+      // A CCCS has a 0V sensing short across (inp, inn) which propagates DC
+      // reference; its output is a current source and fixes no voltage.
+      join(netFor(part, 'inp'), netFor(part, 'inn'));
     }
   }
   const hasGround = parts.some(p => p.kind === 'gnd' && netFor(p, 'gnd'));
@@ -5564,8 +5573,11 @@ export class BoardImpl {
             + `a and b both resolve to ${netA}, so its branch current is indeterminate`);
         }
       }
-      if (part.kind === 'vcvs' || part.kind === 'vccs') {
-        const parameter = part.kind === 'vcvs' ? 'gain' : 'gm';
+      if (part.kind === 'vcvs' || part.kind === 'vccs'
+          || part.kind === 'ccvs' || part.kind === 'cccs') {
+        const parameter = part.kind === 'vcvs' ? 'gain'
+          : part.kind === 'vccs' ? 'gm'
+          : part.kind === 'ccvs' ? 'rm' : 'beta';
         if (typeof part.params?.[parameter] !== 'number'
             || !Number.isFinite(part.params[parameter])) {
           throw new Error(`operatingPoint: unsupported ${part.kind} ${part.id}; `
@@ -5583,12 +5595,20 @@ export class BoardImpl {
               + `terminal ${terminal} is not connected to a supplied net`);
           }
         }
-        if (part.kind === 'vcvs') {
+        if (part.kind === 'vcvs' || part.kind === 'ccvs') {
           const outpNet = this._netForTerminal(part.id, 'outp');
           const outnNet = this._netForTerminal(part.id, 'outn');
           if (outpNet === outnNet) {
-            throw new Error(`operatingPoint: unsupported same-net ideal VCVS output ${part.id}; `
+            throw new Error(`operatingPoint: unsupported same-net ideal ${part.kind.toUpperCase()} output ${part.id}; `
               + `outp and outn both resolve to ${outpNet}`);
+          }
+        }
+        if (part.kind === 'ccvs' || part.kind === 'cccs') {
+          const inpNet = this._netForTerminal(part.id, 'inp');
+          const innNet = this._netForTerminal(part.id, 'inn');
+          if (inpNet === innNet) {
+            throw new Error(`operatingPoint: unsupported same-net ideal ${part.kind.toUpperCase()} sense branch ${part.id}; `
+              + `inp and inn both resolve to ${inpNet}`);
           }
         }
       }
