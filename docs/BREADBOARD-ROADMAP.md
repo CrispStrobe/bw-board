@@ -274,7 +274,12 @@ complete.
 - [ ] **ENG-32 · P2 · Links.** After ENG-03, connect serial, optical, FSK, parallel
   handshake and packet bridges.
   **Done when** each transports a known payload with bounded timing, loss or corruption is
-  visible and a disconnected receiver cannot obtain bytes by a host shortcut.
+  visible and a disconnected receiver cannot obtain bytes by a host shortcut. Parallel
+  request/acknowledge first stage implemented for LAB-15:
+  `test/lab15-parallel-handshake.test.mjs` wires a 74HC374 output latch with a gated
+  request/non-acknowledge capture clock (74HC04 + 74HC08), transfers all 256 byte values
+  exactly once, and verifies holding ACK pending stalls capture without duplication until
+  release. Serial, optical, FSK and packet bridges remain open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
