@@ -280,6 +280,12 @@ complete.
   floppy adapters independently.
   **Done when** each saves and reopens a known payload through its exposed interface,
   reports missing or malformed media and preserves the original image on a refused write.
+  SPI SD first stage implemented for LAB-18: `src/sdcard-spi.js` adds removable-card
+  `eject()`/`insert()` aborting in-flight traffic without committing partial writes, and
+  `test/lab18-sdcard-spi.test.mjs` reads/modifies/reopens one block through the VIA
+  bit-banged SPI master, verifies neighbouring blocks and out-of-range refusal, and checks
+  visible removal errors during read and write while the saved image remains intact.
+  Cassette, CompactFlash and floppy adapters remain open.
 
 - [ ] **ENG-34 · P2–P4 · Audio and DSP.** After ENG-04, test wavetable synthesis, drum
   timing, sampling and vocoding, then FIR, echo and pitch effects.
