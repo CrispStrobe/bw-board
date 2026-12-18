@@ -59,7 +59,7 @@ complete.
 
 ## BB-TTL · Continue the wired computer ladder
 
-- [ ] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/LADDERS.md) and
+- [x] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/LADDERS.md) and
   existing [SAP-1 parts](../src/devices/sap1-chips.js). Preserve 74LS193 pin names for
   PART-02 and UI-01. Idle both clocks high. Invert 74LS189 outputs and decrement before
   the POP read.
