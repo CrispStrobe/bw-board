@@ -1,0 +1,1367 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * High-Level SPICE Diagnostics, Streaming Simulation & `.measure` Engine
+ * (`SPICE-DIAG-STREAM`).
+ *
+ * Bridges `src/spice-parser.js` onto `bw-board`'s own `BoardImpl`, MNA solver,
+ * and native complex sparse LU AC engine (`src/ac.js`).
+ *
+ * Runtime-agnostic (zero external dependencies, no `node:` imports) so it runs
+ * identically in both browser and Node environments.
+ *
+ * @module
+ */
+
+import { BoardImpl } from './board.js';
+import {
+  SpiceError,
+  SpiceParseError,
+  SpiceCycleError,
+  SpiceConvergenceError,
+  SpiceSingularMatrixError,
+  parseSpiceNetlist,
+  evaluateSpiceExpr,
+  normalizeNodeName,
+} from './spice-parser.js';
+
+/**
+ * @typedef {object} SpiceDiagnostic
+ * @property {string} code
+ * @property {'error' | 'warning' | 'info'} severity
+ * @property {number|null} line
+ * @property {string[]} nodeIds
+ * @property {string[]} elementIds
+ * @property {string} message
+ * @property {string} hint
+ */
+
+// ─── Structured Netlist Validation / Diagnostics ────────────────────────────
+
+/**
+ * Validate a SPICE3 netlist (raw text or already-parsed object) and return
+ * structured, machine-actionable diagnostics without throwing on malformed
+ * decks.
+ *
+ * Detected codes:
+ *   - `PARSE_ERROR`
+ *   - `CYCLE_ERROR`
+ *   - `UNKNOWN_SUBCKT`
+ *   - `UNKNOWN_MODEL`
+ *   - `VOLTAGE_SOURCE_LOOP`
+ *   - `FLOATING_NODE`
+ *   - `NO_DC_PATH_TO_GROUND`
+ *
+ * @param {string|object} netlistOrParsed
+ * @param {object} [opts]
+ * @returns {{ valid: boolean, diagnostics: SpiceDiagnostic[], parsed: object|null }}
+ */
+export function validateSpiceNetlist(netlistOrParsed, opts = {}) {
+  /** @type {SpiceDiagnostic[]} */
+  const diagnostics = [];
+
+  let parsed = null;
+  if (typeof netlistOrParsed === 'string') {
+    try {
+      parsed = parseSpiceNetlist(netlistOrParsed, { ...opts, allowUnknownSubckt: true });
+    } catch (err) {
+      if (err instanceof SpiceCycleError) {
+        diagnostics.push({
+          code: 'CYCLE_ERROR',
+          severity: 'error',
+          line: err.line ?? null,
+          nodeIds: err.nodeIds ?? [],
+          elementIds: err.elementIds ?? [],
+          message: err.message,
+          hint: 'Break the circular .include, .lib, .param, or .subckt reference.',
+        });
+        return { valid: false, diagnostics, parsed: null };
+      }
+      if (err instanceof SpiceParseError || err instanceof SpiceError) {
+        diagnostics.push({
+          code: err.code || 'PARSE_ERROR',
+          severity: 'error',
+          line: err.line ?? null,
+          nodeIds: err.nodeIds ?? [],
+          elementIds: err.elementIds ?? [],
+          message: err.message,
+          hint: 'Check SPICE element syntax, node count, or directive arguments.',
+        });
+        return { valid: false, diagnostics, parsed: null };
+      }
+      diagnostics.push({
+        code: 'PARSE_ERROR',
+        severity: 'error',
+        line: null,
+        nodeIds: [],
+        elementIds: [],
+        message: String(err?.message ?? err),
+        hint: 'Check SPICE deck syntax.',
+      });
+      return { valid: false, diagnostics, parsed: null };
+    }
+  } else if (netlistOrParsed && typeof netlistOrParsed === 'object') {
+    parsed = netlistOrParsed;
+  } else {
+    diagnostics.push({
+      code: 'PARSE_ERROR',
+      severity: 'error',
+      line: null,
+      nodeIds: [],
+      elementIds: [],
+      message: 'Expected SPICE netlist string or parsed netlist object',
+      hint: 'Pass a SPICE deck string or the result of parseSpiceNetlist().',
+    });
+    return { valid: false, diagnostics, parsed: null };
+  }
+
+  // 1. Unknown subcircuits
+  for (const u of parsed.unknownSubckts ?? []) {
+    diagnostics.push({
+      code: 'UNKNOWN_SUBCKT',
+      severity: 'error',
+      line: u.line ?? null,
+      nodeIds: [],
+      elementIds: [u.name],
+      message: `Subcircuit "${u.subcktName}" referenced by "${u.name}" is not defined`,
+      hint: `Add a .subckt ${u.subcktName} ... .ends definition or .include the library defining it.`,
+    });
+  }
+
+  // 2. Unknown models & missing controlling voltage sources for H/F
+  const vsourceNames = new Set(
+    parsed.elements.filter((e) => e.kind === 'V').map((e) => e.name.toLowerCase()),
+  );
+  for (const el of parsed.elements) {
+    if ((el.kind === 'D' || el.kind === 'Q' || el.kind === 'M') && el.model) {
+      if (!parsed.models.has(el.model.toLowerCase())) {
+        diagnostics.push({
+          code: 'UNKNOWN_MODEL',
+          severity: 'error',
+          line: el.line ?? null,
+          nodeIds: [...el.nodes],
+          elementIds: [el.name],
+          message: `Model "${el.model}" referenced by "${el.name}" is not defined`,
+          hint: `Add a .model ${el.model} ... directive to the netlist.`,
+        });
+      }
+    }
+    if ((el.kind === 'H' || el.kind === 'F') && el.vctrl) {
+      if (!vsourceNames.has(el.vctrl.toLowerCase())) {
+        diagnostics.push({
+          code: 'PARSE_ERROR',
+          severity: 'error',
+          line: el.line ?? null,
+          nodeIds: [...el.nodes],
+          elementIds: [el.name],
+          message: `Controlling voltage source "${el.vctrl}" referenced by "${el.name}" does not exist`,
+          hint: `Define a voltage source "${el.vctrl}" (e.g. 0V sense source) in the circuit.`,
+        });
+      }
+    }
+  }
+
+  // 3. Voltage source loops (ideal voltage constraints: V, E output, H output)
+  /** @type {Map<string, Array<{ to: string, el: object }>>} */
+  const vAdj = new Map();
+  const addVEdge = (a, b, el) => {
+    if (!vAdj.has(a)) vAdj.set(a, []);
+    if (!vAdj.has(b)) vAdj.set(b, []);
+    vAdj.get(a).push({ to: b, el });
+    vAdj.get(b).push({ to: a, el });
+  };
+  const findVPath = (start, goal) => {
+    const visited = new Set([start]);
+    const queue = [{ node: start, pathNodes: [start], pathEls: [] }];
+    while (queue.length > 0) {
+      const { node, pathNodes, pathEls } = queue.shift();
+      for (const edge of vAdj.get(node) ?? []) {
+        if (edge.to === goal) {
+          return { nodes: [...pathNodes, goal], els: [...pathEls, edge.el] };
+        }
+        if (!visited.has(edge.to)) {
+          visited.add(edge.to);
+          queue.push({
+            node: edge.to,
+            pathNodes: [...pathNodes, edge.to],
+            pathEls: [...pathEls, edge.el],
+          });
+        }
+      }
+    }
+    return null;
+  };
+
+  for (const el of parsed.elements) {
+    if (el.kind === 'V' || el.kind === 'E' || el.kind === 'H') {
+      const [np, nn] = el.nodes;
+      if (np === nn) {
+        diagnostics.push({
+          code: 'VOLTAGE_SOURCE_LOOP',
+          severity: 'error',
+          line: el.line ?? null,
+          nodeIds: [np],
+          elementIds: [el.name],
+          message: `Voltage source "${el.name}" is shorted across node "${np}"`,
+          hint: 'Connect the positive and negative terminals to distinct nodes or insert a series resistor.',
+        });
+        continue;
+      }
+      const existing = findVPath(np, nn);
+      if (existing) {
+        const elIds = [...existing.els.map((e) => e.name), el.name];
+        const nodeIds = [...new Set(existing.nodes)];
+        diagnostics.push({
+          code: 'VOLTAGE_SOURCE_LOOP',
+          severity: 'error',
+          line: el.line ?? null,
+          nodeIds,
+          elementIds: elIds,
+          message: `Ideal voltage source loop detected involving ${elIds.join(', ')}`,
+          hint: 'Break the loop by inserting a small series resistance in at least one branch.',
+        });
+      } else {
+        addVEdge(np, nn, el);
+      }
+    }
+  }
+
+  // 4. Floating nodes (non-ground nodes with < 2 terminal connections)
+  /** @type {Map<string, string[]>} */
+  const nodeElements = new Map();
+  for (const el of parsed.elements) {
+    for (const n of el.nodes) {
+      if (!nodeElements.has(n)) nodeElements.set(n, []);
+      nodeElements.get(n).push(el.name);
+    }
+  }
+  for (const [node, els] of nodeElements) {
+    if (node === '0') continue;
+    if (els.length < 2) {
+      diagnostics.push({
+        code: 'FLOATING_NODE',
+        severity: 'error',
+        line: null,
+        nodeIds: [node],
+        elementIds: [...new Set(els)],
+        message: `Node "${node}" is floating (only ${els.length} terminal connected: ${els.join(', ')})`,
+        hint: `Connect node "${node}" to at least one additional element or ground (0).`,
+      });
+    }
+  }
+
+  // 5. DC path to ground (0)
+  const hasGround = nodeElements.has('0');
+  if (!hasGround && parsed.elements.length > 0) {
+    const allNodes = [...nodeElements.keys()];
+    diagnostics.push({
+      code: 'NO_DC_PATH_TO_GROUND',
+      severity: 'error',
+      line: null,
+      nodeIds: allNodes,
+      elementIds: parsed.elements.map((e) => e.name),
+      message: 'Circuit has no ground reference node (0 or GND)',
+      hint: 'Connect at least one reference node to ground (0).',
+    });
+  } else if (hasGround) {
+    /** @type {Map<string, Set<string>>} */
+    const dcAdj = new Map();
+    const addDcEdge = (a, b) => {
+      if (!a || !b || a === b) return;
+      if (!dcAdj.has(a)) dcAdj.set(a, new Set());
+      if (!dcAdj.has(b)) dcAdj.set(b, new Set());
+      dcAdj.get(a).add(b);
+      dcAdj.get(b).add(a);
+    };
+    for (const el of parsed.elements) {
+      switch (el.kind) {
+        case 'R':
+        case 'L':
+        case 'V':
+        case 'D':
+          addDcEdge(el.nodes[0], el.nodes[1]);
+          break;
+        case 'Q':
+          addDcEdge(el.nodes[1], el.nodes[2]); // B-E
+          addDcEdge(el.nodes[1], el.nodes[0]); // B-C
+          break;
+        case 'M':
+          addDcEdge(el.nodes[0], el.nodes[2]); // D-S (gate is DC-insulated)
+          break;
+        case 'E':
+        case 'H':
+          addDcEdge(el.nodes[0], el.nodes[1]); // output branch
+          break;
+        default:
+          // C, I, G, F output provide no DC path to ground
+          break;
+      }
+    }
+    const reached = new Set(['0']);
+    const queue = ['0'];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const nxt of dcAdj.get(cur) ?? []) {
+        if (!reached.has(nxt)) {
+          reached.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    const ungrounded = [...nodeElements.keys()].filter((n) => !reached.has(n));
+    if (ungrounded.length > 0) {
+      const touchedEls = new Set();
+      for (const n of ungrounded) {
+        for (const id of nodeElements.get(n) ?? []) touchedEls.add(id);
+      }
+      diagnostics.push({
+        code: 'NO_DC_PATH_TO_GROUND',
+        severity: 'error',
+        line: null,
+        nodeIds: ungrounded,
+        elementIds: [...touchedEls],
+        message: `Node(s) without DC path to ground: ${ungrounded.join(', ')}`,
+        hint: 'Add a high-value bleed resistor (e.g. 1G) to ground or check for series capacitors/current sources isolating the node.',
+      });
+    }
+  }
+
+  const valid = !diagnostics.some((d) => d.severity === 'error');
+  return { valid, diagnostics, parsed };
+}
+
+// ─── Compiler: Parsed SPICE Netlist → bw-board { parts, nets } ──────────────
+
+function buildSourceParams(el, tranHints = {}) {
+  const spec = el.spec ?? { dc: 0, hasExplicitDc: true, ac: null, waveform: null };
+  const isCurrent = el.kind === 'I';
+  const baseKey = isCurrent ? 'amps' : 'volts';
+
+  if (!spec.waveform) {
+    return { [baseKey]: spec.dc };
+  }
+
+  const wf = spec.waveform;
+  const defaultTstep = tranHints.tstep ?? 1e-6;
+  const defaultTstop = tranHints.tstop ?? 1e-3;
+
+  if (wf.type === 'sin') {
+    const t0Val = wf.offset + wf.amplitude * Math.sin((wf.phase * Math.PI) / 180);
+    return {
+      wave: 'spice-sine',
+      offset: wf.offset,
+      amplitude: wf.amplitude,
+      freq: wf.freq,
+      td: wf.td,
+      theta: wf.theta,
+      phase: wf.phase,
+      dcValue: spec.hasExplicitDc ? spec.dc : t0Val,
+    };
+  }
+  if (wf.type === 'pulse') {
+    const tr = wf.tr !== null && wf.tr > 0 ? wf.tr : Math.max(defaultTstep, 1e-9);
+    const tf = wf.tf !== null && wf.tf > 0 ? wf.tf : Math.max(defaultTstep, 1e-9);
+    const pw = wf.pw !== null ? wf.pw : Math.max(defaultTstop, tr + tf);
+    const per = wf.per !== null && wf.per > 0 ? wf.per : Math.max(defaultTstop * 2, tr + pw + tf + defaultTstep);
+    return {
+      wave: 'spice-pulse',
+      v1: wf.v1,
+      v2: wf.v2,
+      td: wf.td,
+      tr,
+      tf,
+      pw,
+      per,
+      dcValue: spec.hasExplicitDc ? spec.dc : wf.v1,
+    };
+  }
+  if (wf.type === 'exp') {
+    const tau1 = wf.tau1 !== null && wf.tau1 > 0 ? wf.tau1 : Math.max(defaultTstep, 1e-6);
+    const td2 = wf.td2 !== null ? wf.td2 : wf.td1 + 5 * tau1;
+    const tau2 = wf.tau2 !== null && wf.tau2 > 0 ? wf.tau2 : tau1;
+    return {
+      wave: 'spice-exp',
+      v1: wf.v1,
+      v2: wf.v2,
+      td1: wf.td1,
+      tau1,
+      td2,
+      tau2,
+      dcValue: spec.hasExplicitDc ? spec.dc : wf.v1,
+    };
+  }
+  if (wf.type === 'pwl') {
+    return {
+      wave: 'spice-pwl',
+      points: wf.points,
+      dcValue: spec.hasExplicitDc ? spec.dc : wf.points[0][1],
+    };
+  }
+  return { [baseKey]: spec.dc };
+}
+
+/**
+ * Compile a flattened parsed SPICE netlist into `bw-board` `{ parts, nets }`
+ * plus metadata for AC sources and controlling-source lookups.
+ *
+ * @param {object} parsed
+ * @param {object} [tranHints]
+ */
+export function compileSpiceToBoard(parsed, tranHints = {}) {
+  const parts = [];
+  /** @type {Map<string, Array<{ part: string, terminal: string }>>} */
+  const netTerms = new Map();
+
+  const connect = (netId, partId, terminal) => {
+    const nid = normalizeNodeName(netId);
+    if (!netTerms.has(nid)) netTerms.set(nid, []);
+    netTerms.get(nid).push({ part: partId, terminal });
+  };
+
+  // Explicit ground symbol on node '0'
+  parts.push({ id: '__GND__', kind: 'gnd', params: {}, terminals: ['gnd'] });
+  connect('0', '__GND__', 'gnd');
+
+  // Collect H/F elements that sense a V-source current so we can splice their
+  // 0V sensing branches in series with the target V-source's pos terminal.
+  /** @type {Map<string, Array<object>>} vctrlLower -> H/F elements */
+  const sensedBy = new Map();
+  for (const el of parsed.elements) {
+    if (el.kind === 'H' || el.kind === 'F') {
+      const key = el.vctrl.toLowerCase();
+      if (!sensedBy.has(key)) sensedBy.set(key, []);
+      sensedBy.get(key).push(el);
+    }
+  }
+
+  /** @type {Map<string, { partId: string, ac: { mag: number, phase: number }|null, kind: string }>} */
+  const sourceMeta = new Map();
+  /** @type {Map<string, { inp: string, inn: string }>} */
+  const senseWiring = new Map();
+
+  // First pass: wire V-sources and allocate series sense chains for any H/F referencing them
+  for (const el of parsed.elements) {
+    if (el.kind === 'V') {
+      const watchers = sensedBy.get(el.name.toLowerCase()) ?? [];
+      let posNode = el.nodes[0];
+      for (let w = 0; w < watchers.length; w++) {
+        const watcher = watchers[w];
+        const midNode = `__sense_${watcher.name}`;
+        senseWiring.set(watcher.name, { inp: posNode, inn: midNode });
+        posNode = midNode;
+      }
+      const params = buildSourceParams(el, tranHints);
+      parts.push({
+        id: el.name,
+        kind: 'vsource',
+        params,
+        terminals: ['pos', 'neg'],
+      });
+      connect(posNode, el.name, 'pos');
+      connect(el.nodes[1], el.name, 'neg');
+      sourceMeta.set(el.name.toLowerCase(), {
+        partId: el.name,
+        ac: el.spec?.ac ?? null,
+        kind: 'vsource',
+      });
+    }
+  }
+
+  // Second pass: all other elements
+  for (const el of parsed.elements) {
+    switch (el.kind) {
+      case 'V':
+        break; // already handled above
+
+      case 'I': {
+        // SPICE: I1 n+ n- val draws current from n+ to n-.
+        // bw-board isource injects current into pos and extracts from neg.
+        const params = buildSourceParams(el, tranHints);
+        parts.push({
+          id: el.name,
+          kind: 'isource',
+          params,
+          terminals: ['pos', 'neg'],
+        });
+        connect(el.nodes[1], el.name, 'pos');
+        connect(el.nodes[0], el.name, 'neg');
+        sourceMeta.set(el.name.toLowerCase(), {
+          partId: el.name,
+          ac: el.spec?.ac ?? null,
+          kind: 'isource',
+        });
+        break;
+      }
+
+      case 'R':
+        parts.push({
+          id: el.name,
+          kind: 'resistor',
+          params: { ohms: el.value },
+          terminals: ['a', 'b'],
+        });
+        connect(el.nodes[0], el.name, 'a');
+        connect(el.nodes[1], el.name, 'b');
+        break;
+
+      case 'C': {
+        const params = { farads: el.value };
+        parts.push({
+          id: el.name,
+          kind: 'capacitor',
+          params,
+          terminals: ['a', 'b'],
+        });
+        connect(el.nodes[0], el.name, 'a');
+        connect(el.nodes[1], el.name, 'b');
+        break;
+      }
+
+      case 'L': {
+        const params = { henrys: el.value };
+        parts.push({
+          id: el.name,
+          kind: 'inductor',
+          params,
+          terminals: ['a', 'b'],
+        });
+        connect(el.nodes[0], el.name, 'a');
+        connect(el.nodes[1], el.name, 'b');
+        break;
+      }
+
+      case 'D': {
+        const model = parsed.models.get(el.model.toLowerCase());
+        const mp = model?.params ?? {};
+        const params = {
+          model: 'shockley',
+          is: Number.isFinite(mp.is) ? mp.is : 1e-14,
+          n: Number.isFinite(mp.n) ? mp.n : 1,
+          rs: Number.isFinite(mp.rs) ? mp.rs : 0,
+        };
+        parts.push({
+          id: el.name,
+          kind: 'diode',
+          params,
+          terminals: ['anode', 'cathode'],
+        });
+        connect(el.nodes[0], el.name, 'anode');
+        connect(el.nodes[1], el.name, 'cathode');
+        break;
+      }
+
+      case 'Q': {
+        const model = parsed.models.get(el.model.toLowerCase());
+        const mp = model?.params ?? {};
+        const isPnp = model?.type === 'PNP';
+        const params = isPnp
+          ? {
+              beta: Number.isFinite(mp.bf) ? mp.bf : 100,
+              is: Number.isFinite(mp.is) ? mp.is : 1e-14,
+              n: Number.isFinite(mp.nf) ? mp.nf : (Number.isFinite(mp.n) ? mp.n : 1),
+            }
+          : {
+              model: 'shockley',
+              beta: Number.isFinite(mp.bf) ? mp.bf : 100,
+              br: Number.isFinite(mp.br) ? mp.br : 1,
+              is: Number.isFinite(mp.is) ? mp.is : 1e-14,
+              n: Number.isFinite(mp.nf) ? mp.nf : (Number.isFinite(mp.n) ? mp.n : 1),
+              ...(Number.isFinite(mp.vaf) ? { vaf: mp.vaf } : {}),
+              ...(Number.isFinite(mp.ikf) ? { ikf: mp.ikf } : {}),
+              ...(Number.isFinite(mp.rb) ? { rb: mp.rb } : {}),
+              ...(Number.isFinite(mp.rc) ? { rc: mp.rc } : {}),
+              ...(Number.isFinite(mp.cje) ? { cje: mp.cje } : {}),
+              ...(Number.isFinite(mp.cjc) ? { cjc: mp.cjc } : {}),
+              ...(Number.isFinite(mp.tf) ? { tf: mp.tf } : {}),
+            };
+        parts.push({
+          id: el.name,
+          kind: isPnp ? 'pnp' : 'npn',
+          params,
+          terminals: ['collector', 'base', 'emitter'],
+        });
+        connect(el.nodes[0], el.name, 'collector');
+        connect(el.nodes[1], el.name, 'base');
+        connect(el.nodes[2], el.name, 'emitter');
+        break;
+      }
+
+      case 'M': {
+        const model = parsed.models.get(el.model.toLowerCase());
+        const mp = model?.params ?? {};
+        const isPmos = model?.type === 'PMOS';
+        const ip = el.params ?? {};
+        const params = {
+          model: 'level1',
+          vth: Number.isFinite(mp.vto) ? mp.vto : (Number.isFinite(mp.vth) ? mp.vth : (isPmos ? -0.7 : 0.7)),
+          kp: Number.isFinite(mp.kp) ? mp.kp : 2e-5,
+          w: Number.isFinite(ip.w) ? ip.w : (Number.isFinite(mp.w) ? mp.w : 1e-4),
+          l: Number.isFinite(ip.l) ? ip.l : (Number.isFinite(mp.l) ? mp.l : 1e-4),
+          lambda: Number.isFinite(mp.lambda) ? mp.lambda : 0,
+          ...(Number.isFinite(mp.gamma) ? { gamma: mp.gamma } : {}),
+          ...(Number.isFinite(mp.phi) ? { phi: mp.phi } : {}),
+        };
+        parts.push({
+          id: el.name,
+          kind: isPmos ? 'pmos' : 'nmos',
+          params,
+          terminals: ['drain', 'gate', 'source', 'bulk'],
+        });
+        connect(el.nodes[0], el.name, 'drain');
+        connect(el.nodes[1], el.name, 'gate');
+        connect(el.nodes[2], el.name, 'source');
+        connect(el.nodes[3], el.name, 'bulk');
+        break;
+      }
+
+      case 'E':
+        parts.push({
+          id: el.name,
+          kind: 'vcvs',
+          params: { gain: el.value },
+          terminals: ['outp', 'outn', 'inp', 'inn'],
+        });
+        connect(el.nodes[0], el.name, 'outp');
+        connect(el.nodes[1], el.name, 'outn');
+        connect(el.nodes[2], el.name, 'inp');
+        connect(el.nodes[3], el.name, 'inn');
+        break;
+
+      case 'G':
+        // SPICE: G1 n+ n- nc+ nc- gm draws current from n+ to n-.
+        // bw-board vccs injects +gm*(V(inp)-V(inn)) into outp, extracts from outn.
+        parts.push({
+          id: el.name,
+          kind: 'vccs',
+          params: { gm: el.value },
+          terminals: ['outp', 'outn', 'inp', 'inn'],
+        });
+        connect(el.nodes[1], el.name, 'outp');
+        connect(el.nodes[0], el.name, 'outn');
+        connect(el.nodes[2], el.name, 'inp');
+        connect(el.nodes[3], el.name, 'inn');
+        break;
+
+      case 'H': {
+        const sense = senseWiring.get(el.name);
+        if (!sense) {
+          throw new SpiceParseError(
+            `CCVS "${el.name}" references unknown controlling voltage source "${el.vctrl}"`,
+            { line: el.line, elementIds: [el.name] },
+          );
+        }
+        parts.push({
+          id: el.name,
+          kind: 'ccvs',
+          params: { rm: el.value },
+          terminals: ['outp', 'outn', 'inp', 'inn'],
+        });
+        connect(el.nodes[0], el.name, 'outp');
+        connect(el.nodes[1], el.name, 'outn');
+        connect(sense.inp, el.name, 'inp');
+        connect(sense.inn, el.name, 'inn');
+        break;
+      }
+
+      case 'F': {
+        const sense = senseWiring.get(el.name);
+        if (!sense) {
+          throw new SpiceParseError(
+            `CCCS "${el.name}" references unknown controlling voltage source "${el.vctrl}"`,
+            { line: el.line, elementIds: [el.name] },
+          );
+        }
+        // SPICE: F1 n+ n- Vctrl gain draws current from n+ to n-.
+        // bw-board cccs injects +beta*I_sense into outp, extracts from outn.
+        parts.push({
+          id: el.name,
+          kind: 'cccs',
+          params: { beta: el.value },
+          terminals: ['outp', 'outn', 'inp', 'inn'],
+        });
+        connect(el.nodes[1], el.name, 'outp');
+        connect(el.nodes[0], el.name, 'outn');
+        connect(sense.inp, el.name, 'inp');
+        connect(sense.inn, el.name, 'inn');
+        break;
+      }
+
+      default:
+        throw new SpiceParseError(`Unsupported compiled element kind "${el.kind}"`, {
+          line: el.line, elementIds: [el.name],
+        });
+    }
+  }
+
+  const nets = [...netTerms.entries()].map(([id, terminals]) => ({ id, terminals }));
+  const userNodes = parsed.nodes.filter((n) => n !== '0' && !n.startsWith('__sense_'));
+
+  return { parts, nets, sourceMeta, userNodes };
+}
+
+// ─── AC Frequency Grid Generator ────────────────────────────────────────────
+
+/**
+ * Generate a SPICE3 `.ac` frequency grid (`dec`, `oct`, or `lin`).
+ *
+ * @param {'dec'|'oct'|'lin'} sweepType
+ * @param {number} points
+ * @param {number} fstart
+ * @param {number} fstop
+ * @returns {number[]}
+ */
+export function generateAcFrequencies(sweepType, points, fstart, fstop) {
+  if (!(fstart > 0) || !(fstop >= fstart) || !(points >= 1)) {
+    throw new SpiceParseError(`Invalid .ac sweep range: ${sweepType} ${points} ${fstart} ${fstop}`);
+  }
+  const freqs = [];
+  if (sweepType === 'lin') {
+    if (points === 1 || fstart === fstop) return [fstart];
+    for (let k = 0; k < points; k++) {
+      freqs.push(fstart + ((fstop - fstart) * k) / (points - 1));
+    }
+    return freqs;
+  }
+  const base = sweepType === 'oct' ? 2 : 10;
+  let k = 0;
+  while (true) {
+    const f = fstart * Math.pow(base, k / points);
+    if (f > fstop * (1 + 1e-12)) break;
+    freqs.push(Math.min(f, fstop));
+    if (f >= fstop * (1 - 1e-12)) break;
+    k++;
+    if (k > 100000) break;
+  }
+  if (freqs.length === 0) freqs.push(fstart);
+  return freqs;
+}
+
+// ─── .measure Evaluator ─────────────────────────────────────────────────────
+
+/**
+ * Evaluate a signal expression like `V(out)`, `V(a,b)`, `VM(out)`, `VDB(out)`,
+ * `VP(out)`, `I(V1)` across a swept trace.
+ */
+function sampleSignalExpr(expr, data, analysis) {
+  const s = expr.trim();
+
+  // AC magnitude / dB / phase functions
+  const acFn = /^(vm|vdb|vp|vr|vi)\(([^)]+)\)$/i.exec(s);
+  if (acFn && analysis === 'ac') {
+    const fn = acFn[1].toLowerCase();
+    const node = normalizeNodeName(acFn[2]);
+    const series = data.nodes[node];
+    if (!series) throw new Error(`Unknown AC node "${node}"`);
+    return series.map((pt) => {
+      if (fn === 'vm') return pt.mag;
+      if (fn === 'vdb') return pt.magDb;
+      if (fn === 'vp') return pt.phaseDeg;
+      if (fn === 'vr') return pt.re;
+      return pt.im;
+    });
+  }
+
+  // V(node) or V(a,b)
+  const vMatch = /^v\(([^,)]+)(?:,([^)]+))?\)$/i.exec(s);
+  if (vMatch) {
+    const n1 = normalizeNodeName(vMatch[1]);
+    const n2 = vMatch[2] ? normalizeNodeName(vMatch[2]) : null;
+    const getSeries = (n) => {
+      if (n === '0') return null;
+      if (analysis === 'tran') return data.waveforms[n];
+      if (analysis === 'dc') return data.points.map((p) => p.nodeVoltages[n] ?? 0);
+      if (analysis === 'ac') return data.nodes[n]?.map((pt) => pt.mag);
+      return null;
+    };
+    const len = analysis === 'tran' ? data.times.length
+      : analysis === 'dc' ? data.sweepValues.length
+        : data.frequencies.length;
+    const s1 = n1 === '0' ? new Array(len).fill(0) : getSeries(n1);
+    if (!s1) throw new Error(`Unknown node "${n1}" in expression "${expr}"`);
+    if (!n2 || n2 === '0') return s1;
+    const s2 = getSeries(n2);
+    if (!s2) throw new Error(`Unknown node "${n2}" in expression "${expr}"`);
+    return s1.map((v, i) => v - s2[i]);
+  }
+
+  // I(Vsource)
+  const iMatch = /^i\(([^)]+)\)$/i.exec(s);
+  if (iMatch) {
+    const src = iMatch[1].trim().toLowerCase();
+    if (analysis === 'dc') {
+      return data.points.map((p) => {
+        for (const [k, v] of Object.entries(p.branchCurrents)) {
+          if (k.toLowerCase() === src) return v;
+        }
+        return 0;
+      });
+    }
+    if (analysis === 'tran' && data.currents) {
+      for (const [k, v] of Object.entries(data.currents)) {
+        if (k.toLowerCase() === src) return v;
+      }
+    }
+    throw new Error(`Current trace "${expr}" not available for ${analysis}`);
+  }
+
+  throw new Error(`Unsupported .measure signal expression "${expr}"`);
+}
+
+function findCrossing(xs, ys, targetVal, edge = 'cross', count = 1, td = -Infinity) {
+  const crossings = [];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] < td) continue;
+    const y0 = ys[i - 1] - targetVal;
+    const y1 = ys[i] - targetVal;
+    const isRise = y0 <= 0 && y1 > 0;
+    const isFall = y0 >= 0 && y1 < 0;
+    if ((edge === 'rise' && isRise) || (edge === 'fall' && isFall) || (edge === 'cross' && (isRise || isFall))) {
+      const denom = ys[i] - ys[i - 1];
+      const frac = denom !== 0 ? (targetVal - ys[i - 1]) / denom : 0;
+      const xCross = xs[i - 1] + frac * (xs[i] - xs[i - 1]);
+      if (xCross >= td) crossings.push(xCross);
+    }
+  }
+  if (crossings.length === 0) return null;
+  if (count === -1) return crossings[crossings.length - 1];
+  return crossings[count - 1] ?? null;
+}
+
+function interpAt(xs, ys, xTarget) {
+  if (xs.length === 0) return null;
+  if (xTarget <= xs[0]) return ys[0];
+  if (xTarget >= xs[xs.length - 1]) return ys[ys.length - 1];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] >= xTarget) {
+      const dx = xs[i] - xs[i - 1];
+      const frac = dx !== 0 ? (xTarget - xs[i - 1]) / dx : 0;
+      return ys[i - 1] + frac * (ys[i] - ys[i - 1]);
+    }
+  }
+  return ys[ys.length - 1];
+}
+
+/**
+ * Evaluate parsed `.measure` directives against completed analysis results.
+ *
+ * @param {Array<object>} measures
+ * @param {{ op?: object, dc?: object, tran?: object, ac?: object }} results
+ * @param {Record<string, number>} [params]
+ * @returns {Array<{ kind: 'measure', analysis: string, name: string, value: number|null, ok: boolean, error?: string }>}
+ */
+export function evaluateMeasures(measures, results, params = {}) {
+  const scope = new Map(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  const out = [];
+
+  for (const m of measures) {
+    const record = (value, error = undefined) => {
+      const ok = value !== null && Number.isFinite(value) && !error;
+      if (ok) scope.set(m.name.toLowerCase(), value);
+      out.push({
+        kind: 'measure',
+        analysis: m.analysis,
+        name: m.name,
+        value: ok ? value : null,
+        ok,
+        ...(error ? { error } : {}),
+      });
+    };
+
+    try {
+      if (m.kind === 'param') {
+        const val = evaluateSpiceExpr(m.expr, scope, m.line);
+        record(val);
+        continue;
+      }
+
+      const data = results[m.analysis];
+      if (!data) {
+        record(null, `No ${m.analysis} analysis results available for .measure "${m.name}"`);
+        continue;
+      }
+
+      const xs = m.analysis === 'tran' ? data.times
+        : m.analysis === 'dc' ? data.sweepValues
+          : m.analysis === 'ac' ? data.frequencies
+            : [];
+
+      if (m.kind === 'trig_targ') {
+        const trigYs = sampleSignalExpr(m.trig.expr, data, m.analysis);
+        const targYs = sampleSignalExpr(m.targ.expr, data, m.analysis);
+        const trigVal = evaluateSpiceExpr(m.trig.val, scope, m.line);
+        const targVal = evaluateSpiceExpr(m.targ.val, scope, m.line);
+        const trigTd = m.trig.td !== null ? evaluateSpiceExpr(m.trig.td, scope, m.line) : -Infinity;
+        const targTd = m.targ.td !== null ? evaluateSpiceExpr(m.targ.td, scope, m.line) : -Infinity;
+        const t1 = findCrossing(xs, trigYs, trigVal, m.trig.edge, m.trig.count, trigTd);
+        const t2 = findCrossing(xs, targYs, targVal, m.targ.edge, m.targ.count, Math.max(targTd, t1 ?? -Infinity));
+        if (t1 === null || t2 === null) {
+          record(null, `Crossing not found for TRIG/TARG in "${m.name}"`);
+        } else {
+          record(t2 - t1);
+        }
+        continue;
+      }
+
+      if (m.kind === 'when') {
+        const ys = sampleSignalExpr(m.when.expr, data, m.analysis);
+        const val = evaluateSpiceExpr(m.when.val, scope, m.line);
+        const td = m.when.td !== null ? evaluateSpiceExpr(m.when.td, scope, m.line) : -Infinity;
+        const xCross = findCrossing(xs, ys, val, m.when.edge, m.when.count, td);
+        if (xCross === null) record(null, `Condition never met in "${m.name}"`);
+        else record(xCross);
+        continue;
+      }
+
+      if (m.kind === 'find_when') {
+        const condYs = sampleSignalExpr(m.when.expr, data, m.analysis);
+        const targetYs = sampleSignalExpr(m.expr, data, m.analysis);
+        const val = evaluateSpiceExpr(m.when.val, scope, m.line);
+        const td = m.when.td !== null ? evaluateSpiceExpr(m.when.td, scope, m.line) : -Infinity;
+        const xCross = findCrossing(xs, condYs, val, m.when.edge, m.when.count, td);
+        if (xCross === null) record(null, `WHEN condition never met in "${m.name}"`);
+        else record(interpAt(xs, targetYs, xCross));
+        continue;
+      }
+
+      if (m.kind === 'find_at') {
+        const targetYs = sampleSignalExpr(m.expr, data, m.analysis);
+        const xAt = evaluateSpiceExpr(m.at, scope, m.line);
+        record(interpAt(xs, targetYs, xAt));
+        continue;
+      }
+
+      // Aggregates: min, max, avg, rms, pp, integ
+      const ys = sampleSignalExpr(m.expr, data, m.analysis);
+      const xFrom = m.from !== null ? evaluateSpiceExpr(m.from, scope, m.line) : -Infinity;
+      const xTo = m.to !== null ? evaluateSpiceExpr(m.to, scope, m.line) : Infinity;
+      const wXs = [];
+      const wYs = [];
+      for (let i = 0; i < xs.length; i++) {
+        if (xs[i] >= xFrom && xs[i] <= xTo) {
+          wXs.push(xs[i]);
+          wYs.push(ys[i]);
+        }
+      }
+      if (wYs.length === 0) {
+        record(null, `Empty measurement window in "${m.name}"`);
+        continue;
+      }
+
+      if (m.kind === 'min') {
+        record(Math.min(...wYs));
+      } else if (m.kind === 'max') {
+        record(Math.max(...wYs));
+      } else if (m.kind === 'pp') {
+        record(Math.max(...wYs) - Math.min(...wYs));
+      } else if (m.kind === 'avg' || m.kind === 'rms' || m.kind === 'integ') {
+        if (wXs.length === 1 || wXs[wXs.length - 1] === wXs[0]) {
+          const val = m.kind === 'rms' ? Math.abs(wYs[0]) : (m.kind === 'integ' ? 0 : wYs[0]);
+          record(val);
+        } else {
+          let area = 0;
+          for (let i = 1; i < wXs.length; i++) {
+            const dx = wXs[i] - wXs[i - 1];
+            if (m.kind === 'rms') {
+              area += 0.5 * (wYs[i - 1] * wYs[i - 1] + wYs[i] * wYs[i]) * dx;
+            } else {
+              area += 0.5 * (wYs[i - 1] + wYs[i]) * dx;
+            }
+          }
+          const span = wXs[wXs.length - 1] - wXs[0];
+          if (m.kind === 'integ') record(area);
+          else if (m.kind === 'avg') record(area / span);
+          else record(Math.sqrt(Math.max(0, area / span)));
+        }
+      } else {
+        record(null, `Unsupported .measure kind "${m.kind}"`);
+      }
+    } catch (err) {
+      record(null, String(err?.message ?? err));
+    }
+  }
+
+  return out;
+}
+
+// ─── Helper: Operating Point Extraction ─────────────────────────────────────
+
+function readBoardOp(board, userNodes, sourceMeta) {
+  let opResult = null;
+  try {
+    opResult = board.operatingPoint({ waveformBias: 'time-zero', junctions: 'explicit' });
+  } catch {
+    // Fallback for elements outside operatingPoint()'s strict whitelist (e.g. PNP)
+    board.advanceTo(0n);
+    const warnings = board.getWarnings?.() ?? [];
+    if (warnings.some((w) => /converg/i.test(w.message ?? ''))) {
+      throw new SpiceConvergenceError('DC operating point failed to converge');
+    }
+    const nodeVoltages = { '0': 0 };
+    for (const n of userNodes) nodeVoltages[n] = board.nodeVoltage(n);
+    const branchCurrents = {};
+    for (const { partId, kind } of sourceMeta.values()) {
+      if (kind === 'vsource') {
+        try { branchCurrents[partId] = -board.branchCurrent(partId, 'pos'); } catch { branchCurrents[partId] = 0; }
+      }
+    }
+    return { nodeVoltages, branchCurrents, converged: true };
+  }
+
+  if (opResult.converged === false) {
+    throw new SpiceConvergenceError('DC operating point failed to converge');
+  }
+  const nodeVoltages = { '0': 0 };
+  for (const n of userNodes) {
+    nodeVoltages[n] = opResult.nodeVoltages.get(n) ?? 0;
+  }
+  const branchCurrents = {};
+  for (const { partId, kind } of sourceMeta.values()) {
+    if (kind === 'vsource') {
+      branchCurrents[partId] = opResult.branchCurrents.get(partId)?.get('pos') ?? 0;
+    }
+  }
+  return { nodeVoltages, branchCurrents, converged: true };
+}
+
+function checkAborted(signal) {
+  if (signal?.aborted) {
+    const err = new SpiceError('Simulation aborted by caller', { code: 'ABORTED' });
+    throw err;
+  }
+}
+
+// ─── Streaming & Batch Simulation Entrypoints ───────────────────────────────
+
+/**
+ * Run all analyses in a SPICE3 deck as an `AsyncIterableIterator`, yielding
+ * progressive structured chunks (`op`, `dc`, `tran`, `ac`, `measure`).
+ *
+ * Supports cancellation via `opts.signal` (`AbortSignal`) and configurable
+ * chunk sizes (`opts.chunkSize`, default 64 samples per `tran`/`dc` chunk).
+ *
+ * @param {string|object} netlistOrParsed
+ * @param {object} [opts]
+ * @param {AbortSignal} [opts.signal]
+ * @param {number} [opts.chunkSize=64]
+ * @param {boolean} [opts.validate=true]
+ * @param {Map<string, string>|Record<string, string>} [opts.includes]
+ * @param {Function} [opts.includeResolver]
+ */
+export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
+  const { signal, chunkSize = 64, validate = true } = opts;
+  checkAborted(signal);
+
+  const parsed = typeof netlistOrParsed === 'string'
+    ? parseSpiceNetlist(netlistOrParsed, opts)
+    : netlistOrParsed;
+
+  if (validate) {
+    const check = validateSpiceNetlist(parsed);
+    if (!check.valid) {
+      const first = check.diagnostics.find((d) => d.severity === 'error') ?? check.diagnostics[0];
+      if (first.code === 'VOLTAGE_SOURCE_LOOP') {
+        throw new SpiceSingularMatrixError(first.message, {
+          line: first.line,
+          nodeIds: first.nodeIds,
+          elementIds: first.elementIds,
+        });
+      }
+      throw new SpiceParseError(first.message, {
+        code: first.code,
+        line: first.line,
+        nodeIds: first.nodeIds,
+        elementIds: first.elementIds,
+      });
+    }
+  }
+
+  const tranDirective = parsed.analyses.find((a) => a.type === 'tran');
+  const tranHints = tranDirective ? { tstep: tranDirective.tstep, tstop: tranDirective.tstop } : {};
+  const compiled = compileSpiceToBoard(parsed, tranHints);
+
+  // If no explicit analysis directive is present, default to `.op`
+  const analyses = parsed.analyses.length > 0 ? parsed.analyses : [{ type: 'op' }];
+
+  /** @type {{ op?: object, dc?: object, tran?: object, ac?: object }} */
+  const completed = {};
+
+  for (const analysis of analyses) {
+    checkAborted(signal);
+
+    if (analysis.type === 'op') {
+      const board = new BoardImpl(5);
+      board.setNetlist(compiled.parts, compiled.nets);
+      const op = readBoardOp(board, compiled.userNodes, compiled.sourceMeta);
+      const chunk = { kind: 'op', ...op };
+      completed.op = op;
+      yield chunk;
+      continue;
+    }
+
+    if (analysis.type === 'dc') {
+      const srcMeta = compiled.sourceMeta.get(analysis.source.toLowerCase());
+      if (!srcMeta) {
+        throw new SpiceParseError(`DC sweep source "${analysis.source}" not found`, {
+          line: analysis.line, elementIds: [analysis.source],
+        });
+      }
+      if (analysis.step === 0 || (analysis.stop - analysis.start) * analysis.step < 0) {
+        throw new SpiceParseError(`Invalid .dc step ${analysis.step} from ${analysis.start} to ${analysis.stop}`, {
+          line: analysis.line,
+        });
+      }
+      const sweepValues = [];
+      const dir = analysis.step > 0 ? 1 : -1;
+      for (let k = 0; k < 100000; k++) {
+        const v = analysis.start + k * analysis.step;
+        if (dir * (v - analysis.stop) > Math.abs(analysis.step) * 1e-9) break;
+        sweepValues.push(v);
+      }
+      const board = new BoardImpl(5);
+      board.setNetlist(compiled.parts, compiled.nets);
+      const paramKey = srcMeta.kind === 'isource' ? 'amps' : 'volts';
+
+      const allPoints = [];
+      const chunkSz = Math.max(1, chunkSize);
+      for (let i = 0; i < sweepValues.length; i += chunkSz) {
+        checkAborted(signal);
+        const sliceVals = sweepValues.slice(i, i + chunkSz);
+        const slicePts = [];
+        for (const val of sliceVals) {
+          board.setPartParam(srcMeta.partId, paramKey, val);
+          const pt = readBoardOp(board, compiled.userNodes, compiled.sourceMeta);
+          slicePts.push({ value: val, ...pt });
+          allPoints.push({ value: val, ...pt });
+        }
+        const done = i + sliceVals.length >= sweepValues.length;
+        yield {
+          kind: 'dc',
+          source: srcMeta.partId,
+          sweepValues: sliceVals,
+          points: slicePts,
+          progress: (i + sliceVals.length) / sweepValues.length,
+          done,
+        };
+      }
+      completed.dc = { source: srcMeta.partId, sweepValues, points: allPoints };
+      continue;
+    }
+
+    if (analysis.type === 'tran') {
+      const { tstep, tstop, tstart = 0, tmax, uic } = analysis;
+      if (!(tstep > 0) || !(tstop > 0)) {
+        throw new SpiceParseError(`Invalid .tran parameters: tstep=${tstep}, tstop=${tstop}`, {
+          line: analysis.line,
+        });
+      }
+      const dt = tmax !== null && tmax > 0 ? Math.min(tstep, tmax) : tstep;
+      const totalSteps = Math.max(1, Math.ceil(tstop / dt));
+      const board = new BoardImpl(5);
+      board.setNetlist(compiled.parts, compiled.nets);
+
+      if (!uic) {
+        try {
+          board.initializeTransientFromOperatingPoint({ fallback: 'proven-zero-state' });
+        } catch {
+          // If the circuit contains elements outside strict OP initialization (e.g. PNP),
+          // proceed from zero-state transient start.
+        }
+      }
+
+      const allTimes = [];
+      /** @type {Record<string, number[]>} */
+      const allWaveforms = {};
+      for (const n of compiled.userNodes) allWaveforms[n] = [];
+      /** @type {Record<string, number[]>} */
+      const allCurrents = {};
+      for (const { partId, kind } of compiled.sourceMeta.values()) {
+        if (kind === 'vsource') allCurrents[partId] = [];
+      }
+
+      const sampleAt = (tSec, chunkTimes, chunkWaves) => {
+        if (tSec < tstart - 1e-15) return;
+        allTimes.push(tSec);
+        chunkTimes.push(tSec);
+        for (const n of compiled.userNodes) {
+          const v = board.nodeVoltage(n);
+          allWaveforms[n].push(v);
+          chunkWaves[n].push(v);
+        }
+        for (const srcId of Object.keys(allCurrents)) {
+          let cur = 0;
+          try { cur = -board.branchCurrent(srcId, 'pos'); } catch { cur = 0; }
+          allCurrents[srcId].push(cur);
+        }
+      };
+
+      const chunkSz = Math.max(1, chunkSize);
+      let chunkTimes = [];
+      let chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
+
+      // Initial sample at t = 0
+      sampleAt(0, chunkTimes, chunkWaves);
+
+      for (let step = 1; step <= totalSteps; step++) {
+        checkAborted(signal);
+        const tSec = Math.min(step * dt, tstop);
+        const tNs = BigInt(Math.max(1, Math.round(tSec * 1e9)));
+        board.advanceTo(tNs);
+        sampleAt(tSec, chunkTimes, chunkWaves);
+
+        const isLast = step === totalSteps;
+        if (chunkTimes.length >= chunkSz || isLast) {
+          yield {
+            kind: 'tran',
+            times: chunkTimes,
+            waveforms: chunkWaves,
+            progress: step / totalSteps,
+            done: isLast,
+          };
+          chunkTimes = [];
+          chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
+        }
+      }
+      completed.tran = { times: allTimes, waveforms: allWaveforms, currents: allCurrents };
+      continue;
+    }
+
+    if (analysis.type === 'ac') {
+      const frequencies = generateAcFrequencies(
+        analysis.sweepType, analysis.points, analysis.fstart, analysis.fstop,
+      );
+      // Pick AC stimulus source: first source with explicit `AC` spec, else first vsource
+      let acSrc = null;
+      for (const meta of compiled.sourceMeta.values()) {
+        if (meta.ac) { acSrc = meta; break; }
+      }
+      if (!acSrc) {
+        for (const meta of compiled.sourceMeta.values()) {
+          if (meta.kind === 'vsource') { acSrc = meta; break; }
+        }
+      }
+      if (!acSrc) {
+        throw new SpiceParseError('No AC voltage or current source found for .ac analysis', {
+          line: analysis.line,
+        });
+      }
+
+      const board = new BoardImpl(5);
+      board.setNetlist(compiled.parts, compiled.nets);
+      const rows = board.runAc({
+        sourceId: acSrc.partId,
+        frequencies,
+        probes: compiled.userNodes,
+        analysisProfile: 'source-analysis-v1',
+        nodeRegularizationSiemens: 1e-12,
+      });
+
+      const acMag = acSrc.ac?.mag ?? 1;
+      const acPhaseDeg = acSrc.ac?.phase ?? 0;
+
+      /** @type {Record<string, Array<{ hz: number, mag: number, magDb: number, phaseDeg: number, re: number, im: number }>>} */
+      const nodes = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
+      for (const row of rows) {
+        for (const n of compiled.userNodes) {
+          const entry = row.results.get(n) ?? { mag: 0, phaseDeg: 0 };
+          const mag = entry.mag * acMag;
+          let phaseDeg = entry.phaseDeg + acPhaseDeg;
+          while (phaseDeg > 180) phaseDeg -= 360;
+          while (phaseDeg <= -180) phaseDeg += 360;
+          const rad = (phaseDeg * Math.PI) / 180;
+          nodes[n].push({
+            hz: row.hz,
+            mag,
+            magDb: 20 * Math.log10(Math.max(mag, 1e-30)),
+            phaseDeg,
+            re: mag * Math.cos(rad),
+            im: mag * Math.sin(rad),
+          });
+        }
+      }
+
+      completed.ac = { sweepType: analysis.sweepType, frequencies, nodes };
+      yield {
+        kind: 'ac',
+        sweepType: analysis.sweepType,
+        frequencies,
+        nodes,
+        progress: 1,
+        done: true,
+      };
+      continue;
+    }
+  }
+
+  // Evaluate `.measure` directives across completed analyses
+  if (parsed.measures.length > 0) {
+    const measureResults = evaluateMeasures(parsed.measures, completed, parsed.params);
+    for (const mr of measureResults) {
+      yield mr;
+    }
+  }
+}
+
+/**
+ * Run a SPICE3 deck to completion and return aggregated results.
+ *
+ * @param {string|object} netlistOrParsed
+ * @param {object} [opts]
+ * @returns {Promise<{
+ *   parsed: object,
+ *   op: object|null,
+ *   dc: object|null,
+ *   tran: object|null,
+ *   ac: object|null,
+ *   measures: Record<string, { value: number|null, ok: boolean, analysis: string, error?: string }>
+ * }>}
+ */
+export async function simulateSpice(netlistOrParsed, opts = {}) {
+  const parsed = typeof netlistOrParsed === 'string'
+    ? parseSpiceNetlist(netlistOrParsed, opts)
+    : netlistOrParsed;
+
+  let op = null;
+  let dc = null;
+  let tran = null;
+  let ac = null;
+  const measures = {};
+
+  for await (const chunk of simulateSpiceStream(parsed, opts)) {
+    if (chunk.kind === 'op') {
+      op = {
+        nodeVoltages: chunk.nodeVoltages,
+        branchCurrents: chunk.branchCurrents,
+        converged: chunk.converged,
+      };
+    } else if (chunk.kind === 'dc') {
+      if (!dc) dc = { source: chunk.source, sweepValues: [], points: [] };
+      dc.sweepValues.push(...chunk.sweepValues);
+      dc.points.push(...chunk.points);
+    } else if (chunk.kind === 'tran') {
+      if (!tran) {
+        tran = {
+          times: [],
+          waveforms: Object.fromEntries(Object.keys(chunk.waveforms).map((k) => [k, []])),
+        };
+      }
+      tran.times.push(...chunk.times);
+      for (const [k, arr] of Object.entries(chunk.waveforms)) {
+        tran.waveforms[k].push(...arr);
+      }
+    } else if (chunk.kind === 'ac') {
+      ac = {
+        sweepType: chunk.sweepType,
+        frequencies: chunk.frequencies,
+        nodes: chunk.nodes,
+      };
+    } else if (chunk.kind === 'measure') {
+      measures[chunk.name] = {
+        value: chunk.value,
+        ok: chunk.ok,
+        analysis: chunk.analysis,
+        ...(chunk.error ? { error: chunk.error } : {}),
+      };
+    }
+  }
+
+  return { parsed, op, dc, tran, ac, measures };
+}

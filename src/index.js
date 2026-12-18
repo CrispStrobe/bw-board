@@ -98,3 +98,12 @@ export { runDcSweep, runAcSweep, correlateAt, logSpace } from './sweep.js';
 export { describeMedia, applyMedia, parseIhex } from './machine-media.js';
 export { createI80386Adapter } from './i80386-adapter.js';
 export { parseDosboxConfig, resolveDosboxMedia } from './dosbox-config.js';
+export {
+  SpiceError, SpiceParseError, SpiceCycleError, SpiceConvergenceError, SpiceSingularMatrixError,
+  parseSpiceLiteral, parseSpiceNumber, evaluateSpiceExpr, normalizeNodeName,
+  parseSpiceNetlist, parseSpiceNetlistAsync, SpiceCircuit,
+} from './spice-parser.js';
+export {
+  validateSpiceNetlist, compileSpiceToBoard, generateAcFrequencies,
+  evaluateMeasures, simulateSpiceStream, simulateSpice,
+} from './spice-sim.js';
