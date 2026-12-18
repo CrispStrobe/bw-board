@@ -122,23 +122,38 @@ export function createZ80Adapter(opts = {}) {
                 if (bufTerm) bufferName = bufTerm.part;
             }
 
-            // Create a PS2Capture that writes bytes into the buffer's
-            // input state. The onBufferRead hook will sample these on
-            // each IN instruction.
+            // The DA strobe is part of the bus interface: without a wire
+            // from kbd.da the capture latch never reaches the 74HC244.
+            const daNet = b.nets.find((net) => net.terminals?.some((t) =>
+                t.part === part.id && String(t.terminal).toLowerCase() === 'da'));
+            const daWired = !!(daNet && daNet.terminals.some((t) =>
+                !(t.part === part.id && String(t.terminal).toLowerCase() === 'da')));
+
+            let pending = null;
             const cap = new PS2Capture(state._kbd, {
                 onByte: (byte) => {
-                    // Store the byte where onBufferRead will find it
-                    if (cap._lastByte !== undefined) cap._lastByte = byte;
+                    pending = byte;
+                    cap._lastByte = byte;
+                },
+                onDa: (level) => {
+                    // A new frame re-strobes DA low; any unconsumed byte is stale.
+                    if (!level) pending = null;
                 },
             });
             cap._lastByte = 0;
 
-            // If we found the buffer, patch its read to include PS/2 data
-            if (bufferName) {
+            // A read consumes the pending captured byte once, and only while
+            // DA is asserted. Cutting the DA wire leaves the buffer blind.
+            if (bufferName && daWired) {
                 const chip = machine.chips[bufferName];
                 if (chip && typeof chip.read === 'function') {
                     const origRead = chip.read.bind(chip);
-                    chip.read = () => cap._lastByte ?? origRead();
+                    chip.read = () => {
+                        if (!cap.da || pending === null) return origRead();
+                        const byte = pending;
+                        pending = null;
+                        return byte;
+                    };
                 }
             }
 
