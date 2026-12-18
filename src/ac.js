@@ -5,15 +5,11 @@
  * stamp complex admittances (jωC, 1/jωL); every independent source, MCU
  * pin drive, and device drive is KILLED (its Thévenin collapses to its
  * output conductance) except the one swept source, which drives a unit
- * phasor. The complex system G + jB is solved as the real-equivalent
- * bordered form
- *
- *     [ G  −B ] [xr]   [br]
- *     [ B   G ] [xi] = [bi]
- *
- * so the EXISTING sparse LU does the complex solve — and since only the
- * VALUES change with ω (never the pattern), every frequency point after
- * the first is a numeric refactor.
+ * phasor. The n×n complex system (G + jB)x = b is solved directly via
+ * `ComplexSparseLU` (native complex Gilbert–Peierls left-looking LU over
+ * separate Float64Array real/imag stores) — and since only the VALUES
+ * change with ω (never the pattern), every frequency point after the
+ * first is a numeric refactor.
  *
  * The linearizations evaluate the same model functions the DC stamps use
  * (imported from mna.js) — an AC answer computed from a different model
@@ -28,7 +24,7 @@ import {
   ebersMollChargeCompanion, ebersMollCompanion, ebersMollParams, mosGds, mosK, mosOverdrive, mosTriode, mosVth,
   shockleyParams, shockleyEval, shockleyJunctionFromTotal, kneeFromVf, JUNCTION_RD, junctionRd,
   chooseGroundReference } from './mna.js';
-import { CooMatrix, SparseLU, toCSC } from './sparse.js';
+import { ComplexCooMatrix, ComplexSparseLU, toComplexCSC } from './sparse.js';
 import { getDevice } from './devices.js';
 import { ntcResistanceAt } from './thermal.js';
 import { DMath } from './det-math.js';
@@ -206,10 +202,12 @@ export function acSweep(args) {
     throw new Error('acSweep: the swept source must have both terminals connected');
   }
 
-  // Extra rows: every ideal voltage source and each op-amp output. A killed
-  // source has a zero RHS but still constrains its two authored terminals.
+  // Extra rows: every ideal voltage source, inductor, op-amp output, controlled
+  // voltage output, and current-controlled sensing branch. A killed source has
+  // a zero RHS but still constrains its two authored terminals.
   let acRows = 0;
   const rowIndex = new Map();
+  const senseRowIndex = new Map();
   for (const p of parts) {
     if (p.kind === 'vsource'
         && (idxOf(netOf(p.id, 'pos')) !== undefined || idxOf(netOf(p.id, 'neg')) !== undefined)) {
@@ -222,8 +220,21 @@ export function acSweep(args) {
     if (p.kind === 'opamp' && idxOf(netOf(p.id, 'out')) !== undefined) {
       rowIndex.set(p.id, acRows++);
     }
-    if (p.kind === 'vcvs' && idxOf(netOf(p.id, 'outp')) !== undefined) {
+    if (p.kind === 'vcvs'
+        && (idxOf(netOf(p.id, 'outp')) !== undefined || idxOf(netOf(p.id, 'outn')) !== undefined)) {
       rowIndex.set(p.id, acRows++);
+    }
+    if (p.kind === 'ccvs') {
+      if (idxOf(netOf(p.id, 'inp')) !== undefined || idxOf(netOf(p.id, 'inn')) !== undefined) {
+        senseRowIndex.set(p.id, acRows++);
+      }
+      if (idxOf(netOf(p.id, 'outp')) !== undefined || idxOf(netOf(p.id, 'outn')) !== undefined) {
+        rowIndex.set(p.id, acRows++);
+      }
+    }
+    if (p.kind === 'cccs'
+        && (idxOf(netOf(p.id, 'inp')) !== undefined || idxOf(netOf(p.id, 'inn')) !== undefined)) {
+      senseRowIndex.set(p.id, acRows++);
     }
   }
   if (!dense && source.kind === 'vsource' && !rowIndex.has(sourceId)
@@ -233,17 +244,15 @@ export function acSweep(args) {
   }
 
   const N = nodeCount + acRows;
-  const dim = 2 * N; // real-equivalent bordered system
   const profile = { id: analysisProfile, nodeRegularizationSiemens, sourceBiasPolicy };
   if (nodeCount === 0 && !dense) return freqs.map(hz => ({ hz, results: new Map(), profile }));
 
-  const A = new CooMatrix(dim);
-  const b = new Float64Array(dim);
+  const A = new ComplexCooMatrix(N);
+  const b = new Float64Array(N);
 
   // Complex entry: value g + j·susceptance at (i, j).
   const addC = (i, j, g, susc) => {
-    if (g !== 0) { A.add(i, j, g); A.add(i + N, j + N, g); }
-    if (susc !== 0) { A.add(i, j + N, -susc); A.add(i + N, j, susc); }
+    if (g !== 0 || susc !== 0) A.add(i, j, g, susc);
   };
   const addG2 = (na, nb, g, susc = 0) => {
     const ia = idxOf(na);
@@ -631,9 +640,9 @@ export function acSweep(args) {
           if (!rowIndex.has(part.id)) break;
           const row = nodeCount + rowIndex.get(part.id);
           const iOp = idxOf(netOf(part.id, 'outp'));
-          if (iOp === undefined) break;
           const iOn = idxOf(netOf(part.id, 'outn'));
-          addC(iOp, row, 1, 0);
+          if (iOp === undefined && iOn === undefined) break;
+          if (iOp !== undefined) addC(iOp, row, 1, 0);
           if (iOn !== undefined) addC(iOn, row, -1, 0);
           const gain = P.gain ?? 1;
           // Region at the OP. Prefer the region solveMNA actually settled on;
@@ -648,7 +657,7 @@ export function acSweep(args) {
             addC(row, row, 1, 0);
             break;
           }
-          addC(row, iOp, 1, 0);
+          if (iOp !== undefined) addC(row, iOp, 1, 0);
           if (iOn !== undefined) addC(row, iOn, -1, 0);
           const vinOp = vOp(netOf(part.id, 'inp')) - vOp(netOf(part.id, 'inn'));
           const railLow = P.railLow;
@@ -682,6 +691,45 @@ export function acSweep(args) {
           if (iOp !== undefined && iIn !== undefined) addC(iOp, iIn, gm, 0);
           if (iOn !== undefined && iIp !== undefined) addC(iOn, iIp, gm, 0);
           if (iOn !== undefined && iIn !== undefined) addC(iOn, iIn, -gm, 0);
+          break;
+        }
+        case 'ccvs': {
+          let senseRow = -1;
+          if (senseRowIndex.has(part.id)) {
+            senseRow = nodeCount + senseRowIndex.get(part.id);
+            const iIp = idxOf(netOf(part.id, 'inp'));
+            const iIn = idxOf(netOf(part.id, 'inn'));
+            if (iIp !== undefined) { addC(iIp, senseRow, 1, 0); addC(senseRow, iIp, 1, 0); }
+            if (iIn !== undefined) { addC(iIn, senseRow, -1, 0); addC(senseRow, iIn, -1, 0); }
+          }
+          if (!rowIndex.has(part.id)) break;
+          const outRow = nodeCount + rowIndex.get(part.id);
+          const iOp = idxOf(netOf(part.id, 'outp'));
+          const iOn = idxOf(netOf(part.id, 'outn'));
+          if (iOp !== undefined) { addC(iOp, outRow, 1, 0); addC(outRow, iOp, 1, 0); }
+          if (iOn !== undefined) { addC(iOn, outRow, -1, 0); addC(outRow, iOn, -1, 0); }
+          const routH = P.rout ?? 0;
+          if (routH !== 0) addC(outRow, outRow, -routH, 0);
+          if (senseRow >= 0) {
+            const rm = P.rm ?? P.gain ?? 1;
+            if (rm !== 0) addC(outRow, senseRow, -rm, 0);
+          }
+          break;
+        }
+        case 'cccs': {
+          if (!senseRowIndex.has(part.id)) break;
+          const senseRow = nodeCount + senseRowIndex.get(part.id);
+          const iIp = idxOf(netOf(part.id, 'inp'));
+          const iIn = idxOf(netOf(part.id, 'inn'));
+          if (iIp !== undefined) { addC(iIp, senseRow, 1, 0); addC(senseRow, iIp, 1, 0); }
+          if (iIn !== undefined) { addC(iIn, senseRow, -1, 0); addC(senseRow, iIn, -1, 0); }
+          const beta = P.beta ?? P.gain ?? 1;
+          if (beta !== 0) {
+            const iOp = idxOf(netOf(part.id, 'outp'));
+            const iOn = idxOf(netOf(part.id, 'outn'));
+            if (iOp !== undefined) addC(iOp, senseRow, -beta, 0);
+            if (iOn !== undefined) addC(iOn, senseRow, beta, 0);
+          }
           break;
         }
         case 'mcu': {
@@ -825,11 +873,10 @@ export function acSweep(args) {
         fill(omega);
         const re = new Float64Array(N * N);
         const im = new Float64Array(N * N);
-        for (let s = 0; s < A.v.length; s++) {
-          const r = A.ri[s], c = A.ci[s], v = A.v[s];
-          if (v === 0) continue;
-          if (r < N && c < N) re[r * N + c] += v;
-          else if (r >= N && c < N) im[(r - N) * N + c] += v;
+        for (let s = 0; s < A.vr.length; s++) {
+          const idx = A.ri[s] * N + A.ci[s];
+          re[idx] += A.vr[s];
+          im[idx] += A.vi[s];
         }
         return { re, im };
       },
@@ -838,18 +885,19 @@ export function acSweep(args) {
 
   // ── Sweep: factor once, refactor per point ──────────────────────────
   const out = [];
+  const cscWorkspace = {};
   let lu = null;
   for (const hz of freqs) {
     const omega = 2 * Math.PI * hz;
     fill(omega);
-    const csc = toCSC(A);
+    const csc = toComplexCSC(A, cscWorkspace);
     if (lu && lu.samePattern(csc) && lu.refactor(csc)) {
       // reused
     } else {
-      lu = new SparseLU();
+      lu = new ComplexSparseLU();
       lu.factor(csc); // throws the singular contract
     }
-    const x = lu.solve(b);
+    const { re: xRe, im: xIm } = lu.solve(b);
     const results = new Map();
     const report = probes ?? [...nodeIndex.keys()];
     for (const netId of report) {
@@ -859,8 +907,8 @@ export function acSweep(args) {
       }
       const i = nodeIndex.get(netId);
       if (i === undefined) continue;
-      const re = x[i];
-      const im = x[i + N];
+      const re = xRe[i];
+      const im = xIm[i];
       results.set(netId, {
         mag: Math.hypot(re, im),
         phaseDeg: DMath.atan2(im, re) * 180 / Math.PI,
