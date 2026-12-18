@@ -142,7 +142,7 @@ complete.
 
 ## BB-VIDEO · Build video from signals
 
-- [ ] **ENG-16 · P1 · Scanned displays.** With ENG-04, progress from an 8 × 8 matrix
+- [x] **ENG-16 · P1 · Scanned displays.** With ENG-04, progress from an 8 × 8 matrix
   through glyph ROM, MC6845 scan addressing and tile lookup.
   **Done when** each matrix column is active for one eighth of a full scan, one changed
   glyph row alters the expected pixels in every referencing cell, a tile change affects
