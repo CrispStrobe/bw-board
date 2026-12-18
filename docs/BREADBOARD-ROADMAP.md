@@ -41,12 +41,16 @@ complete.
   prevents receipt and reset removes pending traffic. Refuse snapshots unless both peers
   and queues are covered.
 
-- [ ] **ENG-04 · P1 · Signal capture.** Reuse the audio mixer and video surfaces.
+- [x] **ENG-04 · P1 · Signal capture.** Reuse the audio mixer and video surfaces.
   Distinguish chip-rendered frames and samples from decoded sync, pixel and analogue
   output signals. Report source, simulation timestamps, sample rate and gaps.
   **Done when** a known tone and raster reproduce expected period, active pixels and frame
   bounds across slice sizes, loss of sync invalidates the frame and a disconnected channel
-  cannot replay stale output.
+  cannot replay stale output. Implemented in `src/signal-capture.js`: `SignalCapture` and
+  `captureAudioBus` record timestamped audio chunks and frame metadata with source,
+  rendering class, gaps and active bounds; `test/signal-capture.test.mjs` proves a 440 Hz
+  tone and MC6845 raster across 5/10/20 ms slices, sync-loss invalidation, disconnect
+  silence/no-frame, and refusal of register-rendered captures for wire-level measurement.
 
 - [ ] **ENG-05 · P1 pilot, P4 expansion · Faster digital execution.** Reuse the [execution policy](EXECUTION-POLICY-AND-OPTIMIZATION.md), event-driven updates and staged memory
   writes. Keep electrical solving, logical netlist simulation and accelerated logical
