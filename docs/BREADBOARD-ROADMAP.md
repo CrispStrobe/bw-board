@@ -287,7 +287,12 @@ complete.
   `test/lab13-optical-modem.test.mjs` drives an active-low LED over the light path into a
   phototransistor receiver, decodes UART frames through collector threshold sampling, and
   proves blocking the beam stops reception while restoring it lets the next frame decode.
-  FSK and packet bridges remain open.
+  FSK modem stage implemented for LAB-14: `src/fsk-modem.js` adds continuous-phase
+  `modulateFsk`, zero-crossing `measureToneFrequency` and bandwidth-limited
+  `FskReceiver`/`demodulateFsk`; `test/lab14-fsk-modem.test.mjs` traces alternating
+  1200/2200 Hz symbol tones, recovers the pattern with zero errors, confirms an in-band
+  150 Hz receiver offset still decodes, and shows a 400 Hz out-of-band offset reports
+  measurable symbol errors rather than aliasing. Packet bridge remains open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
