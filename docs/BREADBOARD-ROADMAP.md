@@ -283,7 +283,11 @@ complete.
   the shared edge decoder with framing-error reporting) and `ByteLevelSerialBridge` with
   explicit timing/framing limits; `test/lab12-two-serial-terminals.test.mjs` exchanges bytes
   including zero both ways, proves baud mismatches report framing failures, and checks the
-  byte-bridge limit labels. Optical, FSK and packet bridges remain open.
+  byte-bridge limit labels. Optical modem stage implemented for LAB-13:
+  `test/lab13-optical-modem.test.mjs` drives an active-low LED over the light path into a
+  phototransistor receiver, decodes UART frames through collector threshold sampling, and
+  proves blocking the beam stops reception while restoring it lets the next frame decode.
+  FSK and packet bridges remain open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
