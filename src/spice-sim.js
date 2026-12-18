@@ -14,6 +14,12 @@
 
 import { BoardImpl } from './board.js';
 import {
+  solveMNA,
+  expandPassiveParasitics,
+  normalizeIntegrationMethod,
+  findNet,
+} from './mna.js';
+import {
   SpiceError,
   SpiceParseError,
   SpiceCycleError,
@@ -291,8 +297,12 @@ export function validateSpiceNetlist(netlistOrParsed, opts = {}) {
         case 'H':
           addDcEdge(el.nodes[0], el.nodes[1]); // output branch
           break;
+        case 'C':
+          // A capacitor with finite parallel leakage resistance provides a DC path
+          if (Number(el.params?.rleak) > 0) addDcEdge(el.nodes[0], el.nodes[1]);
+          break;
         default:
-          // C, I, G, F output provide no DC path to ground
+          // Ideal C, I, G, F output provide no DC path to ground
           break;
       }
     }
@@ -504,7 +514,14 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
         break;
 
       case 'C': {
-        const params = { farads: el.value };
+        const ep = el.params ?? {};
+        const params = {
+          farads: el.value,
+          ...(Number.isFinite(Number(ep.ic)) ? { ic: Number(ep.ic) } : {}),
+          ...(Number(ep.esr) > 0 ? { esr: Number(ep.esr) } : {}),
+          ...(Number(ep.esl) > 0 ? { esl: Number(ep.esl) } : {}),
+          ...(Number(ep.rleak) > 0 ? { rleak: Number(ep.rleak) } : {}),
+        };
         parts.push({
           id: el.name,
           kind: 'capacitor',
@@ -517,7 +534,14 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
       }
 
       case 'L': {
-        const params = { henrys: el.value };
+        const ep = el.params ?? {};
+        const params = {
+          henrys: el.value,
+          ...(Number.isFinite(Number(ep.ic)) ? { ic: Number(ep.ic) } : {}),
+          ...(Number(ep.dcr) > 0 ? { dcr: Number(ep.dcr) } : {}),
+          ...(Number(ep.rcore) > 0 ? { rcore: Number(ep.rcore) } : {}),
+          ...(Number(ep.cp) > 0 ? { cp: Number(ep.cp) } : {}),
+        };
         parts.push({
           id: el.name,
           kind: 'inductor',
@@ -588,8 +612,41 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
       case 'M': {
         const model = parsed.models.get(el.model.toLowerCase());
         const mp = model?.params ?? {};
-        const isPmos = model?.type === 'PMOS';
         const ip = el.params ?? {};
+        if (model?.type === 'VDMOS') {
+          const channel = mp.channel === 'pchan' || model.flags?.includes('pchan') ? 'pchan' : 'nchan';
+          const params = {
+            channel,
+            ...(Number.isFinite(mp.vto) ? { vto: mp.vto } : (Number.isFinite(mp.vth) ? { vto: mp.vth } : {})),
+            ...(Number.isFinite(mp.kp) ? { kp: mp.kp } : {}),
+            ...(Number.isFinite(mp.lambda) ? { lambda: mp.lambda } : {}),
+            ...(Number.isFinite(mp.rd) ? { rd: mp.rd } : {}),
+            ...(Number.isFinite(mp.rs) ? { rs: mp.rs } : {}),
+            ...(Number.isFinite(mp.rg) ? { rg: mp.rg } : {}),
+            ...(Number.isFinite(mp.is) ? { is: mp.is } : {}),
+            ...(Number.isFinite(mp.n) ? { n: mp.n } : {}),
+            ...(Number.isFinite(mp.rb) ? { rb: mp.rb } : {}),
+            ...(Number.isFinite(mp.cgs) ? { cgs: mp.cgs } : {}),
+            ...(Number.isFinite(mp.cgd) ? { cgd: mp.cgd } : {}),
+            ...(Number.isFinite(mp.cgdmin) ? { cgdmin: mp.cgdmin } : {}),
+            ...(Number.isFinite(mp.cgdmax) ? { cgdmax: mp.cgdmax } : {}),
+            ...(Number.isFinite(mp.a) ? { a: mp.a } : {}),
+            ...(Number.isFinite(mp.cds) ? { cds: mp.cds } : {}),
+            ...(Number.isFinite(mp.cjo) ? { cjo: mp.cjo } : {}),
+            ...(Number.isFinite(ip.m) ? { m: ip.m } : (Number.isFinite(mp.m) ? { m: mp.m } : {})),
+          };
+          parts.push({
+            id: el.name,
+            kind: 'vdmos',
+            params,
+            terminals: ['drain', 'gate', 'source'],
+          });
+          connect(el.nodes[0], el.name, 'drain');
+          connect(el.nodes[1], el.name, 'gate');
+          connect(el.nodes[2], el.name, 'source');
+          break;
+        }
+        const isPmos = model?.type === 'PMOS';
         const params = {
           model: 'level1',
           vth: Number.isFinite(mp.vto) ? mp.vto : (Number.isFinite(mp.vth) ? mp.vth : (isPmos ? -0.7 : 0.7)),
@@ -609,7 +666,7 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
         connect(el.nodes[0], el.name, 'drain');
         connect(el.nodes[1], el.name, 'gate');
         connect(el.nodes[2], el.name, 'source');
-        connect(el.nodes[3], el.name, 'bulk');
+        connect(el.nodes[3] ?? el.nodes[2], el.name, 'bulk');
         break;
       }
 
@@ -1029,6 +1086,328 @@ function checkAborted(signal) {
   }
 }
 
+// ─── Adaptive Transient & Breakpoint Helper (`SPICE-TRAN-TRAP`) ─────────────
+
+/**
+ * Collect exact waveform breakpoint timestamps in `(0, tstop]` from `PULSE`,
+ * `PWL`, and `EXP` sources so the transient integrator lands on every corner
+ * and applies backward-Euler damping immediately afterward.
+ *
+ * @param {object} parsed - Parsed SPICE netlist
+ * @param {number} tstop - Transient stop time (seconds)
+ * @param {{ tstep?: number }} [tranHints]
+ * @returns {number[]} Sorted, deduplicated breakpoint times in `(0, tstop]`
+ */
+export function collectSpiceBreakpoints(parsed, tstop, tranHints = {}) {
+  if (!(tstop > 0)) return [];
+  const defaultTstep = tranHints.tstep ?? tstop / 1000;
+  const raw = [];
+  const MAX_BP = 50000;
+
+  for (const el of parsed?.elements ?? []) {
+    if (el.kind !== 'V' && el.kind !== 'I') continue;
+    const wf = el.spec?.waveform;
+    if (!wf) continue;
+
+    if (wf.type === 'pulse') {
+      const td = wf.td ?? 0;
+      const tr = wf.tr !== null && wf.tr > 0 ? wf.tr : Math.max(defaultTstep, 1e-9);
+      const tf = wf.tf !== null && wf.tf > 0 ? wf.tf : Math.max(defaultTstep, 1e-9);
+      const pw = wf.pw !== null ? wf.pw : Math.max(tstop, tr + tf);
+      const per = wf.per !== null && wf.per > 0 ? wf.per : Math.max(tstop * 2, tr + pw + tf + defaultTstep);
+      for (let k = 0; raw.length < MAX_BP; k++) {
+        const base = td + k * per;
+        if (base > tstop + 1e-15) break;
+        const corners = [base, base + tr, base + tr + pw, base + tr + pw + tf];
+        for (const c of corners) {
+          if (c > 1e-15 && c <= tstop + 1e-15) raw.push(Math.min(c, tstop));
+        }
+        if (!(per > 0)) break;
+      }
+    } else if (wf.type === 'pwl') {
+      for (const [tk] of wf.points ?? []) {
+        if (tk > 1e-15 && tk <= tstop + 1e-15) raw.push(Math.min(tk, tstop));
+      }
+    } else if (wf.type === 'exp') {
+      const td1 = wf.td1 ?? 0;
+      const tau1 = wf.tau1 !== null && wf.tau1 > 0 ? wf.tau1 : Math.max(defaultTstep, 1e-6);
+      const td2 = wf.td2 !== null ? wf.td2 : td1 + 5 * tau1;
+      if (td1 > 1e-15 && td1 <= tstop + 1e-15) raw.push(Math.min(td1, tstop));
+      if (td2 > 1e-15 && td2 <= tstop + 1e-15) raw.push(Math.min(td2, tstop));
+    }
+  }
+
+  raw.sort((a, b) => a - b);
+  const out = [];
+  for (const t of raw) {
+    if (out.length === 0 || t - out[out.length - 1] > 1e-14) {
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Generator driving a SPICE `.tran` analysis with selectable integration method
+ * (`'trapezoidal'` or `'euler'`, defaulting to `'euler'`), backward-Euler
+ * startup & post-breakpoint damping, and step-doubling Richardson LTE adaptive
+ * timestep control.
+ *
+ * Yields `{ tSec, nodeVoltages, branchCurrents, method, rejectedSteps }` per accepted point.
+ *
+ * @param {object} compiled - Output of `compileSpiceToBoard`
+ * @param {object} analysis - `{ tstep, tstop, tstart, tmax, uic }`
+ * @param {object} [opts]
+ */
+export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
+  const { tstep, tstop, tstart = 0, tmax = null, uic = false } = analysis;
+  const integrationMethod = opts.integrationMethod ?? 'euler';
+  const useTrap = normalizeIntegrationMethod(integrationMethod) === 'trap';
+  const adaptive = opts.adaptive !== false;
+  const reltol = opts.reltol ?? 1e-3;
+  const abstolV = opts.abstolV ?? 1e-6;
+  const abstolI = opts.abstolI ?? 1e-9;
+  const breakpoints = opts.breakpoints ?? [];
+  const maxSteps = opts.maxSteps ?? 200000;
+  const signal = opts.signal;
+
+  const exp = expandPassiveParasitics(compiled.parts, compiled.nets);
+  const parts = exp.parts;
+  const nets = exp.nets;
+  const emptyPins = new Map();
+  const emptyControls = new Map();
+
+  let cv = new Map();
+  let cc = new Map();
+  let il = new Map();
+  let lv = new Map();
+  let seed = undefined;
+
+  // Initial state at t = 0
+  let initRes = null;
+  if (uic) {
+    for (const p of parts) {
+      if (p.kind === 'capacitor') {
+        cv.set(p.id, Number.isFinite(Number(p.params?.ic)) ? Number(p.params.ic) : 0);
+        cc.set(p.id, 0);
+      } else if (p.kind === 'inductor') {
+        il.set(p.id, Number.isFinite(Number(p.params?.ic)) ? Number(p.params.ic) : 0);
+        lv.set(p.id, 0);
+      }
+    }
+    initRes = solveMNA(parts, nets, emptyPins, emptyControls, 5, {
+      tSeconds: 0,
+      capVoltages: cv,
+    });
+  } else {
+    initRes = solveMNA(parts, nets, emptyPins, emptyControls, 5, {
+      tSeconds: 0,
+      dcSources: true,
+      capacitorsOpen: true,
+    });
+    for (const p of parts) {
+      if (p.kind === 'capacitor') {
+        const na = findNet(nets, p.id, 'a');
+        const nb = findNet(nets, p.id, 'b');
+        const vA = na ? (initRes.nodeVoltages.get(na) ?? 0) : 0;
+        const vB = nb ? (initRes.nodeVoltages.get(nb) ?? 0) : 0;
+        cv.set(p.id, Number.isFinite(Number(p.params?.ic)) ? Number(p.params.ic) : (vA - vB));
+        cc.set(p.id, 0);
+      } else if (p.kind === 'inductor') {
+        const iB = initRes.branchCurrents.get(p.id)?.get('b') ?? 0;
+        il.set(p.id, Number.isFinite(Number(p.params?.ic)) ? Number(p.params.ic) : iB);
+        lv.set(p.id, 0);
+      }
+    }
+  }
+  seed = initRes?.newtonState;
+
+  if (0 >= tstart - 1e-15) {
+    yield {
+      tSec: 0,
+      nodeVoltages: initRes?.nodeVoltages ?? new Map(),
+      branchCurrents: initRes?.branchCurrents ?? new Map(),
+      method: useTrap ? 'trapezoidal' : 'euler',
+      rejectedSteps: 0,
+    };
+  }
+
+  const hMax = tmax !== null && tmax > 0 ? Math.min(tstep, tmax) : tstep;
+  const hMin = Math.min(hMax * 1e-6, 1e-12);
+  let t = 0;
+  let h = hMax;
+  let bpIdx = 0;
+  let gridK = 1;
+  let needBeSeed = useTrap; // BE startup damping step avoids trapezoidal ringing
+  let stepCount = 0;
+  let rejectedSteps = 0;
+
+  const solveOne = (tAt, dtSec, method, cvS, ilS, ccS, lvS, seedS) => solveMNA(
+    parts, nets, emptyPins, emptyControls, 5,
+    {
+      tSeconds: tAt,
+      transient: {
+        dtSec,
+        method,
+        capVoltages: cvS,
+        inductorCurrents: ilS,
+        capCurrents: ccS,
+        inductorVoltages: lvS,
+        newtonSeed: seedS,
+      },
+    },
+  );
+
+  const isFiniteSol = (r) => r && r.converged !== false && r.nodeVoltages instanceof Map;
+
+  while (t < tstop - 1e-15 && stepCount < maxSteps) {
+    checkAborted(signal);
+    stepCount++;
+
+    while (bpIdx < breakpoints.length && breakpoints[bpIdx] <= t + 1e-15) bpIdx++;
+    const nextBp = bpIdx < breakpoints.length ? breakpoints[bpIdx] : tstop;
+    const isRealBp = bpIdx < breakpoints.length && nextBp < tstop - 1e-15;
+
+    while (gridK * tstep <= t + 1e-15 && gridK * tstep < tstop) gridK++;
+    const nextGrid = Math.min(gridK * tstep, tstop);
+    const targetEnd = Math.min(nextBp, nextGrid, tstop);
+
+    let hEff = Math.min(h, targetEnd - t, hMax);
+    if (targetEnd - (t + hEff) < 1e-9 * hEff) hEff = targetEnd - t;
+    if (!(hEff > 0)) break;
+
+    const hitsBp = isRealBp && Math.abs((t + hEff) - nextBp) <= 1e-14;
+    const truncatedByTarget = hEff < h - 1e-15;
+
+    if (!adaptive) {
+      const stepMethod = (useTrap && !needBeSeed) ? 'trap' : 'be';
+      const r = solveOne(t + hEff, hEff, stepMethod, cv, il, cc, lv, seed);
+      t += hEff;
+      cv = r.capVoltagesNext ?? cv;
+      cc = r.capCurrentsNext ?? cc;
+      il = r.inductorCurrentsNext ?? il;
+      lv = r.inductorVoltagesNext ?? lv;
+      seed = r.newtonState ?? seed;
+      needBeSeed = hitsBp ? useTrap : false;
+      if (t >= tstart - 1e-15) {
+        yield {
+          tSec: t,
+          nodeVoltages: r.nodeVoltages,
+          branchCurrents: r.branchCurrents,
+          method: stepMethod === 'trap' ? 'trapezoidal' : 'euler',
+          rejectedSteps,
+        };
+      }
+      continue;
+    }
+
+    // Backward-Euler startup or post-breakpoint damping step
+    if (needBeSeed) {
+      let hSeed = Math.min(hEff, Math.max(hMin, hMax * 0.02));
+      let r = solveOne(t + hSeed, hSeed, 'be', cv, il, cc, lv, seed);
+      while (!isFiniteSol(r) && hSeed > hMin * 1.001) {
+        rejectedSteps++;
+        hSeed = Math.max(hMin, hSeed / 4);
+        r = solveOne(t + hSeed, hSeed, 'be', cv, il, cc, lv, seed);
+      }
+      t += hSeed;
+      cv = r.capVoltagesNext ?? cv;
+      cc = r.capCurrentsNext ?? cc;
+      il = r.inductorCurrentsNext ?? il;
+      lv = r.inductorVoltagesNext ?? lv;
+      seed = r.newtonState ?? seed;
+      const reachedBp = isRealBp && Math.abs(t - nextBp) <= 1e-14;
+      needBeSeed = reachedBp ? useTrap : false;
+      if (t >= tstart - 1e-15) {
+        yield {
+          tSec: t,
+          nodeVoltages: r.nodeVoltages,
+          branchCurrents: r.branchCurrents,
+          method: 'euler',
+          rejectedSteps,
+        };
+      }
+      continue;
+    }
+
+    // Adaptive step-doubling LTE trial (full hEff vs two hEff/2 steps)
+    const method = useTrap ? 'trap' : 'be';
+    const full = solveOne(t + hEff, hEff, method, cv, il, cc, lv, seed);
+    if (!isFiniteSol(full) && hEff > hMin * 1.001) {
+      rejectedSteps++;
+      h = Math.max(hMin, hEff / 2);
+      continue;
+    }
+    const h1 = solveOne(t + hEff / 2, hEff / 2, method, cv, il, cc, lv, seed);
+    if (!isFiniteSol(h1) && hEff > hMin * 1.001) {
+      rejectedSteps++;
+      h = Math.max(hMin, hEff / 2);
+      continue;
+    }
+    const h2 = solveOne(
+      t + hEff, hEff / 2, method,
+      h1.capVoltagesNext ?? cv,
+      h1.inductorCurrentsNext ?? il,
+      h1.capCurrentsNext ?? cc,
+      h1.inductorVoltagesNext ?? lv,
+      h1.newtonState ?? seed,
+    );
+    if (!isFiniteSol(h2) && hEff > hMin * 1.001) {
+      rejectedSteps++;
+      h = Math.max(hMin, hEff / 2);
+      continue;
+    }
+
+    // Richardson LTE error norm (2^p - 1: 3 for trapezoidal, 1 for backward Euler)
+    const richardson = useTrap ? 3 : 1;
+    let err = 0;
+    for (const [id, vH] of h2.nodeVoltages ?? []) {
+      const vF = full.nodeVoltages?.get(id) ?? 0;
+      const sc = abstolV + reltol * Math.max(Math.abs(vH), Math.abs(vF));
+      err = Math.max(err, Math.abs(vF - vH) / (richardson * sc));
+    }
+    for (const [id, vH] of h2.capVoltagesNext ?? []) {
+      const vF = full.capVoltagesNext?.get(id) ?? 0;
+      const sc = abstolV + reltol * Math.max(Math.abs(vH), Math.abs(vF));
+      err = Math.max(err, Math.abs(vF - vH) / (richardson * sc));
+    }
+    for (const [id, iH] of h2.inductorCurrentsNext ?? []) {
+      const iF = full.inductorCurrentsNext?.get(id) ?? 0;
+      const sc = abstolI + reltol * Math.max(Math.abs(iH), Math.abs(iF));
+      err = Math.max(err, Math.abs(iF - iH) / (richardson * sc));
+    }
+
+    const orderExp = useTrap ? (-1 / 3) : (-1 / 2);
+    if (err <= 1 || !Number.isFinite(err) || hEff <= hMin * 1.001) {
+      t += hEff;
+      cv = h2.capVoltagesNext ?? cv;
+      cc = h2.capCurrentsNext ?? cc;
+      il = h2.inductorCurrentsNext ?? il;
+      lv = h2.inductorVoltagesNext ?? lv;
+      seed = h2.newtonState ?? seed;
+      if (hitsBp) needBeSeed = useTrap;
+      const grow = err > 0 && Number.isFinite(err)
+        ? Math.min(2.0, 0.9 * Math.pow(err, orderExp))
+        : 2.0;
+      const proposed = Math.min(hMax, Math.max(hMin, hEff * grow));
+      h = truncatedByTarget ? Math.max(h, proposed) : proposed;
+      if (t >= tstart - 1e-15) {
+        yield {
+          tSec: t,
+          nodeVoltages: h2.nodeVoltages,
+          branchCurrents: h2.branchCurrents,
+          method: useTrap ? 'trapezoidal' : 'euler',
+          rejectedSteps,
+        };
+      }
+    } else {
+      rejectedSteps++;
+      const shrink = Math.max(0.2, 0.9 * Math.pow(err, orderExp));
+      h = Math.max(hMin, hEff * shrink);
+    }
+  }
+}
+
 // ─── Streaming & Batch Simulation Entrypoints ───────────────────────────────
 
 /**
@@ -1153,19 +1532,9 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
           line: analysis.line,
         });
       }
-      const dt = tmax !== null && tmax > 0 ? Math.min(tstep, tmax) : tstep;
-      const totalSteps = Math.max(1, Math.ceil(tstop / dt));
-      const board = new BoardImpl(5);
-      board.setNetlist(compiled.parts, compiled.nets);
-
-      if (!uic) {
-        try {
-          board.initializeTransientFromOperatingPoint({ fallback: 'proven-zero-state' });
-        } catch {
-          // If the circuit contains elements outside strict OP initialization (e.g. PNP),
-          // proceed from zero-state transient start.
-        }
-      }
+      const integrationMethod = opts.integrationMethod ?? parsed.options?.method ?? 'euler';
+      const adaptive = opts.adaptive !== false;
+      const breakpoints = collectSpiceBreakpoints(parsed, tstop, { tstep });
 
       const allTimes = [];
       /** @type {Record<string, number[]>} */
@@ -1177,49 +1546,51 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
         if (kind === 'vsource') allCurrents[partId] = [];
       }
 
-      const sampleAt = (tSec, chunkTimes, chunkWaves) => {
-        if (tSec < tstart - 1e-15) return;
-        allTimes.push(tSec);
-        chunkTimes.push(tSec);
-        for (const n of compiled.userNodes) {
-          const v = board.nodeVoltage(n);
-          allWaveforms[n].push(v);
-          chunkWaves[n].push(v);
-        }
-        for (const srcId of Object.keys(allCurrents)) {
-          let cur = 0;
-          try { cur = -board.branchCurrent(srcId, 'pos'); } catch { cur = 0; }
-          allCurrents[srcId].push(cur);
-        }
-      };
-
       const chunkSz = Math.max(1, chunkSize);
       let chunkTimes = [];
       let chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
 
-      // Initial sample at t = 0
-      sampleAt(0, chunkTimes, chunkWaves);
-
-      for (let step = 1; step <= totalSteps; step++) {
-        checkAborted(signal);
-        const tSec = Math.min(step * dt, tstop);
-        const tNs = BigInt(Math.max(1, Math.round(tSec * 1e9)));
-        board.advanceTo(tNs);
-        sampleAt(tSec, chunkTimes, chunkWaves);
-
-        const isLast = step === totalSteps;
-        if (chunkTimes.length >= chunkSz || isLast) {
+      for (const pt of runAdaptiveTransient(compiled, { tstep, tstop, tstart, tmax, uic }, {
+        integrationMethod,
+        adaptive,
+        breakpoints,
+        reltol: opts.reltol ?? (Number(parsed.options?.reltol) > 0 ? Number(parsed.options.reltol) : undefined),
+        abstolV: opts.abstolV,
+        abstolI: opts.abstolI,
+        maxSteps: opts.maxSteps,
+        signal,
+      })) {
+        allTimes.push(pt.tSec);
+        chunkTimes.push(pt.tSec);
+        for (const n of compiled.userNodes) {
+          const v = pt.nodeVoltages.get(n) ?? 0;
+          allWaveforms[n].push(v);
+          chunkWaves[n].push(v);
+        }
+        for (const srcId of Object.keys(allCurrents)) {
+          const cur = -(pt.branchCurrents.get(srcId)?.get('pos') ?? 0);
+          allCurrents[srcId].push(cur);
+        }
+        if (chunkTimes.length >= chunkSz) {
           yield {
             kind: 'tran',
             times: chunkTimes,
             waveforms: chunkWaves,
-            progress: step / totalSteps,
-            done: isLast,
+            progress: Math.min(1, pt.tSec / tstop),
+            done: false,
           };
           chunkTimes = [];
           chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
         }
       }
+
+      yield {
+        kind: 'tran',
+        times: chunkTimes,
+        waveforms: chunkWaves,
+        progress: 1,
+        done: true,
+      };
       completed.tran = { times: allTimes, waveforms: allWaveforms, currents: allCurrents };
       continue;
     }

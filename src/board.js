@@ -24,7 +24,7 @@ import { pinThevenin } from './pin-model.js';
 import { buildPinAliasTable } from './pin-aliases.js';
 import { rose } from './devices/edge-detect.js';
 import {
-  solveMNA, ebersMollParams, parasiticCaps, OPAMP_ISHORT_DEFAULT, JUNCTION_THERMAL_VOLTAGE, MOS_BULK_THERMAL_VOLTAGE, kneeFromVf,
+  solveMNA, ebersMollParams, parasiticCaps, expandPassiveParasitics, OPAMP_ISHORT_DEFAULT, JUNCTION_THERMAL_VOLTAGE, MOS_BULK_THERMAL_VOLTAGE, kneeFromVf,
   sourceDcValue, sourceVoltage, sourceCurrent,
 } from './mna.js';
 import { resolveParams, classDefaults } from './parts-library.js';
@@ -93,13 +93,13 @@ const ledStepped = (was, now) => Math.abs(now - was) > 1e-3 * LED_I_RATED + 1e-3
  * voltages as if these parts were absent.
  */
 const MNA_ONLY_KINDS = new Set([
-  'npn', 'pnp', 'nmos', 'pmos', 'opamp', 'zener', 'diode', 'vsource', 'isource', 'vcvs', 'vccs',
+  'npn', 'pnp', 'nmos', 'pmos', 'vdmos', 'opamp', 'zener', 'diode', 'vsource', 'isource', 'vcvs', 'vccs',
   'ccvs', 'cccs', 'transformer',
 ]);
 
 /** Exact first public DC-analysis envelope. Expanding it requires a model proof. */
 const OPERATING_POINT_KINDS = new Set([
-  'resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'npn', 'nmos', 'pmos', 'vsource', 'isource',
+  'resistor', 'capacitor', 'inductor', 'diode', 'led', 'zener', 'npn', 'nmos', 'pmos', 'vdmos', 'vsource', 'isource',
   'vcvs', 'vccs', 'ccvs', 'cccs', 'gnd', 'vcc',
 ]);
 
@@ -1453,7 +1453,8 @@ export class BoardImpl {
     const piezoView = BoardImpl._expandPiezoCapacitance(opticView.parts, opticView.nets);
     const windingView = BoardImpl._expandMotorWindings(piezoView.parts, piezoView.nets);
     const capView = BoardImpl._expandPolarizedCaps(windingView.parts, windingView.nets);
-    const bridgeView = BoardImpl._expandBridgeClampDiodes(capView.parts, capView.nets);
+    const parView = expandPassiveParasitics(capView.parts, capView.nets);
+    const bridgeView = BoardImpl._expandBridgeClampDiodes(parView.parts, parView.nets);
     const solveView = BoardImpl._expandTimerInputClamps(bridgeView.parts, bridgeView.nets);
     const lm741View = expandLm741LinearPoles(solveView.parts, solveView.nets);
     // LM358/LM324 macromodel (src/ground-sensing-opamp.js); only when its
