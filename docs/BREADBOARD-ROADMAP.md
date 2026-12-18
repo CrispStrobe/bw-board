@@ -309,7 +309,13 @@ complete.
   `test/lab18-sdcard-spi.test.mjs` reads/modifies/reopens one block through the VIA
   bit-banged SPI master, verifies neighbouring blocks and out-of-range refusal, and checks
   visible removal errors during read and write while the saved image remains intact.
-  Cassette, CompactFlash and floppy adapters remain open.
+  Cassette program recorder/loader stage implemented for LAB-17:
+  `src/cassette-program.js` frames program bytes with magic/length/load-address/CRC-16
+  and FSK audio (`encodeCassetteBytes`/`decodeCassetteBytes`, 16-bit PCM WAV
+  `encodeCassetteWav`/`decodeCassetteWav`); `test/lab17-cassette-loader.test.mjs` saves
+  and replays a small Z80 program, executes the recovered bytes to two memory stores,
+  and rejects truncated well-formed and damaged WAV recordings with `CassetteLoadError`.
+  CompactFlash and floppy adapters remain open.
 
 - [ ] **ENG-34 · P2–P4 · Audio and DSP.** After ENG-04, test wavetable synthesis, drum
   timing, sampling and vocoding, then FIR, echo and pitch effects.
