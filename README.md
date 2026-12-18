@@ -102,7 +102,7 @@ x86 work — the [80386 guide](docs/I80386-EXPERIMENTAL.md), the
 
 ## License and affiliation
 
-MIT — see [LICENSE](LICENSE) and the [third-party notices](THIRD-PARTY.md).
+MPL-2.0 — see [LICENSE](LICENSE) and the [third-party notices](THIRD-PARTY.md).
 
 bw-board is an independent project. It is not affiliated with, authorized by, or
 endorsed by any of the companies whose processors, boards or file formats it

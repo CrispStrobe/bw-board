@@ -50,7 +50,7 @@
     "census:json": "node -e \"const s=require('fs').readFileSync('scripts/oracle-census.mjs','utf8');if(!s.includes('--snapshot')){console.error('census:json REFUSED: oracle-census.mjs in this tree has no --snapshot flag. It was added in a9fea52; a checkout pinned before that cannot produce a snapshot. Pin bw-board >= a9fea52.');process.exit(2)}\" && node scripts/oracle-census.mjs --snapshot docs/generated/oracle-census.json",
     "fetch:free-dos": "node scripts/fetch-free-dos.mjs"
   },
-  "license": "MIT",
+  "license": "MPL-2.0",
   "author": "CrispStrobe <cze+github@mailbox.org>",
   "dependencies": {
     "avr8js": "github:CrispStrobe/avr8js#feea84c43e36e578841b5fce640202823b69b7f7",
