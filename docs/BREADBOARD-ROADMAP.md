@@ -362,8 +362,13 @@ complete.
   publishes binary16 field layout with round-to-nearest ties-to-even, overflow to
   Infinity and exact-zero cancellation; `test/lab23-floating-calculator.test.mjs` verifies
   exponent alignment, tie-to-even in both directions, cancellation and overflow against
-  independently encoded half-precision bit patterns. Mechanical and unconventional
-  computer tasks remain open.
+  independently encoded half-precision bit patterns. Mechanical calculator stage
+  implemented for LAB-24: `src/mechanical-calculator.js` models driven decimal digit
+  wheels with per-wheel tooth positions, carry-pawl links and an overflow latch;
+  `test/lab24-mechanical-calculator.test.mjs` reads wheels `0099 + 1 → 0100`, verifies
+  reset to `0000`, proves an ordinary tooth step wraps only its own wheel, and disconnects
+  the tens→hundreds or units→tens carry link to observe the wrong higher digit (`0000`
+  or `0090`) with the blocked-link witness. Unconventional computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
