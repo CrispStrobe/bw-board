@@ -382,8 +382,13 @@ complete.
   integer step positions, records exact |dx|/|dy| step counts and cumulative counters,
   and refuses pulses into active min/max limits while allowing travel away from the
   limit; `test/lab31-cnc-motion-controller.test.mjs` verifies 7×3, reverse and negative
-  lines, x/y limits, retreat away from a limit, clearing and reset. Line-following,
-  obstacle-avoidance and LEGO-controller tasks remain open.
+  lines, x/y limits, retreat away from a limit, clearing and reset. Discrete line-follower
+  stage implemented for LAB-32: `src/line-follower.js` composes three analogue sensors, a
+  threshold/hysteresis `ComparatorBank`, two `HBridgeDriver` outputs and a fixed
+  eight-state combinational truth table (no MCU); `test/lab32-line-follower.test.mjs`
+  checks left/centre/right wheel speed selection, every truth-table row, hysteresis,
+  bridge forward/reverse/coast commands, and lost-line stopping with recovery. Obstacle
+  avoidance and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
