@@ -114,7 +114,13 @@ function invertSmall(M) {
  * @param {boolean} [args.dense] - return the assembled complex system
  *   instead of sweeping: {N, nodeCount, nodeIndex, rowIndex, grounded, idxOf,
  *   matrix(omega) -> {re, im}} (row-major N×N). `sourceId` may then be absent.
+ * @param {{ outputPos: string, outputNeg?: string,
+ *   sources: Array<{partId: string, posNet: string, negNet: string, psd: number}> }} [args.noise]
+ *   when present, each sweep row also carries `noise` with the output/input
+ *   noise spectral densities and per-part contributions (voltage output).
+ *   `sourceId` is the noise reference input source (used for input-referred noise).
  * @returns {Array<{hz: number, results: Map<string, {mag: number, phaseDeg: number}>,
+ *   noise?: object,
  *   outOfLinear?: Array<{part: string, kind: string, region: string}>}>}
  */
 export function acSweep(args) {
@@ -126,6 +132,7 @@ export function acSweep(args) {
     partTemperatures = null,
     rf = null,
     dense = false,
+    noise = null,
   } = args;
   const parExp = expandPassiveParasitics(parts, nets);
   if (parExp.expanded) {
@@ -1028,7 +1035,52 @@ export function acSweep(args) {
         phaseDeg: DMath.atan2(im, re) * 180 / Math.PI,
       });
     }
-    out.push(outOfLinear.length ? { hz, results, profile, outOfLinear } : { hz, results, profile });
+    let noiseResult = null;
+    if (noise) {
+      const outP = idxOf(noise.outputPos);
+      const outN = noise.outputNeg ? idxOf(noise.outputNeg) : undefined;
+      const outputOf = (reArr, imArr) => ({
+        re: (outP !== undefined ? reArr[outP] : 0) - (outN !== undefined ? reArr[outN] : 0),
+        im: (outP !== undefined ? imArr[outP] : 0) - (outN !== undefined ? imArr[outN] : 0),
+      });
+      const inputGain = outputOf(xRe, xIm);
+      const gain2 = inputGain.re * inputGain.re + inputGain.im * inputGain.im;
+      const perPart = new Map();
+      let totalPsd = 0;
+      const rhsRe = new Float64Array(N);
+      for (const src of noise.sources ?? []) {
+        rhsRe.fill(0);
+        const ip = idxOf(src.posNet);
+        const ineg = idxOf(src.negNet);
+        if (ip !== undefined) rhsRe[ip] += 1;
+        if (ineg !== undefined) rhsRe[ineg] -= 1;
+        if (ip === undefined && ineg === undefined) continue;
+        const sol = lu.solve(rhsRe);
+        const vo = outputOf(sol.re, sol.im);
+        const h2 = vo.re * vo.re + vo.im * vo.im;
+        const psd = h2 * Math.max(0, src.psd);
+        totalPsd += psd;
+        perPart.set(src.partId, (perPart.get(src.partId) ?? 0) + psd);
+      }
+      const contributions = {};
+      for (const [partId, psd] of perPart) {
+        contributions[partId] = {
+          onoiseSpectrum: Math.sqrt(Math.max(0, psd)),
+          inoiseSpectrum: gain2 > 0 ? Math.sqrt(Math.max(0, psd / gain2)) : null,
+          psd,
+        };
+      }
+      noiseResult = {
+        hz,
+        onoiseSpectrum: Math.sqrt(Math.max(0, totalPsd)),
+        inoiseSpectrum: gain2 > 0 ? Math.sqrt(Math.max(0, totalPsd / gain2)) : null,
+        gain: Math.sqrt(gain2),
+        contributions,
+      };
+    }
+    const row = outOfLinear.length ? { hz, results, profile, outOfLinear } : { hz, results, profile };
+    if (noiseResult) row.noise = noiseResult;
+    out.push(row);
   }
   return out;
 }
