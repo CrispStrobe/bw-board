@@ -2899,17 +2899,24 @@ export class BoardImpl {
       this._rescueState.failures = (this._rescueState.failures ?? 0) + 1;
       return;
     }
+    if (!meta.fallbackUsed && rung === 'voltage-limiting') {
+      const st = this._rescueState;
+      st.counts[rung] = (st.counts[rung] || 0) + 1;
+      if (!st.last) {
+        st.last = Object.freeze({
+          stage: rung, rung, ...(timeSec !== null ? { timeSec } : {}),
+          ...(stepSec !== null ? { stepSec } : {}),
+        });
+      }
+      st.succeeded = meta.succeeded;
+      return;
+    }
     if (meta.fallbackUsed || (rung && rung !== 'voltage-limiting')) {
       this._recordRescue(rung, {
         fallbackUsed: true,
         attempted: Object.freeze([...(meta.attempted ?? [])]),
         ...(meta.detail ? { detail: meta.detail } : {}),
         ...(timeSec !== null ? { timeSec } : {}),
-        ...(stepSec !== null ? { stepSec } : {}),
-      });
-    } else if (!this._rescueState.last && rung) {
-      this._rescueState.last = Object.freeze({
-        stage: rung, rung, ...(timeSec !== null ? { timeSec } : {}),
         ...(stepSec !== null ? { stepSec } : {}),
       });
     }
@@ -2925,7 +2932,9 @@ export class BoardImpl {
       rung: last?.rung ?? null,
       stage: last?.stage ?? null,
       last,
+      attempted: last?.attempted ?? (last?.rung ? [last.rung] : []),
       succeeded: st.succeeded,
+      success: st.succeeded,
       failures: st.failures ?? 0,
       counts: Object.freeze({ ...st.counts }),
       events: Object.freeze(st.events.map((e) => Object.freeze({ ...e }))),
@@ -4724,7 +4733,7 @@ export class BoardImpl {
     // uses invalid history and can stall the editor while fixing a switch.
     const controlledPart = this.parts?.find((p) => p.id === partId);
     const preserveReactiveState = controlledPart
-      && ['potentiometer', 'ldr', 'ntc', 'vsource', 'isource'].includes(controlledPart.kind);
+      && ['potentiometer', 'ldr', 'ntc', 'vsource', 'isource', 'vcc', 'battery'].includes(controlledPart.kind);
     if (!this._transientAccuracyUnmet) this._solveForUserAction({ preserveReactiveState });
     this._notifyChange('control', { partId, value });
   }

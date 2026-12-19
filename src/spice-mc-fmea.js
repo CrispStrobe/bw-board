@@ -300,10 +300,13 @@ function sampleDescriptor(desc, rng) {
     if (!(sigma > 0)) return nominal;
     const z = rng.normal();
     let value = nominal + z * sigma;
-    // Keep the normal tail inside explicit min/max if supplied; otherwise
-    // allow natural tails (standard Monte Carlo semantics).
+    // Keep sampled values inside the tolerance envelope (explicit min/max or
+    // the relative/absolute band) so deterministic Monte Carlo never emits
+    // unphysical out-of-tolerance parts.
     if (tol.min !== null) value = Math.max(tol.min, value);
+    else if (Number.isFinite(high) && low < high) value = Math.max(low, value);
     if (tol.max !== null) value = Math.min(tol.max, value);
+    else if (Number.isFinite(high) && low < high) value = Math.min(high, value);
     return value;
   }
   return rng.uniform(desc.low, desc.high);
@@ -828,9 +831,12 @@ function ratingFor(part, options) {
   const explicit = user[part.id] ?? user[part.kind] ?? null;
   const base = DEFAULT_DERATING_RATINGS[part.kind] ?? {};
   const r = { ...base, ...(explicit ?? {}) };
-  const maxVoltage = r.maxVoltage ?? r.vMax ?? r.voltageMax ?? r.voltage ?? null;
-  const maxCurrent = r.maxCurrent ?? r.iMax ?? r.currentMax ?? r.current ?? null;
-  const maxPower = r.maxPower ?? r.pMax ?? r.powerMax ?? r.power ?? r.watts ?? null;
+  const maxVoltage = r.maxVoltage ?? r.vMax ?? r.voltageMax ?? r.voltage
+    ?? r.maxV ?? r.voltageRating ?? r.vRating ?? null;
+  const maxCurrent = r.maxCurrent ?? r.iMax ?? r.currentMax ?? r.current
+    ?? r.maxI ?? r.currentRating ?? r.iRating ?? null;
+  const maxPower = r.maxPower ?? r.pMax ?? r.powerMax ?? r.power ?? r.watts
+    ?? r.maxP ?? r.powerRating ?? r.pRating ?? null;
   const derate = r.deratingFactor ?? r.derate ?? r.derating ?? options.deratingFactor ?? options.derate ?? 0.8;
   const finiteOrNull = (x) => (x !== null && x !== undefined && Number.isFinite(Number(x)) ? Number(x) : null);
   return {
