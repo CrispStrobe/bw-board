@@ -18,6 +18,7 @@
     "./eda-importers": "./src/eda-importers.js",
     "./spice-parser": "./src/spice-parser.js",
     "./spice-sim": "./src/spice-sim.js",
+    "./stability": "./src/stability.js",
     "./spice-mc-fmea": "./src/spice-mc-fmea.js",
     "./mos-bsim3": "./src/mos-bsim3.js",
     "./rcontrol": "./src/rcontrol.js",

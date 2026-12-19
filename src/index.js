@@ -122,7 +122,13 @@ export {
   validateSpiceNetlist, compileSpiceToBoard, generateAcFrequencies,
   evaluateMeasures, simulateSpiceStream, simulateSpice,
   estimateAutoTmax, autoTmaxEstimate,
+  analyzeLoopGain, analyzeStability, loopGainAnalysis,
 } from './spice-sim.js';
+export {
+  analyzeHarmonicDistortion, computeThdPlusNoise, computeTHD, thdPlusNoise,
+  solveSpiceTf, solveLoopGain, loopStability, computeStabilityMargins,
+  stabilityMargins, generateLoopFrequencies, solveComplexDense,
+} from './stability.js';
 export {
   createSeededRng, runMonteCarlo, monteCarlo, runWorstCase, worstCaseTolerance,
   runTemperatureSupplyCorners, runCorners, runFmea, runSingleFaultFmea,

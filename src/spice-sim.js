@@ -16,6 +16,11 @@ import { BoardImpl, estimateTransientTmax } from './board.js';
 import { acSweep } from './ac.js';
 import { generalizedPoleZeroRoots, describeRoot } from './pz.js';
 import {
+  solveSpiceTf,
+  solveLoopGain,
+  analyzeHarmonicDistortion,
+} from './stability.js';
+import {
   solveMNA,
   expandPassiveParasitics,
   normalizeIntegrationMethod,
@@ -1143,6 +1148,260 @@ function solveSpicePz(compiled, parsed, analysis, small) {
   };
 }
 
+// ─── DC transfer function / DC sensitivity / .four helpers ──────────────────
+
+function evaluateSpiceDcOutput(compiled, output, op) {
+  if (output.kind === 'v') {
+    const vp = output.pos === '0' ? 0 : (op.nodeVoltages.get(output.pos) ?? 0);
+    const vn = output.neg === '0' ? 0 : (op.nodeVoltages.get(output.neg) ?? 0);
+    return vp - vn;
+  }
+  const meta = compiled.sourceMeta.get(String(output.source).toLowerCase());
+  if (!meta || meta.kind !== 'vsource') {
+    throw new RangeError(`output "${output.label}" must reference a voltage source`);
+  }
+  const raw = op.branchCurrents?.get(meta.partId)?.get('pos') ?? 0;
+  // solveMNA's raw branch current is positive out of the source; ngspice's
+  // i(Vsrc) is positive into the source's positive terminal.
+  return -raw;
+}
+
+function solveSpiceDcPoint(compiled, parsed, parts, output) {
+  const board = new BoardImpl(5);
+  board.setNetlist(parts, compiled.nets);
+  const tempC = Number.isFinite(Number(parsed.options?.temp)) ? Number(parsed.options.temp) : 27;
+  board.setTemperature(tempC);
+  const op = board._solveDcOperatingPoint({
+    parts: board._solveParts,
+    controls: new Map(),
+    deviceStates: board._deviceStates,
+    tSeconds: 0,
+    dcSources: true,
+  });
+  if (op.converged === false) {
+    throw new SpiceConvergenceError('DC operating point failed to converge');
+  }
+  return evaluateSpiceDcOutput(compiled, output, op);
+}
+
+function collectSensitivityTargets(compiled) {
+  const targets = [];
+  for (const part of compiled.parts) {
+    if (!part || !part.id || part.id.startsWith('__')) continue;
+    const P = part.params ?? {};
+    let spec = null;
+    switch (part.kind) {
+      case 'resistor':
+        if (Number.isFinite(Number(P.ohms)) && Number(P.ohms) > 0) {
+          spec = { param: 'ohms', suffix: null, value: Number(P.ohms) };
+        }
+        break;
+      case 'vsource':
+        if (Number.isFinite(Number(P.volts))) spec = { param: 'volts', suffix: null, value: Number(P.volts) };
+        else if (Number.isFinite(Number(P.dcValue))) spec = { param: 'dcValue', suffix: null, value: Number(P.dcValue) };
+        break;
+      case 'isource':
+        if (Number.isFinite(Number(P.amps))) spec = { param: 'amps', suffix: null, value: Number(P.amps) };
+        else if (Number.isFinite(Number(P.dcValue))) spec = { param: 'dcValue', suffix: null, value: Number(P.dcValue) };
+        break;
+      case 'vcvs':
+      case 'opamp':
+        if (Number.isFinite(Number(P.gain))) spec = { param: 'gain', suffix: 'gain', value: Number(P.gain) };
+        break;
+      case 'vccs':
+        if (Number.isFinite(Number(P.gm))) spec = { param: 'gm', suffix: 'gm', value: Number(P.gm) };
+        break;
+      case 'ccvs':
+        if (Number.isFinite(Number(P.rm))) spec = { param: 'rm', suffix: 'rm', value: Number(P.rm) };
+        break;
+      case 'cccs':
+        if (Number.isFinite(Number(P.beta))) spec = { param: 'beta', suffix: 'gain', value: Number(P.beta) };
+        break;
+      default:
+        break;
+    }
+    if (spec) targets.push({ part, ...spec });
+  }
+  return targets;
+}
+
+function solveSpiceSens(compiled, parsed, analysis) {
+  const output = analysis.output;
+  // Validate current-output reference early, even for a zero-size circuit.
+  if (output.kind === 'i') {
+    const meta = compiled.sourceMeta.get(String(output.source).toLowerCase());
+    if (!meta || meta.kind !== 'vsource') {
+      throw new RangeError(`.sens output "${analysis.outputLabel}" must reference a voltage source`);
+    }
+  }
+  for (const netId of output.kind === 'v' ? [output.pos, output.neg] : []) {
+    if (netId !== '0' && !compiled.nets.some((n) => n.id === netId)) {
+      throw new RangeError(`.sens output node "${netId}" does not exist in the circuit`);
+    }
+  }
+  const nominal = solveSpiceDcPoint(compiled, parsed, compiled.parts, output);
+  const targets = collectSensitivityTargets(compiled);
+  const sensitivities = {};
+  const named = {};
+  const elements = {};
+  for (const target of targets) {
+    const { part, param, suffix, value } = target;
+    const h = Math.max(Math.abs(value) * 1e-4, 1e-7);
+    const cloneWith = (newValue) => compiled.parts.map((p) => {
+      if (p.id !== part.id) return p;
+      return { ...p, params: { ...(p.params ?? {}), [param]: newValue } };
+    });
+    const up = solveSpiceDcPoint(compiled, parsed, cloneWith(value + h), output);
+    const down = solveSpiceDcPoint(compiled, parsed, cloneWith(value - h), output);
+    const sens = (up - down) / (2 * h);
+    sensitivities[part.id] = sens;
+    const ngName = `${part.id.toLowerCase()}${suffix ? `_${suffix}` : ''}`;
+    named[ngName] = sens;
+    elements[part.id] = {
+      part: part.id,
+      kind: part.kind,
+      parameter: param,
+      value,
+      sensitivity: sens,
+      ngspiceName: ngName,
+      normalizedSensitivity: nominal !== 0 ? sens * value / nominal : null,
+    };
+  }
+  return {
+    output,
+    outputLabel: analysis.outputLabel,
+    mode: 'dc',
+    dc: true,
+    nominal,
+    value: nominal,
+    sensitivities,
+    nominalValue: nominal,
+    named,
+    ngspice: named,
+    raw: named,
+    values: named,
+    elements,
+    byElement: elements,
+  };
+}
+
+function evaluateSpiceFourDirective(compiled, parsed, analysis, tran) {
+  if (!(analysis.frequency > 0)) {
+    throw new SpiceParseError(`.four frequency must be positive (got ${analysis.frequency})`, {
+      line: analysis.line,
+    });
+  }
+  if (!tran) {
+    throw new SpiceParseError('.four requires a .tran transient analysis', { line: analysis.line });
+  }
+  const times = tran.times ?? [];
+  if (times.length < 2) {
+    throw new SpiceParseError('.four requires a completed transient with at least two time points', {
+      line: analysis.line,
+    });
+  }
+  const outputs = {};
+  const results = [];
+  for (const out of analysis.outputs) {
+    let values;
+    if (out.kind === 'v') {
+      const pos = out.pos === '0' ? null : tran.waveforms[out.pos];
+      const neg = out.neg === '0' ? null : tran.waveforms[out.neg];
+      if (out.pos !== '0' && !pos) {
+        throw new SpiceParseError(`.four output node "${out.pos}" was not recorded in the transient`, {
+          line: analysis.line,
+        });
+      }
+      if (out.neg !== '0' && !neg) {
+        throw new SpiceParseError(`.four output node "${out.neg}" was not recorded in the transient`, {
+          line: analysis.line,
+        });
+      }
+      values = new Array(times.length).fill(0);
+      for (let i = 0; i < times.length; i++) {
+        values[i] = (pos ? pos[i] : 0) - (neg ? neg[i] : 0);
+      }
+    } else {
+      const meta = compiled.sourceMeta.get(String(out.source).toLowerCase());
+      if (!meta || meta.kind !== 'vsource') {
+        throw new SpiceParseError(`.four current output "${out.label}" must reference a voltage source`, {
+          line: analysis.line,
+        });
+      }
+      const arr = tran.currents?.[meta.partId];
+      if (!arr) {
+        throw new SpiceParseError(`.four current output source "${out.source}" was not recorded in the transient`, {
+          line: analysis.line,
+        });
+      }
+      values = arr;
+    }
+    let computed;
+    try {
+      computed = analyzeHarmonicDistortion({
+        times,
+        values,
+        frequencyHz: analysis.frequency,
+        // ngspice-42 prints 10 spectral rows (DC + harmonics 1..9) and sums
+        // harmonics 2..9 for THD.
+        harmonics: 9,
+        gridSize: 200,
+      });
+    } catch (err) {
+      throw new SpiceParseError(`.four: ${err.message}`, { line: analysis.line });
+    }
+    const row = {
+      ...computed,
+      label: out.label,
+      expression: out.label,
+      output: out,
+      directive: '.four',
+    };
+    outputs[out.label] = row;
+    results.push(row);
+  }
+  const primary = results[0] ?? null;
+  return {
+    frequencyHz: analysis.frequency,
+    fundamentalHz: analysis.frequency,
+    outputLabels: results.map((r) => r.label),
+    outputs,
+    results,
+    perOutput: outputs,
+    primaryOutput: primary?.label ?? null,
+    outputLabel: primary?.label ?? null,
+    output: primary?.label ?? null,
+    ...(primary ? {
+      frequency: primary.frequencyHz,
+      numberOfHarmonics: primary.harmonicCount,
+      nHarmonics: primary.harmonicCount,
+      harmonics: primary.harmonics,
+      harmonicRows: primary.harmonicRows,
+      harmonicCount: primary.harmonicCount,
+      maxHarmonic: primary.maxHarmonic,
+      gridSize: primary.gridSize,
+      thd: primary.thd,
+      thdPercent: primary.thdPercent,
+      thdFraction: primary.thdFraction,
+      thdRatio: primary.thdRatio,
+      thdPlusNoise: primary.thdPlusNoise,
+      thdN: primary.thdN,
+      thdPlusNoisePercent: primary.thdPlusNoisePercent,
+      thdPlusNoiseFraction: primary.thdPlusNoiseFraction,
+      thdNFraction: primary.thdNFraction,
+      totalHarmonicDistortion: primary.totalHarmonicDistortion,
+      totalHarmonicDistortionPlusNoise: primary.totalHarmonicDistortionPlusNoise,
+      rms: primary.rms,
+      acRms: primary.acRms,
+      dc: primary.dc,
+      mean: primary.mean,
+      fundamental: primary.fundamental,
+      fundamentalMagnitude: primary.fundamentalMagnitude,
+      fundamentalPhaseDeg: primary.fundamentalPhaseDeg,
+    } : {}),
+  };
+}
+
 // ─── .measure Evaluator ─────────────────────────────────────────────────────
 
 /**
@@ -2097,6 +2356,52 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
   }
 }
 
+/**
+ * Run non-invasive Tian/Middlebrook loop-gain stability analysis for a deck
+ * or parsed netlist. The feedback loop remains closed at DC; a zero-volt
+ * probe is inserted into the linearized AC matrix at the selected feedback
+ * element (or auto-detected from the active devices).
+ *
+ * @param {string|object} netlistOrParsed
+ * @param {object} [options] - `{ element, terminal, method, sweepType, points,
+ *   fstart, fstop, frequencies }`
+ */
+export function analyzeLoopGain(netlistOrParsed, options = {}) {
+  let parsed;
+  let compiled;
+  if (typeof netlistOrParsed === 'string') {
+    parsed = parseSpiceNetlist(netlistOrParsed, options);
+    const tran = parsed.analyses.find((a) => a.type === 'tran');
+    compiled = compileSpiceToBoard(parsed, tran ? { tstep: tran.tstep, tstop: tran.tstop } : {});
+  } else if (netlistOrParsed && Array.isArray(netlistOrParsed.elements)) {
+    parsed = netlistOrParsed;
+    const tran = parsed.analyses?.find((a) => a.type === 'tran');
+    compiled = compileSpiceToBoard(parsed, tran ? { tstep: tran.tstep, tstop: tran.tstop } : {});
+  } else if (netlistOrParsed && Array.isArray(netlistOrParsed.parts)
+      && Array.isArray(netlistOrParsed.nets)) {
+    parsed = { options: {}, analyses: [] };
+    compiled = netlistOrParsed;
+  } else {
+    throw new TypeError('analyzeLoopGain requires a SPICE netlist/parsed deck or compiled {parts,nets}');
+  }
+  const directive = parsed.analyses?.find((a) => a.type === 'stability') ?? null;
+  const effective = directive ? {
+    element: directive.element ?? undefined,
+    terminal: directive.terminal ?? undefined,
+    method: directive.method ?? undefined,
+    sweepType: directive.sweepType,
+    points: directive.points,
+    fstart: directive.fstart,
+    fstop: directive.fstop,
+    ...options,
+  } : options;
+  const small = smallSignalBoard(compiled, parsed);
+  return solveLoopGain(compiled, small, effective);
+}
+
+export const analyzeStability = analyzeLoopGain;
+export const loopGainAnalysis = analyzeLoopGain;
+
 // ─── Streaming & Batch Simulation Entrypoints ───────────────────────────────
 
 /**
@@ -2145,6 +2450,7 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
   const tranDirective = parsed.analyses.find((a) => a.type === 'tran');
   const tranHints = tranDirective ? { tstep: tranDirective.tstep, tstop: tranDirective.tstop } : {};
   const compiled = compileSpiceToBoard(parsed, tranHints);
+  const fourDirectives = parsed.analyses.filter((a) => a.type === 'four');
   // Pre-run RAM / point / timeout guards run before any analysis work.
   const budgetReport = preflightSpiceBudget(parsed, compiled, opts, 'tran');
 
@@ -2156,6 +2462,10 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
 
   for (const analysis of analyses) {
     checkAborted(signal);
+
+    // `.four` is evaluated after the transient completes, regardless of
+    // directive order in the deck.
+    if (analysis.type === 'four') continue;
 
     if (analysis.type === 'op') {
       const board = new BoardImpl(5);
@@ -2360,6 +2670,56 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       continue;
     }
 
+    if (analysis.type === 'tf') {
+      const small = smallSignalBoard(compiled, parsed);
+      let tf;
+      try {
+        tf = solveSpiceTf(compiled, small, analysis);
+      } catch (err) {
+        if (err instanceof SpiceError) throw err;
+        throw new SpiceParseError(err.message, { line: analysis.line });
+      }
+      completed.tf = tf;
+      yield { kind: 'tf', ...tf, progress: 1, done: true };
+      continue;
+    }
+
+    if (analysis.type === 'sens') {
+      let sens;
+      try {
+        sens = solveSpiceSens(compiled, parsed, analysis);
+      } catch (err) {
+        if (err instanceof SpiceError) throw err;
+        throw new SpiceParseError(err.message, { line: analysis.line });
+      }
+      completed.sens = sens;
+      yield { kind: 'sens', ...sens, progress: 1, done: true };
+      continue;
+    }
+
+    if (analysis.type === 'stability') {
+      const small = smallSignalBoard(compiled, parsed);
+      let result;
+      try {
+        result = solveLoopGain(compiled, small, {
+          element: analysis.element ?? undefined,
+          terminal: analysis.terminal ?? undefined,
+          method: analysis.method,
+          sweepType: analysis.sweepType,
+          points: analysis.points,
+          fstart: analysis.fstart,
+          fstop: analysis.fstop,
+        });
+      } catch (err) {
+        if (err instanceof SpiceError) throw err;
+        throw new SpiceParseError(err.message, { line: analysis.line });
+      }
+      completed.stability = result;
+      completed.loopGain = result;
+      yield { kind: 'stability', ...result, progress: 1, done: true };
+      continue;
+    }
+
     if (analysis.type === 'ac') {
       const frequencies = generateAcFrequencies(
         analysis.sweepType, analysis.points, analysis.fstart, analysis.fstop,
@@ -2429,6 +2789,41 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
     }
   }
 
+  // Evaluate deferred `.four` directives after transient data exists.
+  if (fourDirectives.length > 0) {
+    const results = [];
+    for (const analysis of fourDirectives) {
+      let result;
+      try {
+        result = evaluateSpiceFourDirective(compiled, parsed, analysis, completed.tran);
+      } catch (err) {
+        if (err instanceof SpiceError) throw err;
+        throw new SpiceParseError(err.message, { line: analysis.line });
+      }
+      results.push(result);
+      yield { kind: 'four', ...result, progress: 1, done: true };
+    }
+    if (results.length === 1) {
+      completed.four = results[0];
+    } else {
+      const outputs = {};
+      const flat = [];
+      for (const r of results) {
+        for (const [label, row] of Object.entries(r.outputs)) {
+          outputs[label] = row;
+          flat.push(row);
+        }
+      }
+      completed.four = {
+        ...results[results.length - 1],
+        outputs,
+        results: flat,
+        outputLabels: flat.map((r) => r.label),
+        directives: results,
+      };
+    }
+  }
+
   // Evaluate `.measure` directives across completed analyses
   if (parsed.measures.length > 0) {
     const measureResults = evaluateMeasures(parsed.measures, completed, parsed.params);
@@ -2451,6 +2846,11 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
  *   ac: object|null,
  *   noise: object|null,
  *   pz: object|null,
+ *   tf: object|null,
+ *   sens: object|null,
+ *   four: object|null,
+ *   stability: object|null,
+ *   loopGain: object|null,
  *   measures: Record<string, { value: number|null, ok: boolean, analysis: string, error?: string }>
  * }>}
  */
@@ -2465,6 +2865,10 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
   let ac = null;
   let noise = null;
   let pz = null;
+  let tf = null;
+  let sens = null;
+  let four = null;
+  let stability = null;
   let budget = null;
   const measures = {};
 
@@ -2510,6 +2914,18 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
     } else if (chunk.kind === 'pz') {
       const { kind, progress, done, ...rest } = chunk;
       pz = rest;
+    } else if (chunk.kind === 'tf') {
+      const { kind, progress, done, ...rest } = chunk;
+      tf = rest;
+    } else if (chunk.kind === 'sens') {
+      const { kind, progress, done, ...rest } = chunk;
+      sens = rest;
+    } else if (chunk.kind === 'four') {
+      const { kind, progress, done, ...rest } = chunk;
+      four = rest;
+    } else if (chunk.kind === 'stability') {
+      const { kind, progress, done, ...rest } = chunk;
+      stability = rest;
     } else if (chunk.kind === 'measure') {
       measures[chunk.name] = {
         value: chunk.value,
@@ -2521,7 +2937,10 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
   }
 
   return {
-    parsed, op, dc, tran, ac, noise, pz, measures,
+    parsed, op, dc, tran, ac, noise, pz, tf, sens, four,
+    stability,
+    ...(stability ? { loopGain: stability } : {}),
+    measures,
     ...(budget ? { budget } : {}),
     ...(tran?.rescue ? { rescue: tran.rescue } : {}),
   };
