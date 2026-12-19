@@ -13,7 +13,7 @@
  *   - Elements: `R`, `C`, `L`, `V` (`DC`, `AC`, `SIN`, `PULSE`, `EXP`, `PWL`), `I`,
  *     `D`, `Q` (NPN/PNP), `M` (NMOS/PMOS), `E` (VCVS), `G` (VCCS), `H` (CCVS),
  *     `F` (CCCS), and `X` (subcircuit instance)
- *   - Directives: `.op`, `.dc`, `.tran`, `.ac` (`dec`/`oct`/`lin`), `.noise`, `.pz`, `.model`,
+ *   - Directives: `.op`, `.dc`, `.tran`, `.ac` (`dec`/`oct`/`lin`), `.noise`, `.pz`, `.tf`, `.sens`, `.four`, `.stb`/`.loopgain`/`.stability`, `.model`,
  *     `.subckt`/`.ends` (nested + parameterized `params:` expansion with scoped
  *     node renaming), `.param`, `.include`, `.lib`/`.endl` (section selection),
  *     `.measure` / `.meas`, `.options`, `.end`
@@ -575,6 +575,49 @@ function parseKeyValueTokens(tokens) {
 export function normalizeNodeName(name) {
   const s = String(name).trim().toLowerCase();
   return (s === '0' || s === 'gnd') ? '0' : s;
+}
+
+/**
+ * Parse a SPICE output variable expression such as `V(out)`, `V(out,in)` or
+ * `I(Vsense)` into a directive-level descriptor. Node/source names are
+ * normalized later in `finalizeParsedNetlist` once params/subcircuits resolve.
+ */
+function parseOutputVariable(raw, line, context = 'output') {
+  const text = String(raw).trim();
+  const vm = text.match(/^v\(\s*([^(),]+?)\s*(?:,\s*([^(),]*?)\s*)?\)$/i);
+  if (vm) {
+    return {
+      kind: 'v',
+      posRaw: vm[1],
+      negRaw: vm[2] !== undefined && vm[2] !== '' ? vm[2] : '0',
+    };
+  }
+  const im = text.match(/^i\(\s*([^()]+?)\s*\)$/i);
+  if (im) {
+    return { kind: 'i', sourceRaw: im[1] };
+  }
+  throw new SpiceParseError(
+    `Unsupported ${context} "${raw}" (expected V(node[,ref]) or I(source))`,
+    { line },
+  );
+}
+
+function finalizeOutputVariable(ref, params, line, context = 'output') {
+  if (ref.kind === 'v') {
+    const pos = normalizeNodeName(ref.posRaw);
+    const neg = normalizeNodeName(ref.negRaw ?? '0');
+    return {
+      kind: 'v',
+      pos,
+      neg,
+      label: neg === '0' ? `v(${pos})` : `v(${pos},${neg})`,
+    };
+  }
+  return {
+    kind: 'i',
+    source: ref.sourceRaw,
+    label: `i(${ref.sourceRaw})`,
+  };
 }
 
 // ─── Parameter Resolution (with cycle detection) ────────────────────────────
@@ -1567,6 +1610,110 @@ function parseBlock(lines, startIdx = 0, isSubckt = false) {
         continue;
       }
 
+      if (cmd === '.tf') {
+        if (tokens.length < 3) {
+          throw new SpiceParseError('.tf requires an output variable and an input source', { line });
+        }
+        const output = parseOutputVariable(tokens[1], line, '.tf output');
+        analyses.push({
+          type: 'tf',
+          output,
+          source: tokens[2],
+          line,
+        });
+        i++;
+        continue;
+      }
+
+      if (cmd === '.sens') {
+        if (tokens.length < 2) {
+          throw new SpiceParseError('.sens requires an output variable', { line });
+        }
+        const mode = (tokens[2] ?? 'dc').toLowerCase();
+        if (mode === 'ac') {
+          throw new SpiceParseError('.sens AC sensitivity is not supported (only DC sensitivity)', { line });
+        }
+        if (mode !== 'dc') {
+          throw new SpiceParseError(`Unsupported .sens mode "${tokens[2]}" (expected dc)`, { line });
+        }
+        if (tokens.length > 3) {
+          throw new SpiceParseError('.sens accepts a single output variable and optional dc mode', { line });
+        }
+        const output = parseOutputVariable(tokens[1], line, '.sens output');
+        analyses.push({
+          type: 'sens',
+          output,
+          mode: 'dc',
+          line,
+        });
+        i++;
+        continue;
+      }
+
+      if (cmd === '.four') {
+        if (tokens.length < 3) {
+          throw new SpiceParseError('.four requires a frequency and at least one output variable', { line });
+        }
+        const outputs = tokens.slice(2).map((t, idx) => parseOutputVariable(t, line, `.four output ${idx + 1}`));
+        analyses.push({
+          type: 'four',
+          frequencyRaw: tokens[1],
+          outputs,
+          line,
+        });
+        i++;
+        continue;
+      }
+
+      if (cmd === '.stb' || cmd === '.loopgain' || cmd === '.stability') {
+        const { kv, positional } = parseKeyValueTokens(tokens.slice(1));
+        const rawOpts = Object.fromEntries(kv);
+        let element = rawOpts.element ?? rawOpts.probe ?? rawOpts.probeelement ?? null;
+        let terminal = rawOpts.terminal ?? rawOpts.probeterminal ?? null;
+        let method = rawOpts.method ?? rawOpts.analysis ?? null;
+        let sweepType = rawOpts.sweeptype ?? rawOpts.sweep ?? null;
+        const numbers = [];
+        for (const tok of positional) {
+          const low = tok.toLowerCase();
+          if (['dec', 'oct', 'lin'].includes(low) && sweepType === null) {
+            sweepType = low;
+            continue;
+          }
+          if (element === null && !/^[+-]?(?:\d|\.\d|\{)/.test(tok)) {
+            element = tok;
+            continue;
+          }
+          numbers.push(tok);
+        }
+        let pointsRaw = rawOpts.points ?? rawOpts.npoints ?? null;
+        let fstartRaw = rawOpts.fstart ?? rawOpts.start ?? null;
+        let fstopRaw = rawOpts.fstop ?? rawOpts.stop ?? null;
+        if (numbers.length >= 3) {
+          if (pointsRaw === null) pointsRaw = numbers[0];
+          if (fstartRaw === null) fstartRaw = numbers[1];
+          if (fstopRaw === null) fstopRaw = numbers[2];
+        } else if (numbers.length === 2) {
+          if (fstartRaw === null) fstartRaw = numbers[0];
+          if (fstopRaw === null) fstopRaw = numbers[1];
+        } else if (numbers.length === 1 && pointsRaw === null) {
+          pointsRaw = numbers[0];
+        }
+        analyses.push({
+          type: 'stability',
+          directive: cmd.slice(1),
+          element,
+          terminal,
+          method: method === null ? null : String(method).toLowerCase(),
+          sweepType: sweepType === null ? 'dec' : String(sweepType).toLowerCase(),
+          pointsRaw,
+          fstartRaw,
+          fstopRaw,
+          line,
+        });
+        i++;
+        continue;
+      }
+
       if (cmd === '.measure' || cmd === '.meas') {
         measures.push(parseMeasureDirective(tokens, line));
         i++;
@@ -1831,6 +1978,60 @@ function finalizeParsedNetlist(title, topBlock, opts = {}) {
         outputNeg: normalizeNodeName(a.outputNegRaw),
         outputMode: a.outputMode,
         mode: a.mode,
+        line: a.line,
+      };
+    }
+    if (a.type === 'tf') {
+      const output = finalizeOutputVariable(a.output, flat.params, a.line, '.tf output');
+      return {
+        type: 'tf',
+        output,
+        outputLabel: output.label,
+        source: a.source,
+        line: a.line,
+      };
+    }
+    if (a.type === 'sens') {
+      const output = finalizeOutputVariable(a.output, flat.params, a.line, '.sens output');
+      return {
+        type: 'sens',
+        output,
+        outputLabel: output.label,
+        mode: a.mode,
+        line: a.line,
+      };
+    }
+    if (a.type === 'four') {
+      const outputs = a.outputs.map((o) => finalizeOutputVariable(o, flat.params, a.line, '.four output'));
+      return {
+        type: 'four',
+        frequency: evaluateSpiceExpr(a.frequencyRaw, flat.params, a.line),
+        outputs,
+        line: a.line,
+      };
+    }
+    if (a.type === 'stability') {
+      const sweepType = String(a.sweepType ?? 'dec').toLowerCase();
+      if (!['dec', 'oct', 'lin'].includes(sweepType)) {
+        throw new SpiceParseError(`Unsupported .${a.directive} sweep type "${a.sweepType}" (expected dec, oct, or lin)`, { line: a.line });
+      }
+      const method = a.method === null ? 'tian' : String(a.method).toLowerCase();
+      if (!['tian', 'middlebrook', 'mb'].includes(method)) {
+        throw new SpiceParseError(`Unsupported stability method "${a.method}" (expected tian or middlebrook)`, { line: a.line });
+      }
+      const points = a.pointsRaw === null ? 100 : Math.round(evaluateSpiceExpr(a.pointsRaw, flat.params, a.line));
+      const fstart = a.fstartRaw === null ? 1 : evaluateSpiceExpr(a.fstartRaw, flat.params, a.line);
+      const fstop = a.fstopRaw === null ? 1e7 : evaluateSpiceExpr(a.fstopRaw, flat.params, a.line);
+      return {
+        type: 'stability',
+        directive: a.directive,
+        element: a.element,
+        terminal: a.terminal,
+        method: method === 'mb' ? 'middlebrook' : method,
+        sweepType,
+        points,
+        fstart,
+        fstop,
         line: a.line,
       };
     }
@@ -2117,6 +2318,59 @@ export class SpiceCircuit {
   pz(inputPos, inputNeg, outputPos, outputNeg, outputMode = 'vol', mode = 'pz') {
     this._lines.push(`.pz ${inputPos} ${inputNeg} ${outputPos} ${outputNeg} ${outputMode} ${mode}`);
     return this;
+  }
+
+  tf(output, inputSource) {
+    const out = String(output).trim();
+    const outSpec = /^[vi]\(/i.test(out) ? out : `V(${out})`;
+    this._lines.push(`.tf ${outSpec} ${inputSource}`);
+    return this;
+  }
+
+  sens(output, mode = 'dc') {
+    const out = String(output).trim();
+    const outSpec = /^[vi]\(/i.test(out) ? out : `V(${out})`;
+    const suffix = mode === undefined || mode === null || String(mode).toLowerCase() === 'dc'
+      ? ' dc' : ` ${mode}`;
+    this._lines.push(`.sens ${outSpec}${suffix}`);
+    return this;
+  }
+
+  four(frequency, ...outputs) {
+    const list = outputs.length === 1 && Array.isArray(outputs[0]) ? outputs[0] : outputs;
+    const specs = list.map((o) => {
+      const out = String(o).trim();
+      return /^[vi]\(/i.test(out) ? out : `V(${out})`;
+    });
+    if (specs.length === 0) throw new Error('.four requires at least one output variable');
+    this._lines.push(`.four ${frequency} ${specs.join(' ')}`);
+    return this;
+  }
+
+  stability(spec = {}) {
+    if (typeof spec === 'string') spec = { element: spec };
+    const sweepType = spec.sweepType ?? spec.sweep ?? 'dec';
+    const points = spec.points ?? spec.npoints ?? 100;
+    const fstart = spec.fstart ?? 1;
+    const fstop = spec.fstop ?? 1e7;
+    const opts = [];
+    if (spec.element) opts.push(`element=${spec.element}`);
+    if (spec.terminal) opts.push(`terminal=${spec.terminal}`);
+    if (spec.method) opts.push(`method=${spec.method}`);
+    this._lines.push(`.stb ${sweepType} ${points} ${fstart} ${fstop}${opts.length ? ` ${opts.join(' ')}` : ''}`);
+    return this;
+  }
+
+  loopGain(spec = {}) {
+    return this.stability(spec);
+  }
+
+  loopgain(spec = {}) {
+    return this.stability(spec);
+  }
+
+  stb(spec = {}) {
+    return this.stability(spec);
   }
 
   measure(spec) {
