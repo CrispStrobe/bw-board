@@ -36,6 +36,15 @@ export { BSIM3_DEFAULTS, isBsim3Part, bsim3Params, bsim3Eval } from './mos-bsim3
 export { acSweep } from './ac.js';
 export { inferNetlist, checkWiring } from './infer-netlist.js';
 export { runTrace } from './scripted-mcu.js';
+export {
+  createLab16PacketRadioBench,
+  createLab25FirstOrderBench,
+  createLab26HarmonicOscillatorBench,
+  createLab29PidThermalBench,
+  createLab31CncStepperBench,
+  createLab32LineFollowerBench,
+  REAL_LAB_BENCHES,
+} from './lab-benches.js';
 export { runConformance, formatReport } from './conformance.js';
 export { parseIntelHex } from './intel-hex.js';
 export { createEmu8051Adapter, formatPollingLossReport } from './emu8051-adapter.js';

@@ -266,6 +266,56 @@ complete.
 
 ## BB-LAB · Reusable experiment models
 
+### Real BoardImpl circuit labs vs behavioral-only JavaScript oracles
+
+A LAB-* task counts as a circuit lab only when its evidence runs a loadable
+circuit on `BoardImpl` (real parts, netlist, pin/solver/engine state) and the
+factory is exported from `src/index.js` and the package export map
+(`bw-board/lab-benches`). A standalone JavaScript model is useful as an
+independent reference/oracle, but it is **not** a breadboard or circuit-lab
+completion and must not be cited as one.
+
+**Real BoardImpl circuit labs** (in `src/lab-benches.js`, exported from
+`src/index.js` and package subpath `./lab-benches`):
+
+- **LAB-16** — `createLab16PacketRadioBench`: three nRF24L01+ parts on MCU SPI
+  pins over `src/air.js`; verified by `test/lab16-real-nrf24.test.mjs`.
+- **LAB-25** — `createLab25FirstOrderBench`: op-amp + R + C MNA leaky
+  integrator with seeded feedback capacitor; verified by
+  `test/lab25-real-opamp-integrator.test.mjs`.
+- **LAB-26** — `createLab26HarmonicOscillatorBench`: three op-amps (two MNA
+  integrators plus inverter) with R + C feedback; verified by
+  `test/lab26-real-opamp-oscillator.test.mjs`.
+- **LAB-29** — `createLab29PidThermalBench`: `PidController` + `ThermalPlant`
+  closed through a BoardImpl TMP36 sensor and controlled heater resistor;
+  verified by `test/lab29-real-pid-thermal.test.mjs`.
+- **LAB-31** — `createLab31CncStepperBench`: two bipolar `stepper` motors
+  driven by `h_bridge` channels on MCU pins with four physical limit switches;
+  verified by `test/lab31-real-stepper-cnc.test.mjs`.
+- **LAB-32** — `createLab32LineFollowerBench`: `lm393` comparators + `74hc32`
+  OR gates + `h_bridge` + two `dc_motor` parts with no MCU; verified by
+  `test/lab32-real-line-follower.test.mjs`.
+
+`test/lab-real-board-gate.test.mjs` locks these factories to exported
+`BoardImpl` benches with loadable circuit JSON and named hardware kinds.
+
+**Behavioral-only JavaScript oracles** (not circuit labs; keep as references
+while circuit integration remains open):
+
+- LAB-16 `src/packet-radio.js` (`test/lab16-packet-radio.test.mjs`) — CRC and
+  endpoint oracle, not the nRF24/air bench.
+- LAB-19 `src/compactflash.js` (`test/lab19-compactflash.test.mjs`) — port
+  protocol/removable-media oracle; no BoardImpl CF bench yet.
+- LAB-22 `src/rpn-calculator.js`, LAB-23 `src/floating-calculator.js`,
+  LAB-24 `src/mechanical-calculator.js` — calculator oracles only.
+- LAB-25 `src/differential-solver.js`, LAB-26 `src/harmonic-oscillator.js`,
+  LAB-27 `src/ballistic-trajectory.js` — ODE/trajectory oracles; LAB-27 has no
+  BoardImpl bench yet.
+- LAB-28 `src/motor-speed-regulator.js`, LAB-29 `src/pid-controller.js`,
+  LAB-30 `src/plc-controller.js`, LAB-31 `src/cnc-motion-controller.js`,
+  LAB-32 `src/line-follower.js` — control/mechanics oracles; LAB-28 and LAB-30
+  have no BoardImpl bench yet.
+
 - [ ] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
   **Done when** a wired writer programs and reads back a pattern, the exported bytes boot
   a second fixture and write protection, stuck WE and an address swap between programming
@@ -292,13 +342,15 @@ complete.
   `FskReceiver`/`demodulateFsk`; `test/lab14-fsk-modem.test.mjs` traces alternating
   1200/2200 Hz symbol tones, recovers the pattern with zero errors, confirms an in-band
   150 Hz receiver offset still decodes, and shows a 400 Hz out-of-band offset reports
-  measurable symbol errors rather than aliasing. Packet-radio stage implemented for LAB-16:
-  `src/packet-radio.js` adds `PacketRadioChannel`/`PacketRadioEndpoint` with addressed
-  frames, CRC-16/CCITT integrity, bounded data/ACK retries and duplicate suppression, plus
-  `test/lab16-packet-radio.test.mjs` proving two endpoints exchange addressed packets while
-  a third ignores them, a dropped frame retries within `maxRetries`, and corrupted frames
-  fail CRC without delivering payloads. All five named link primitives now have executable
-  engine stages; cross-machine/UI integration remains open.
+  measurable symbol errors rather than aliasing. LAB-16 has both a behavioral-only
+  JavaScript oracle (`src/packet-radio.js` with `PacketRadioChannel`/
+  `PacketRadioEndpoint`, CRC-16/CCITT, retries and duplicate suppression, tested by
+  `test/lab16-packet-radio.test.mjs`) **and** a real BoardImpl circuit bench:
+  `createLab16PacketRadioBench` wires three nRF24L01+ radios on MCU SPI pins over
+  `src/air.js`; `test/lab16-real-nrf24.test.mjs` proves addressed delivery with
+  TX_DS/RX_DR/IRQ, a non-destination address ignoring the frame, bounded
+  SETUP_RETR/MAX_RT retries and recovery, and RF channel isolation. All five named link
+  primitives have executable engine stages; cross-machine/UI integration remains open.
 
 - [ ] **ENG-33 · P2–P4 · Storage.** Qualify cassette pulse encoding, SPI SD, 8-bit CF and
   floppy adapters independently.
@@ -315,12 +367,11 @@ complete.
   `encodeCassetteWav`/`decodeCassetteWav`); `test/lab17-cassette-loader.test.mjs` saves
   and replays a small Z80 program, executes the recovered bytes to two memory stores,
   and rejects truncated well-formed and damaged WAV recordings with `CassetteLoadError`.
-  CompactFlash stage implemented for LAB-19: `src/compactflash.js` provides an 8-bit
-  task-file port model (`CompactFlash8`) with data/status-command ports, LBA registers,
-  READ/WRITE SECTORS staging, sector-bound errors and removable-card failure handling;
-  `test/lab19-compactflash.test.mjs` saves/reloads a sector through the ports, checks
-  bounds/unsupported commands and proves missing card/mid-write removal preserves the
-  saved image. Floppy adapter stage implemented for LAB-20:
+  LAB-19 is currently **behavioral-only**: `src/compactflash.js` provides the 8-bit
+  task-file port oracle (`CompactFlash8`) with data/status ports, LBA registers,
+  READ/WRITE SECTORS staging, bounds errors and removable-card handling, covered by
+  `test/lab19-compactflash.test.mjs`. It is not a BoardImpl circuit lab; a real CF
+  controller/bus bench remains open. Floppy adapter stage implemented for LAB-20:
   `test/lab20-floppy-controller.test.mjs` drives the uPD765 register window to seek/read a
   known sector, write a scratch copy and verify it after remount, and checks write
   protection, missing/ejected media and invalid-track seek/read errors with recovery.
@@ -337,58 +388,54 @@ complete.
   differential equations, oscillators and trajectories.
   **Done when** each fixture matches an independent reference at two step sizes within
   published tolerances and invalid acquisition, saturation or solver failure is reported.
-  First-order decay stage implemented for LAB-25: `src/differential-solver.js` provides
-  `Integrator` (explicit Euler step with supply-limit clamping and saturation witnesses)
-  and `FirstOrderSolver` (feedback wire `(input - output) / timeConstant`);
-  `test/lab25-differential-solver.test.mjs` compares decay at one and two time constants
-  against `exp(-t/tau)`, repeats at half the timestep and checks the Euler error shrinks,
-  and identifies saturation when an input drives the output past its limit. Harmonic
-  oscillator stage implemented for LAB-26: `src/harmonic-oscillator.js` couples position
-  and velocity `Integrator`s with spring and damping feedback and exposes analytic
-  undamped/damped positions; `test/lab26-harmonic-oscillator.test.mjs` checks period and
-  phase over four cycles, coefficient scaling with initial-velocity phase, reduced peak
-  after a damping feedback change, analytic damped decay and reset. Ballistic trajectory
-  stage implemented for LAB-27: `src/ballistic-trajectory.js` integrates constant
-  acceleration twice with midpoint-velocity steps and ground-crossing interpolation;
-  `test/lab27-ballistic-trajectory.test.mjs` compares flight time, apex and range with
-  the no-drag solution, verifies 30/60-degree launches, elevated launch and reset.
-  Instrument acquisition remains open.
+  LAB-25 has a behavioral-only explicit-Euler oracle (`src/differential-solver.js`,
+  `Integrator`/`FirstOrderSolver`, tested by `test/lab25-differential-solver.test.mjs`)
+  **and** a real BoardImpl MNA bench: `createLab25FirstOrderBench` wires an inverting
+  op-amp with RIN, RF and feedback CF; `test/lab25-real-opamp-integrator.test.mjs` compares
+  the capacitor-seeded decay at one and two time constants against `exp(-t/tau)` at two
+  configured step profiles, checks the input-step response and sums the virtual-ground
+  node. LAB-26 has a behavioral-only symplectic-Euler oracle
+  (`src/harmonic-oscillator.js`, tested by `test/lab26-harmonic-oscillator.test.mjs`)
+  **and** a real BoardImpl MNA bench: `createLab26HarmonicOscillatorBench` wires three
+  op-amps (two inverting integrators plus unity inverter) with R + C feedback;
+  `test/lab26-real-opamp-oscillator.test.mjs` checks four cycles of position/velocity
+  against the analytic oscillator, initial-velocity phase and damping changed by editing
+  the real RD feedback resistor. LAB-27 remains a behavioral-only JavaScript trajectory
+  oracle (`src/ballistic-trajectory.js`, tested by
+  `test/lab27-ballistic-trajectory.test.mjs`); it has no BoardImpl bench yet. Instrument
+  acquisition remains open.
 
 - [ ] **ENG-36 · P2–P4 · Control systems.** Reuse shaft, motor, encoder and sensor models
   for PID, PLC scans, CNC stepping and discrete line-following and obstacle-avoidance
   circuits with LEGO mechanisms.
   **Done when** fixed inputs reproduce position, limit and stop traces, and reversing
   encoder polarity or losing a sensor is observable.
-  Motor speed regulator stage implemented for LAB-28: `src/motor-speed-regulator.js`
-  reuses the DC motor's `stepMotorVelocity`/`advanceShaftAngle` mechanics with an
-  explicit `MotorSpeedRegulator` PI controller and bounded supply voltage;
-  `test/lab28-motor-speed-regulator.test.mjs` compares open-loop fixed-voltage and
-  closed-loop steady speed across a load step, checks the closed-loop transient and drive
-  increase, and shows that disconnecting feedback makes the sensor read 0 rad/s, saturates
-  the drive and overspeeds the motor until feedback is reconnected.
-  PID controller stage implemented for LAB-29: `src/pid-controller.js` provides
-  `PidController` with proportional/integral/derivative terms, derivative on measurement,
-  and conditional-integration anti-windup under output limits;
-  `test/lab29-pid-controller.test.mjs` records overshoot, settling time, steady-state
-  error, saturation count and recovery for conservative and aggressive gain sets on a
-  fixed second-order plant, and checks setpoint-step derivative behavior and reset.
-  Programmable logic controller stage implemented for LAB-30: `src/plc-controller.js`
-  exposes the three scan phases — `sampleInputs` (frozen input image), `executeProgram`
-  (latch/coil rungs with earlier-rung outputs visible) and `updateOutputs` (atomic output
-  publication and change trace); `test/lab30-plc.test.mjs` verifies latched start,
-  stop-priority on simultaneous start/stop conflict, input-sampling isolation between
-  scans, phase ordering refusals and reset. CNC motion controller stage implemented for
-  LAB-31: `src/cnc-motion-controller.js` plans one-axis-per-pulse Bresenham lines between
-  integer step positions, records exact |dx|/|dy| step counts and cumulative counters,
-  and refuses pulses into active min/max limits while allowing travel away from the
-  limit; `test/lab31-cnc-motion-controller.test.mjs` verifies 7×3, reverse and negative
-  lines, x/y limits, retreat away from a limit, clearing and reset. Discrete line-follower
-  stage implemented for LAB-32: `src/line-follower.js` composes three analogue sensors, a
-  threshold/hysteresis `ComparatorBank`, two `HBridgeDriver` outputs and a fixed
-  eight-state combinational truth table (no MCU); `test/lab32-line-follower.test.mjs`
-  checks left/centre/right wheel speed selection, every truth-table row, hysteresis,
-  bridge forward/reverse/coast commands, and lost-line stopping with recovery. Obstacle
-  avoidance and LEGO-controller tasks remain open.
+  LAB-28 remains a behavioral-only JavaScript speed-regulator oracle
+  (`src/motor-speed-regulator.js`, tested by `test/lab28-motor-speed-regulator.test.mjs`);
+  it has no BoardImpl bench yet. LAB-29 has a behavioral-only PID oracle
+  (`src/pid-controller.js`, tested by `test/lab29-pid-controller.test.mjs`) **and** a
+  real BoardImpl bench: `createLab29PidThermalBench` combines `PidController` with
+  `ThermalPlant`, reads a real TMP36 sensor on the board, drives a controlled heater
+  resistor and feeds the measured board heater power back into the plant;
+  `test/lab29-real-pid-thermal.test.mjs` records overshoot, settling, steady-state error,
+  actuator saturation and recovery for two gain sets and checks the board sensor/power
+  traces. LAB-30 remains a behavioral-only JavaScript PLC scan oracle
+  (`src/plc-controller.js`, tested by `test/lab30-plc.test.mjs`); it has no BoardImpl
+  bench yet. LAB-31 has a behavioral-only Bresenham/limit oracle
+  (`src/cnc-motion-controller.js`, tested by `test/lab31-cnc-motion-controller.test.mjs`)
+  **and** a real BoardImpl bench: `createLab31CncStepperBench` drives two bipolar
+  `stepper` parts through `h_bridge` channels on MCU pins and reads four physical
+  `switch` + pull-up limit sensors; `test/lab31-real-stepper-cnc.test.mjs` verifies a
+  7×3 line and reverse/negative moves from the stepper hardware step counts, and proves
+  active limits block motion toward them while allowing retreat and clearing. LAB-32 has
+  a behavioral-only combinational oracle (`src/line-follower.js`, tested by
+  `test/lab32-line-follower.test.mjs`) **and** a real BoardImpl circuit bench:
+  `createLab32LineFollowerBench` wires three sensor voltage sources into LM393
+  open-collector comparators with pull-ups, a 74HC32 OR gate per bridge input, one
+  h_bridge and two dc_motor parts (no MCU); `test/lab32-real-line-follower.test.mjs`
+  covers all eight comparator states and OR-gate bridge truth table, centre/left/right
+  differential wheel motion, lost-line braking to rest and recovery. Obstacle avoidance
+  and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
@@ -399,22 +446,13 @@ complete.
   `test/lab21-bcd-calculator.test.mjs` wires four 74HC283 adders with 74HC32/74HC08
   correction and invalid-input logic, proving 09+01→10, 99+01→100 with hundreds carry,
   decimal correction flags, independent arithmetic vectors and invalid BCD detection.
-  RPN calculator stage implemented for LAB-22: `src/rpn-calculator.js` adds
-  `RpnCalculator` with before/after trace entries for every operation and non-mutating
-  refusals for underflow, division by zero, overflow and invalid values;
-  `test/lab22-rpn-calculator.test.mjs` evaluates `7 5 - 3 *` to 6, records every stack
-  transition, and verifies refused operations leave the stack unchanged and recoverable.
-  Floating-point calculator stage implemented for LAB-23: `src/floating-calculator.js`
-  publishes binary16 field layout with round-to-nearest ties-to-even, overflow to
-  Infinity and exact-zero cancellation; `test/lab23-floating-calculator.test.mjs` verifies
-  exponent alignment, tie-to-even in both directions, cancellation and overflow against
-  independently encoded half-precision bit patterns. Mechanical calculator stage
-  implemented for LAB-24: `src/mechanical-calculator.js` models driven decimal digit
-  wheels with per-wheel tooth positions, carry-pawl links and an overflow latch;
-  `test/lab24-mechanical-calculator.test.mjs` reads wheels `0099 + 1 → 0100`, verifies
-  reset to `0000`, proves an ordinary tooth step wraps only its own wheel, and disconnects
-  the tens→hundreds or units→tens carry link to observe the wrong higher digit (`0000`
-  or `0090`) with the blocked-link witness. Unconventional computer tasks remain open.
+  LAB-22, LAB-23 and LAB-24 remain behavioral-only JavaScript calculator oracles:
+  `src/rpn-calculator.js` (stack trace/refusals, `test/lab22-rpn-calculator.test.mjs`),
+  `src/floating-calculator.js` (binary16 rounding/overflow,
+  `test/lab23-floating-calculator.test.mjs`) and `src/mechanical-calculator.js`
+  (digit wheel/carry linkage model, `test/lab24-mechanical-calculator.test.mjs`). None
+  is a BoardImpl circuit lab yet; physical circuit benches remain open. Unconventional
+  computer tasks remain open.
 
 ## BB-FPGA · Compare original datapaths
 
