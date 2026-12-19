@@ -56,7 +56,7 @@ export { createEmu8051Adapter, formatPollingLossReport } from './emu8051-adapter
 export { createEmu8051DebugTarget } from './emu8051-debug.js';
 export { createDebugSession } from './debug-session.js';
 export { validateNetlist, assertValidNetlist } from './validate.js';
-export { runCircuitPreflight, summarizePreflight } from './preflight.js';
+export { runCircuitPreflight, summarizePreflight, buildSolverBlameDiagnostic } from './preflight.js';
 export { createRemoteControl, JSONRPC_VERSION, RPC_ERROR } from './rcontrol.js';
 export { NetlistBuilder } from './builder.js';
 export { createSerialDebugTarget } from './serial-debug.js';
@@ -129,3 +129,6 @@ export {
   analyzeFmea, runDerating, derating, runSpiceMcFmea, runMcFmea,
   DEFAULT_DERATING_RATINGS,
 } from './spice-mc-fmea.js';
+export {
+  parseSExpr, importKicadSchematic, importAscSchematic, importEdaSchematic,
+} from './eda-importers.js';
