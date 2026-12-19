@@ -17,6 +17,7 @@
     "./preflight": "./src/preflight.js",
     "./spice-parser": "./src/spice-parser.js",
     "./spice-sim": "./src/spice-sim.js",
+    "./spice-mc-fmea": "./src/spice-mc-fmea.js",
     "./mos-bsim3": "./src/mos-bsim3.js",
     "./rcontrol": "./src/rcontrol.js",
     "./builder": "./src/builder.js",

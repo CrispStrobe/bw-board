@@ -12,7 +12,7 @@
  * @module
  */
 
-import { BoardImpl } from './board.js';
+import { BoardImpl, estimateTransientTmax } from './board.js';
 import { acSweep } from './ac.js';
 import { generalizedPoleZeroRoots, describeRoot } from './pz.js';
 import {
@@ -1158,12 +1158,14 @@ function sampleSignalExpr(expr, data, analysis) {
       if (n === '0') return null;
       if (analysis === 'tran') return data.waveforms[n];
       if (analysis === 'dc') return data.points.map((p) => p.nodeVoltages[n] ?? 0);
+      if (analysis === 'op') return [data.nodeVoltages?.[n] ?? 0];
       if (analysis === 'ac') return data.nodes[n]?.map((pt) => pt.mag);
       return null;
     };
     const len = analysis === 'tran' ? data.times.length
       : analysis === 'dc' ? data.sweepValues.length
-        : data.frequencies.length;
+        : analysis === 'op' ? 1
+          : data.frequencies.length;
     const s1 = n1 === '0' ? new Array(len).fill(0) : getSeries(n1);
     if (!s1) throw new Error(`Unknown node "${n1}" in expression "${expr}"`);
     if (!n2 || n2 === '0') return s1;
@@ -1188,6 +1190,12 @@ function sampleSignalExpr(expr, data, analysis) {
       for (const [k, v] of Object.entries(data.currents)) {
         if (k.toLowerCase() === src) return v;
       }
+    }
+    if (analysis === 'op') {
+      for (const [k, v] of Object.entries(data.branchCurrents ?? {})) {
+        if (k.toLowerCase() === src) return [v];
+      }
+      return [0];
     }
     throw new Error(`Current trace "${expr}" not available for ${analysis}`);
   }
@@ -1270,8 +1278,9 @@ export function evaluateMeasures(measures, results, params = {}) {
 
       const xs = m.analysis === 'tran' ? data.times
         : m.analysis === 'dc' ? data.sweepValues
-          : m.analysis === 'ac' ? data.frequencies
-            : [];
+          : m.analysis === 'op' ? [0]
+            : m.analysis === 'ac' ? data.frequencies
+              : [];
 
       if (m.kind === 'trig_targ') {
         const trigYs = sampleSignalExpr(m.trig.expr, data, m.analysis);
@@ -1418,6 +1427,211 @@ function checkAborted(signal) {
   }
 }
 
+// ─── Explainable auto-tmax, pre-run budgets & net envelopes ─────────────────
+
+/**
+ * Explainable auto-`tmax` estimate for a SPICE deck / compiled circuit.
+ * Wraps `estimateTransientTmax` from board.js with SPICE deck compilation.
+ *
+ * @param {string|object} netlistOrParsed
+ * @param {object} [analysis] - `{tstep,tstop,tmax,...}`
+ * @param {object} [opts]
+ */
+export function estimateAutoTmax(netlistOrParsed, analysis = {}, opts = {}) {
+  if (netlistOrParsed && Array.isArray(netlistOrParsed.parts)
+      && Array.isArray(netlistOrParsed.nets) && !netlistOrParsed.elements) {
+    return estimateTransientTmax(netlistOrParsed.parts, netlistOrParsed.nets, {
+      profileId: opts.profile ?? opts.profileId ?? 'interactive-v2',
+      ...opts, ...analysis,
+    });
+  }
+  const parsed = typeof netlistOrParsed === 'string'
+    ? parseSpiceNetlist(netlistOrParsed)
+    : netlistOrParsed;
+  const tran = parsed?.analyses?.find((a) => a.type === 'tran') ?? {};
+  const hints = {
+    tstep: analysis?.tstep ?? tran.tstep,
+    tstop: analysis?.tstop ?? tran.tstop,
+  };
+  const compiled = compileSpiceToBoard(parsed, hints);
+  return estimateTransientTmax(compiled.parts, compiled.nets, {
+    profileId: opts.profile ?? opts.profileId ?? 'interactive-v2',
+    ...opts,
+  });
+}
+
+export const autoTmaxEstimate = estimateAutoTmax;
+
+function readSpiceBudgetLimits(opts = {}, parsed = null) {
+  const num = (...values) => {
+    for (const v of values) {
+      if (v !== undefined && v !== null && Number.isFinite(Number(v)) && Number(v) >= 0) return Number(v);
+    }
+    return null;
+  };
+  const opt = parsed?.options ?? {};
+  const maxPoints = num(opts.maxPoints, opts.maxSamples, opts.maxSteps,
+    opt.maxpoints) ?? 2_000_000;
+  const maxMemoryBytes = num(opts.maxMemoryBytes, opts.memoryBytes, opts.maxRamBytes,
+    opts.ramBytes, opts.memoryLimitBytes) ?? 512 * 1024 * 1024;
+  const timeoutMs = num(opts.timeoutMs, opts.wallTimeoutMs, opts.maxWallMs,
+    opts.maxRuntimeMs, opts.timeoutSec !== undefined ? Number(opts.timeoutSec) * 1000 : undefined)
+    ?? 120_000;
+  const msPerPoint = num(opts.msPerPoint) ?? 0.05;
+  return { maxPoints, maxMemoryBytes, timeoutMs, msPerPoint };
+}
+
+function preflightSpiceBudget(parsed, compiled, opts = {}, phase = 'tran') {
+  const tran = parsed.analyses?.find((a) => a.type === 'tran');
+  if (!tran || !(tran.tstop > 0) || !(tran.tstep > 0)) return null;
+  const limits = readSpiceBudgetLimits(opts, parsed);
+  const autoRequested = opts.autoTmax === true || opts.autoTmax === 'auto'
+    || tran.tmax === 'auto' || parsed.options?.auto_tmax === true
+    || parsed.options?.autotmax === true;
+  let autoEstimate = null;
+  let tmax = Number.isFinite(Number(tran.tmax)) && Number(tran.tmax) > 0
+    ? Number(tran.tmax) : null;
+  if (tmax === null && autoRequested) {
+    autoEstimate = estimateTransientTmax(compiled.parts, compiled.nets, {
+      profileId: opts.profile ?? 'interactive-v2',
+    });
+    tmax = autoEstimate.tmaxSec;
+  }
+  const effectiveStep = Math.min(tran.tstep, tmax ?? tran.tstep);
+  const estimatedPoints = Math.max(1, Math.ceil(tran.tstop / effectiveStep) + 1);
+  const netCount = compiled.userNodes.length;
+  const currentCount = [...compiled.sourceMeta.values()].filter((m) => m.kind === 'vsource').length;
+  const pointBytes = 8 * (1 + netCount + currentCount);
+  const envelopeDepth = Number.isSafeInteger(opts.envelopeDepth) && opts.envelopeDepth > 0
+    ? opts.envelopeDepth : 512;
+  const envelopeBytes = netCount * envelopeDepth * 2 * 8;
+  const estimatedMemoryBytes = 8192 + estimatedPoints * pointBytes + envelopeBytes;
+  const estimatedWallMs = 1 + estimatedPoints * limits.msPerPoint;
+  const violations = [];
+  if (estimatedPoints > limits.maxPoints) {
+    violations.push({ kind: 'points', actual: estimatedPoints, limit: limits.maxPoints });
+  }
+  if (estimatedMemoryBytes > limits.maxMemoryBytes) {
+    violations.push({ kind: 'memory', actual: estimatedMemoryBytes, limit: limits.maxMemoryBytes });
+  }
+  if (estimatedWallMs > limits.timeoutMs) {
+    violations.push({ kind: 'timeout', actual: estimatedWallMs, limit: limits.timeoutMs });
+  }
+  const report = {
+    phase,
+    ok: violations.length === 0,
+    violations: violations.map((v) => ({ ...v })),
+    estimatedPoints,
+    estimatedMemoryBytes,
+    estimatedWallMs,
+    limits: { ...limits },
+    effectiveStepSec: effectiveStep,
+    ...(autoEstimate ? { autoTmax: autoEstimate } : {}),
+  };
+  if (violations.length) {
+    const first = violations[0];
+    const error = new Error(`SPICE pre-run budget guard refused: ${first.kind} ${first.actual} exceeds `
+      + `limit ${first.limit} (estimated ${estimatedPoints} points, ${estimatedMemoryBytes} bytes RAM, `
+      + `${estimatedWallMs.toFixed(1)} ms wall time)`);
+    error.code = 'SPICE_BUDGET_EXCEEDED';
+    error.reason = first.kind;
+    error.estimate = report;
+    error.violations = report.violations;
+    throw error;
+  }
+  return report;
+}
+
+function createSpiceEnvelopeAccumulator(nets, tstop, depth = 512) {
+  const n = Math.max(1, Math.min(1_000_000, Math.trunc(depth) || 512));
+  const bucketSec = tstop > 0 ? tstop / n : 1;
+  const data = new Map();
+  for (const net of nets) {
+    data.set(net, {
+      min: new Float64Array(n).fill(Infinity),
+      max: new Float64Array(n).fill(-Infinity),
+      count: new Uint32Array(n),
+    });
+  }
+  let pointCount = 0;
+  const update = (tSec, nodeVoltages) => {
+    const idx = Math.max(0, Math.min(n - 1, Math.floor(tSec / bucketSec)));
+    pointCount++;
+    for (const net of nets) {
+      const v = nodeVoltages?.get?.(net);
+      if (!Number.isFinite(v)) continue;
+      const entry = data.get(net);
+      if (v < entry.min[idx]) entry.min[idx] = v;
+      if (v > entry.max[idx]) entry.max[idx] = v;
+      entry.count[idx]++;
+    }
+  };
+  const finish = () => {
+    const out = {};
+    for (const net of nets) {
+      const entry = data.get(net);
+      const min = [];
+      const max = [];
+      const buckets = [];
+      for (let i = 0; i < n; i++) {
+        if (!entry.count[i]) continue;
+        min.push(entry.min[i]);
+        max.push(entry.max[i]);
+        buckets.push({
+          index: i, startSec: i * bucketSec, endSec: (i + 1) * bucketSec,
+          min: entry.min[i], max: entry.max[i], count: entry.count[i],
+        });
+      }
+      out[net] = {
+        decimated: true,
+        capture: 'envelope',
+        depth: n,
+        bucketSec,
+        bucketIntervalSec: bucketSec,
+        startSec: 0,
+        pointCount,
+        min,
+        max,
+        buckets,
+        ...(min.length ? { minValue: Math.min(...min), maxValue: Math.max(...max) } : {}),
+      };
+    }
+    return out;
+  };
+  return { update, finish, depth: n, bucketSec, nets };
+}
+
+function createRescueSummary() {
+  return {
+    order: ['voltage-limiting', 'gmin-stepping', 'source-stepping',
+      'pseudo-transient', 'gear-2', 'step-reduction'],
+    counts: {},
+    events: [],
+    rung: null,
+    last: null,
+    gear2Fallbacks: 0,
+    stepReductions: 0,
+  };
+}
+
+function noteSpiceRescue(summary, rescue, timeSec = null) {
+  if (!rescue) return;
+  const rung = rescue.rung ?? rescue.stage ?? null;
+  if (rung) {
+    summary.counts[rung] = (summary.counts[rung] || 0) + 1;
+    if (rung !== 'voltage-limiting' || summary.last === null) {
+      summary.rung = rung;
+      summary.last = {
+        ...(typeof rescue === 'object' ? rescue : { rung }),
+        ...(timeSec !== null ? { timeSec } : {}),
+      };
+      if (rung === 'gear-2') summary.gear2Fallbacks++;
+      if (rung === 'step-reduction') summary.stepReductions++;
+      if (summary.events.length < 64) summary.events.push(summary.last);
+    }
+  }
+}
+
 // ─── Adaptive Transient & Breakpoint Helper (`SPICE-TRAN-TRAP`) ─────────────
 
 /**
@@ -1494,13 +1708,16 @@ export function collectSpiceBreakpoints(parsed, tstop, tranHints = {}) {
 export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
   const { tstep, tstop, tstart = 0, tmax = null, uic = false } = analysis;
   const integrationMethod = opts.integrationMethod ?? 'euler';
-  const useTrap = normalizeIntegrationMethod(integrationMethod) === 'trap';
+  const normalizedMethod = normalizeIntegrationMethod(integrationMethod);
+  const useTrap = normalizedMethod === 'trap';
+  const useGear = normalizedMethod === 'gear2';
   const adaptive = opts.adaptive !== false;
   const reltol = opts.reltol ?? 1e-3;
   const abstolV = opts.abstolV ?? 1e-6;
   const abstolI = opts.abstolI ?? 1e-9;
   const breakpoints = opts.breakpoints ?? [];
   const maxSteps = opts.maxSteps ?? 200000;
+  const temperatureC = Number.isFinite(Number(opts.temperatureC)) ? Number(opts.temperatureC) : undefined;
   const signal = opts.signal;
 
   const exp = expandPassiveParasitics(compiled.parts, compiled.nets);
@@ -1530,12 +1747,14 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
     initRes = solveMNA(parts, nets, emptyPins, emptyControls, 5, {
       tSeconds: 0,
       capVoltages: cv,
+      ...(temperatureC !== undefined ? { temperatureC } : {}),
     });
   } else {
     initRes = solveMNA(parts, nets, emptyPins, emptyControls, 5, {
       tSeconds: 0,
       dcSources: true,
       capacitorsOpen: true,
+      ...(temperatureC !== undefined ? { temperatureC } : {}),
     });
     for (const p of parts) {
       if (p.kind === 'capacitor') {
@@ -1554,30 +1773,51 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
   }
   seed = initRes?.newtonState;
 
+  // Explainable auto-tmax is opt-in (`analysis.tmax === 'auto'` / opts.autoTmax).
+  let autoTmaxReport = null;
+  let resolvedTmax = tmax;
+  const autoRequested = tmax === 'auto' || opts.autoTmax === true || opts.autoTmax === 'auto'
+    || analysis.autoTmax === true;
+  if (autoRequested) {
+    autoTmaxReport = estimateTransientTmax(parts, nets, {
+      profileId: opts.profile ?? 'interactive-v2',
+      ...(opts.autoTmaxOptions && typeof opts.autoTmaxOptions === 'object' ? opts.autoTmaxOptions : {}),
+    });
+    resolvedTmax = autoTmaxReport.tmaxSec;
+  }
+
+  const at0Rescue = initRes?.rescue ?? null;
+  const initialMethod = useGear ? 'gear2' : useTrap ? 'trapezoidal' : 'euler';
   if (0 >= tstart - 1e-15) {
     yield {
       tSec: 0,
       nodeVoltages: initRes?.nodeVoltages ?? new Map(),
       branchCurrents: initRes?.branchCurrents ?? new Map(),
-      method: useTrap ? 'trapezoidal' : 'euler',
+      method: initialMethod,
       rejectedSteps: 0,
+      ...(at0Rescue ? { rescue: at0Rescue } : {}),
+      ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
     };
   }
 
-  const hMax = tmax !== null && tmax > 0 ? Math.min(tstep, tmax) : tstep;
+  const hMax = resolvedTmax !== null && resolvedTmax > 0 ? Math.min(tstep, resolvedTmax) : tstep;
   const hMin = Math.min(hMax * 1e-6, 1e-12);
   let t = 0;
   let h = hMax;
   let bpIdx = 0;
   let gridK = 1;
-  let needBeSeed = useTrap; // BE startup damping step avoids trapezoidal ringing
+  let needBeSeed = useTrap || useGear; // BE startup damping step avoids trapezoidal ringing
   let stepCount = 0;
   let rejectedSteps = 0;
+  let gearPrevCv = null;
+  let gearPrevIl = null;
+  let gearPrevDt = null;
 
-  const solveOne = (tAt, dtSec, method, cvS, ilS, ccS, lvS, seedS) => solveMNA(
+  const solveOne = (tAt, dtSec, method, cvS, ilS, ccS, lvS, seedS, gearHistory = null) => solveMNA(
     parts, nets, emptyPins, emptyControls, 5,
     {
       tSeconds: tAt,
+      ...(temperatureC !== undefined ? { temperatureC } : {}),
       transient: {
         dtSec,
         method,
@@ -1586,11 +1826,55 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
         capCurrents: ccS,
         inductorVoltages: lvS,
         newtonSeed: seedS,
+        ...(method === 'gear2' ? {
+          ...(gearHistory?.capVoltagesPrev instanceof Map
+            ? { capVoltagesPrev: gearHistory.capVoltagesPrev } : {}),
+          ...(gearHistory?.inductorCurrentsPrev instanceof Map
+            ? { inductorCurrentsPrev: gearHistory.inductorCurrentsPrev } : {}),
+          ...(Number.isFinite(gearHistory?.dtPrevSec)
+            ? { dtPrevSec: gearHistory.dtPrevSec } : {}),
+        } : {}),
       },
     },
   );
 
   const isFiniteSol = (r) => r && r.converged !== false && r.nodeVoltages instanceof Map;
+
+  const gearTrialAt = (t0, hStep) => {
+    const prevCv = gearPrevCv ? new Map(gearPrevCv) : null;
+    const prevIl = gearPrevIl ? new Map(gearPrevIl) : null;
+    const prevDt = gearPrevDt;
+    const gFull = solveOne(t0 + hStep, hStep, 'gear2', cv, il, cc, lv, seed,
+      { capVoltagesPrev: prevCv, inductorCurrentsPrev: prevIl, dtPrevSec: prevDt });
+    if (!isFiniteSol(gFull)) return null;
+    const g1 = solveOne(t0 + hStep / 2, hStep / 2, 'gear2', cv, il, cc, lv, seed,
+      { capVoltagesPrev: prevCv, inductorCurrentsPrev: prevIl, dtPrevSec: prevDt });
+    if (!isFiniteSol(g1)) return null;
+    const g2 = solveOne(t0 + hStep, hStep / 2, 'gear2',
+      g1.capVoltagesNext ?? cv, g1.inductorCurrentsNext ?? il,
+      g1.capCurrentsNext ?? cc, g1.inductorVoltagesNext ?? lv,
+      g1.newtonState ?? seed,
+      { capVoltagesPrev: cv, inductorCurrentsPrev: il, dtPrevSec: hStep / 2 });
+    if (!isFiniteSol(g2)) return null;
+    return { full: gFull, h1: g1, h2: g2 };
+  };
+
+  const advanceGearHistory = (stepSec) => {
+    gearPrevCv = new Map(cv);
+    gearPrevIl = new Map(il);
+    gearPrevDt = stepSec;
+  };
+
+  const stepPointRescue = (r, methodUsed, rescued) => {
+    if (rescued) {
+      return {
+        ...(r?.rescue ?? {}),
+        rung: 'gear-2', stage: 'gear-2', succeeded: true, fallbackUsed: true,
+        detail: 'trapezoidal-newton-rescue',
+      };
+    }
+    return r?.rescue ?? undefined;
+  };
 
   while (t < tstop - 1e-15 && stepCount < maxSteps) {
     checkAborted(signal);
@@ -1612,22 +1896,29 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
     const truncatedByTarget = hEff < h - 1e-15;
 
     if (!adaptive) {
-      const stepMethod = (useTrap && !needBeSeed) ? 'trap' : 'be';
-      const r = solveOne(t + hEff, hEff, stepMethod, cv, il, cc, lv, seed);
+      const stepMethod = useGear ? 'gear2' : ((useTrap && !needBeSeed) ? 'trap' : 'be');
+      const r = stepMethod === 'gear2'
+        ? solveOne(t + hEff, hEff, 'gear2', cv, il, cc, lv, seed,
+          { capVoltagesPrev: gearPrevCv, inductorCurrentsPrev: gearPrevIl, dtPrevSec: gearPrevDt })
+        : solveOne(t + hEff, hEff, stepMethod, cv, il, cc, lv, seed);
+      advanceGearHistory(hEff);
       t += hEff;
       cv = r.capVoltagesNext ?? cv;
       cc = r.capCurrentsNext ?? cc;
       il = r.inductorCurrentsNext ?? il;
       lv = r.inductorVoltagesNext ?? lv;
       seed = r.newtonState ?? seed;
-      needBeSeed = hitsBp ? useTrap : false;
+      needBeSeed = hitsBp ? (useTrap || useGear) : false;
       if (t >= tstart - 1e-15) {
         yield {
           tSec: t,
           nodeVoltages: r.nodeVoltages,
           branchCurrents: r.branchCurrents,
-          method: stepMethod === 'trap' ? 'trapezoidal' : 'euler',
+          method: stepMethod === 'gear2' ? 'gear2'
+            : stepMethod === 'trap' ? 'trapezoidal' : 'euler',
           rejectedSteps,
+          ...(r.rescue ? { rescue: r.rescue } : {}),
+          ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
         };
       }
       continue;
@@ -1642,6 +1933,7 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
         hSeed = Math.max(hMin, hSeed / 4);
         r = solveOne(t + hSeed, hSeed, 'be', cv, il, cc, lv, seed);
       }
+      advanceGearHistory(hSeed);
       t += hSeed;
       cv = r.capVoltagesNext ?? cv;
       cc = r.capCurrentsNext ?? cc;
@@ -1649,7 +1941,7 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
       lv = r.inductorVoltagesNext ?? lv;
       seed = r.newtonState ?? seed;
       const reachedBp = isRealBp && Math.abs(t - nextBp) <= 1e-14;
-      needBeSeed = reachedBp ? useTrap : false;
+      needBeSeed = reachedBp ? (useTrap || useGear) : false;
       if (t >= tstart - 1e-15) {
         yield {
           tSec: t,
@@ -1657,41 +1949,82 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
           branchCurrents: r.branchCurrents,
           method: 'euler',
           rejectedSteps,
+          ...(r.rescue ? { rescue: r.rescue } : {}),
+          ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
         };
       }
       continue;
     }
 
-    // Adaptive step-doubling LTE trial (full hEff vs two hEff/2 steps)
-    const method = useTrap ? 'trap' : 'be';
-    const full = solveOne(t + hEff, hEff, method, cv, il, cc, lv, seed);
-    if (!isFiniteSol(full) && hEff > hMin * 1.001) {
-      rejectedSteps++;
-      h = Math.max(hMin, hEff / 2);
-      continue;
-    }
-    const h1 = solveOne(t + hEff / 2, hEff / 2, method, cv, il, cc, lv, seed);
-    if (!isFiniteSol(h1) && hEff > hMin * 1.001) {
-      rejectedSteps++;
-      h = Math.max(hMin, hEff / 2);
-      continue;
-    }
-    const h2 = solveOne(
-      t + hEff, hEff / 2, method,
-      h1.capVoltagesNext ?? cv,
-      h1.inductorCurrentsNext ?? il,
-      h1.capCurrentsNext ?? cc,
-      h1.inductorVoltagesNext ?? lv,
-      h1.newtonState ?? seed,
-    );
-    if (!isFiniteSol(h2) && hEff > hMin * 1.001) {
-      rejectedSteps++;
-      h = Math.max(hMin, hEff / 2);
-      continue;
+    // Adaptive step-doubling LTE trial (full hEff vs two hEff/2 steps).
+    // Trapezoidal Newton failures try the local Gear-2 rung before the
+    // controller falls back to step reduction.
+    const method = useGear ? 'gear2' : (useTrap ? 'trap' : 'be');
+    let methodUsed = method;
+    let rescuedGear = false;
+    let full;
+    let h1;
+    let h2;
+    if (useGear) {
+      const g = gearTrialAt(t, hEff);
+      if (!g) {
+        if (hEff > hMin * 1.001) { rejectedSteps++; h = Math.max(hMin, hEff / 2); continue; }
+        // At the floor, keep the historical non-finite accepted path below.
+        full = solveOne(t + hEff, hEff, 'gear2', cv, il, cc, lv, seed,
+          { capVoltagesPrev: gearPrevCv, inductorCurrentsPrev: gearPrevIl, dtPrevSec: gearPrevDt });
+        h1 = full;
+        h2 = full;
+      } else { ({ full, h1, h2 } = g); }
+    } else {
+      const tryGear = () => {
+        if (!useTrap) return null;
+        const g = gearTrialAt(t, hEff);
+        if (!g) return null;
+        ({ full, h1, h2 } = g);
+        methodUsed = 'gear2';
+        rescuedGear = true;
+        return g;
+      };
+      full = solveOne(t + hEff, hEff, method, cv, il, cc, lv, seed);
+      if (!isFiniteSol(full) && hEff > hMin * 1.001) {
+        if (!tryGear()) {
+          rejectedSteps++;
+          h = Math.max(hMin, hEff / 2);
+          continue;
+        }
+      }
+      if (methodUsed !== 'gear2') {
+        h1 = solveOne(t + hEff / 2, hEff / 2, method, cv, il, cc, lv, seed);
+        if (!isFiniteSol(h1) && hEff > hMin * 1.001) {
+          if (!tryGear()) {
+            rejectedSteps++;
+            h = Math.max(hMin, hEff / 2);
+            continue;
+          }
+        }
+      }
+      if (methodUsed !== 'gear2') {
+        h2 = solveOne(
+          t + hEff, hEff / 2, method,
+          h1.capVoltagesNext ?? cv,
+          h1.inductorCurrentsNext ?? il,
+          h1.capCurrentsNext ?? cc,
+          h1.inductorVoltagesNext ?? lv,
+          h1.newtonState ?? seed,
+        );
+        if (!isFiniteSol(h2) && hEff > hMin * 1.001) {
+          if (!tryGear()) {
+            rejectedSteps++;
+            h = Math.max(hMin, hEff / 2);
+            continue;
+          }
+        }
+      }
     }
 
-    // Richardson LTE error norm (2^p - 1: 3 for trapezoidal, 1 for backward Euler)
-    const richardson = useTrap ? 3 : 1;
+    // Richardson LTE error norm (2^p - 1: 3 for trapezoidal/Gear-2, 1 for backward Euler)
+    const order2 = useTrap || useGear || methodUsed === 'gear2';
+    const richardson = order2 ? 3 : 1;
     let err = 0;
     for (const [id, vH] of h2.nodeVoltages ?? []) {
       const vF = full.nodeVoltages?.get(id) ?? 0;
@@ -1709,27 +2042,32 @@ export function* runAdaptiveTransient(compiled, analysis, opts = {}) {
       err = Math.max(err, Math.abs(iF - iH) / (richardson * sc));
     }
 
-    const orderExp = useTrap ? (-1 / 3) : (-1 / 2);
+    const orderExp = order2 ? (-1 / 3) : (-1 / 2);
     if (err <= 1 || !Number.isFinite(err) || hEff <= hMin * 1.001) {
+      advanceGearHistory(hEff);
       t += hEff;
       cv = h2.capVoltagesNext ?? cv;
       cc = h2.capCurrentsNext ?? cc;
       il = h2.inductorCurrentsNext ?? il;
       lv = h2.inductorVoltagesNext ?? lv;
       seed = h2.newtonState ?? seed;
-      if (hitsBp) needBeSeed = useTrap;
+      if (hitsBp) needBeSeed = useTrap || useGear;
       const grow = err > 0 && Number.isFinite(err)
         ? Math.min(2.0, 0.9 * Math.pow(err, orderExp))
         : 2.0;
       const proposed = Math.min(hMax, Math.max(hMin, hEff * grow));
       h = truncatedByTarget ? Math.max(h, proposed) : proposed;
       if (t >= tstart - 1e-15) {
+        const pointRescue = stepPointRescue(h2, methodUsed, rescuedGear);
         yield {
           tSec: t,
           nodeVoltages: h2.nodeVoltages,
           branchCurrents: h2.branchCurrents,
-          method: useTrap ? 'trapezoidal' : 'euler',
+          method: methodUsed === 'gear2' ? 'gear2'
+            : methodUsed === 'trap' ? 'trapezoidal' : 'euler',
           rejectedSteps,
+          ...(pointRescue ? { rescue: pointRescue } : {}),
+          ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
         };
       }
     } else {
@@ -1788,6 +2126,8 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
   const tranDirective = parsed.analyses.find((a) => a.type === 'tran');
   const tranHints = tranDirective ? { tstep: tranDirective.tstep, tstop: tranDirective.tstop } : {};
   const compiled = compileSpiceToBoard(parsed, tranHints);
+  // Pre-run RAM / point / timeout guards run before any analysis work.
+  const budgetReport = preflightSpiceBudget(parsed, compiled, opts, 'tran');
 
   // If no explicit analysis directive is present, default to `.op`
   const analyses = parsed.analyses.length > 0 ? parsed.analyses : [{ type: 'op' }];
@@ -1801,6 +2141,8 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
     if (analysis.type === 'op') {
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
+      const tempC = Number(parsed.options?.temp);
+      if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const op = readBoardOp(board, compiled.userNodes, compiled.sourceMeta);
       const chunk = { kind: 'op', ...op };
       completed.op = op;
@@ -1829,6 +2171,8 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       }
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
+      const tempC = Number(parsed.options?.temp);
+      if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const paramKey = srcMeta.kind === 'isource' ? 'amps' : 'volts';
 
       const allPoints = [];
@@ -1866,7 +2210,18 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       }
       const integrationMethod = opts.integrationMethod ?? parsed.options?.method ?? 'euler';
       const adaptive = opts.adaptive !== false;
+      const tempC = Number(parsed.options?.temp);
       const breakpoints = collectSpiceBreakpoints(parsed, tstop, { tstep });
+      const autoTmaxRequested = opts.autoTmax === true || opts.autoTmax === 'auto'
+        || tmax === 'auto' || parsed.options?.auto_tmax === true
+        || parsed.options?.autotmax === true;
+      const envelopeDepth = Number.isSafeInteger(opts.envelopeDepth) && opts.envelopeDepth > 0
+        ? opts.envelopeDepth : (opts.envelope === false ? 0 : 512);
+      const envelopes = envelopeDepth > 0
+        ? createSpiceEnvelopeAccumulator(compiled.userNodes, tstop, envelopeDepth) : null;
+      const rescueSummary = createRescueSummary();
+      const deadlineMs = budgetReport?.limits?.timeoutMs != null
+        ? Date.now() + Math.max(1, Number(budgetReport.limits.timeoutMs)) : null;
 
       const allTimes = [];
       /** @type {Record<string, number[]>} */
@@ -1881,8 +2236,13 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       const chunkSz = Math.max(1, chunkSize);
       let chunkTimes = [];
       let chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
+      let autoTmaxReport = null;
 
-      for (const pt of runAdaptiveTransient(compiled, { tstep, tstop, tstart, tmax, uic }, {
+      for (const pt of runAdaptiveTransient(compiled, {
+        tstep, tstop, tstart,
+        tmax: autoTmaxRequested ? 'auto' : tmax,
+        uic,
+      }, {
         integrationMethod,
         adaptive,
         breakpoints,
@@ -1890,8 +2250,23 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
         abstolV: opts.abstolV,
         abstolI: opts.abstolI,
         maxSteps: opts.maxSteps,
+        temperatureC: Number.isFinite(tempC) ? tempC : undefined,
+        autoTmax: autoTmaxRequested,
+        profile: opts.profile,
+        autoTmaxOptions: opts.autoTmaxOptions,
         signal,
       })) {
+        if (deadlineMs !== null && Date.now() > deadlineMs) {
+          const timeoutError = new SpiceError('SPICE pre-run timeout guard exceeded during transient', {
+            code: 'SPICE_BUDGET_EXCEEDED',
+            details: { reason: 'timeout', timeoutMs: budgetReport.limits.timeoutMs },
+          });
+          timeoutError.reason = 'timeout';
+          throw timeoutError;
+        }
+        if (pt.autoTmax) autoTmaxReport = pt.autoTmax;
+        if (pt.rescue) noteSpiceRescue(rescueSummary, pt.rescue, pt.tSec);
+        envelopes?.update(pt.tSec, pt.nodeVoltages);
         allTimes.push(pt.tSec);
         chunkTimes.push(pt.tSec);
         for (const n of compiled.userNodes) {
@@ -1910,20 +2285,31 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
             waveforms: chunkWaves,
             progress: Math.min(1, pt.tSec / tstop),
             done: false,
+            ...(budgetReport ? { budget: budgetReport } : {}),
           };
           chunkTimes = [];
           chunkWaves = Object.fromEntries(compiled.userNodes.map((n) => [n, []]));
         }
       }
 
+      const finishedEnvelopes = envelopes ? envelopes.finish() : {};
       yield {
         kind: 'tran',
         times: chunkTimes,
         waveforms: chunkWaves,
         progress: 1,
         done: true,
+        envelopes: finishedEnvelopes,
+        rescue: rescueSummary,
+        ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
+        ...(budgetReport ? { budget: budgetReport } : {}),
       };
-      completed.tran = { times: allTimes, waveforms: allWaveforms, currents: allCurrents };
+      completed.tran = {
+        times: allTimes, waveforms: allWaveforms, currents: allCurrents,
+        envelopes: finishedEnvelopes,
+        rescue: rescueSummary,
+        ...(autoTmaxReport ? { autoTmax: autoTmaxReport } : {}),
+      };
       continue;
     }
 
@@ -1977,6 +2363,8 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
 
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
+      const tempC = Number(parsed.options?.temp);
+      if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const rows = board.runAc({
         sourceId: acSrc.partId,
         frequencies,
@@ -2058,6 +2446,7 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
   let ac = null;
   let noise = null;
   let pz = null;
+  let budget = null;
   const measures = {};
 
   for await (const chunk of simulateSpiceStream(parsed, opts)) {
@@ -2082,6 +2471,14 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
       for (const [k, arr] of Object.entries(chunk.waveforms)) {
         tran.waveforms[k].push(...arr);
       }
+      if (chunk.envelopes) tran.envelopes = chunk.envelopes;
+      if (chunk.rescue) {
+        tran.rescue = chunk.rescue;
+        tran.rescueRung = chunk.rescue.rung ?? chunk.rescue.last?.rung ?? null;
+        tran.rescueLadder = chunk.rescue;
+      }
+      if (chunk.autoTmax) tran.autoTmax = chunk.autoTmax;
+      if (chunk.budget) budget = chunk.budget;
     } else if (chunk.kind === 'ac') {
       ac = {
         sweepType: chunk.sweepType,
@@ -2104,5 +2501,9 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
     }
   }
 
-  return { parsed, op, dc, tran, ac, noise, pz, measures };
+  return {
+    parsed, op, dc, tran, ac, noise, pz, measures,
+    ...(budget ? { budget } : {}),
+    ...(tran?.rescue ? { rescue: tran.rescue } : {}),
+  };
 }
