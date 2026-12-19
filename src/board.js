@@ -4901,16 +4901,36 @@ export class BoardImpl {
       result = this._solveLiveMNA(this._pinSources(), options);
     } catch { return false; }
     if (!result || result.converged !== true || !(result.nodeVoltages instanceof Map)) return false;
-    this.nodeVoltages = new Map(result.nodeVoltages);
-    for (const part of this.parts) {
-      if (part.kind !== 'led') continue;
-      const c = result.branchCurrents?.get(part.id);
-      this.ledCurrents.set(part.id, Math.max(0, c ? -(c.get('anode') ?? 0) : 0));
+    const adoptPreserved = (res) => {
+      this.nodeVoltages = new Map(res.nodeVoltages);
+      for (const part of this.parts) {
+        if (part.kind !== 'led') continue;
+        const c = res.branchCurrents?.get(part.id);
+        this.ledCurrents.set(part.id, Math.max(0, c ? -(c.get('anode') ?? 0) : 0));
+      }
+      this._mnaCache = res;
+      this._liveSolveError = null;
+      this._lastSolveConverged = true;
+      if (res.newtonState) this._newtonSeed = res.newtonState;
+    };
+    adoptPreserved(result);
+    // Device models still see the edit (e.g. an enable/supply control can
+    // refuse a prebiased restart). Re-solve the constrained instant if a
+    // device drive moves, without touching the stored reactive state.
+    for (let round = 0; round < 10; round++) {
+      const devices = this._deviceStates.size > 0 || this._shiftRegisters.size > 0
+        ? this._updateDevices() : false;
+      const optical = this._optics ? this._optics.observe(result, this._opticalTempOf()) : false;
+      if (!devices && !optical) break;
+      const next = this._solveLiveMNA(this._pinSources(), {
+        ...options,
+        nonlinearGuess: this.nodeVoltages?.size ? this.nodeVoltages : undefined,
+        opampRegionsGuess: result.opampRegions,
+      });
+      if (!next || next.converged !== true || !(next.nodeVoltages instanceof Map)) return false;
+      result = next;
+      adoptPreserved(result);
     }
-    this._mnaCache = result;
-    this._liveSolveError = null;
-    this._lastSolveConverged = true;
-    if (result.newtonState) this._newtonSeed = result.newtonState;
     // Stored V_C and I_L are retained verbatim; only method history is
     // restarted so the next accepted step uses the new network without a
     // discontinuity artefact from the pre-edit derivative history.

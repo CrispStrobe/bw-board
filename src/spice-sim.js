@@ -826,6 +826,25 @@ function currentsIntoTerminals(branchCurrents) {
   return out;
 }
 
+/**
+ * Translate a SPICE `.options temp`/`.options tnom` pair to the board's
+ * 25 °C-calibrated junction reference. SPICE model cards state IS/IS(T) at
+ * `tnom` (default 27 °C); when temp equals tnom no junction shift applies,
+ * even though the absolute temperature is not 25 °C.
+ */
+function spiceBoardTemperatureC(parsed, defaultTempC = null) {
+  const rawTemp = parsed?.options?.temp;
+  if (rawTemp === undefined || rawTemp === null || rawTemp === '') {
+    return defaultTempC !== null && Number.isFinite(Number(defaultTempC))
+      ? Number(defaultTempC) : null;
+  }
+  const temp = Number(rawTemp);
+  if (!Number.isFinite(temp)) return null;
+  const rawTnom = parsed?.options?.tnom;
+  const tnom = Number.isFinite(Number(rawTnom)) ? Number(rawTnom) : 27;
+  return 25 + (temp - tnom);
+}
+
 function smallSignalBoard(compiled, parsed) {
   const board = new BoardImpl(5);
   board.setNetlist(compiled.parts, compiled.nets);
@@ -2141,7 +2160,7 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
     if (analysis.type === 'op') {
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
-      const tempC = Number(parsed.options?.temp);
+      const tempC = spiceBoardTemperatureC(parsed);
       if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const op = readBoardOp(board, compiled.userNodes, compiled.sourceMeta);
       const chunk = { kind: 'op', ...op };
@@ -2171,7 +2190,7 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       }
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
-      const tempC = Number(parsed.options?.temp);
+      const tempC = spiceBoardTemperatureC(parsed);
       if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const paramKey = srcMeta.kind === 'isource' ? 'amps' : 'volts';
 
@@ -2210,7 +2229,7 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       }
       const integrationMethod = opts.integrationMethod ?? parsed.options?.method ?? 'euler';
       const adaptive = opts.adaptive !== false;
-      const tempC = Number(parsed.options?.temp);
+      const tempC = spiceBoardTemperatureC(parsed);
       const breakpoints = collectSpiceBreakpoints(parsed, tstop, { tstep });
       const autoTmaxRequested = opts.autoTmax === true || opts.autoTmax === 'auto'
         || tmax === 'auto' || parsed.options?.auto_tmax === true
@@ -2363,7 +2382,7 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
 
       const board = new BoardImpl(5);
       board.setNetlist(compiled.parts, compiled.nets);
-      const tempC = Number(parsed.options?.temp);
+      const tempC = spiceBoardTemperatureC(parsed);
       if (Number.isFinite(tempC)) board.setTemperature(tempC);
       const rows = board.runAc({
         sourceId: acSrc.partId,
