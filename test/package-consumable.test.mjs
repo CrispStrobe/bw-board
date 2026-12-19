@@ -126,7 +126,7 @@ test('3. every src file resolves through the exports map as bw-board/<subpath>',
   }
   assert.deepEqual(misses, []);
   // Named subpaths a consumer writes without the .js suffix.
-  for (const sub of ['register-all', 'pin-functions', 'conformance', 'devices']) {
+  for (const sub of ['register-all', 'pin-functions', 'conformance', 'devices', 'lab-benches']) {
     assert.equal(import.meta.resolve(`${pkg.name}/${sub}`),
       pathToFileURL(path.join(SRC, `${sub}.js`)).href, sub);
   }

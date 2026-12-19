@@ -20,6 +20,7 @@
     "./mos-bsim3": "./src/mos-bsim3.js",
     "./rcontrol": "./src/rcontrol.js",
     "./builder": "./src/builder.js",
+    "./lab-benches": "./src/lab-benches.js",
     "./serial-debug": "./src/serial-debug.js",
     "./debug-target-factory": "./src/debug-target-factory.js",
     "./devices": "./src/devices.js",
