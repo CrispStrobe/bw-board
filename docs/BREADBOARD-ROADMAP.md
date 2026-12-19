@@ -365,8 +365,14 @@ complete.
   `test/lab28-motor-speed-regulator.test.mjs` compares open-loop fixed-voltage and
   closed-loop steady speed across a load step, checks the closed-loop transient and drive
   increase, and shows that disconnecting feedback makes the sensor read 0 rad/s, saturates
-  the drive and overspeeds the motor until feedback is reconnected. PID, PLC, CNC,
-  line-following, obstacle-avoidance and LEGO-controller tasks remain open.
+  the drive and overspeeds the motor until feedback is reconnected.
+  PID controller stage implemented for LAB-29: `src/pid-controller.js` provides
+  `PidController` with proportional/integral/derivative terms, derivative on measurement,
+  and conditional-integration anti-windup under output limits;
+  `test/lab29-pid-controller.test.mjs` records overshoot, settling time, steady-state
+  error, saturation count and recovery for conservative and aggressive gain sets on a
+  fixed second-order plant, and checks setpoint-step derivative behavior and reset.
+  PLC, CNC, line-following, obstacle-avoidance and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
