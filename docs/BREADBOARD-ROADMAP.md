@@ -377,8 +377,13 @@ complete.
   (latch/coil rungs with earlier-rung outputs visible) and `updateOutputs` (atomic output
   publication and change trace); `test/lab30-plc.test.mjs` verifies latched start,
   stop-priority on simultaneous start/stop conflict, input-sampling isolation between
-  scans, phase ordering refusals and reset. CNC, line-following, obstacle-avoidance and
-  LEGO-controller tasks remain open.
+  scans, phase ordering refusals and reset. CNC motion controller stage implemented for
+  LAB-31: `src/cnc-motion-controller.js` plans one-axis-per-pulse Bresenham lines between
+  integer step positions, records exact |dx|/|dy| step counts and cumulative counters,
+  and refuses pulses into active min/max limits while allowing travel away from the
+  limit; `test/lab31-cnc-motion-controller.test.mjs` verifies 7×3, reverse and negative
+  lines, x/y limits, retreat away from a limit, clearing and reset. Line-following,
+  obstacle-avoidance and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
