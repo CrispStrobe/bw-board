@@ -7,7 +7,7 @@ command-line instruments. It runs in the browser and in Node.js as an ES-module
 package.
 
 The user interface lives in
-[bw-circuit-ui](https://github.com/CrispStrobe/bw-circuit-ui); this repository
+[cw-circuit-ui](https://github.com/CrispStrobe/cw-circuit-ui); this repository
 owns the shared engine behaviour, the component models, and the
 emulator/debugger integration.
 
@@ -18,7 +18,7 @@ Use Node.js 20 or newer. Consumers install the package at an exact Git revision:
 ```json
 {
   "dependencies": {
-    "bw-board": "github:CrispStrobe/bw-board#<full-commit-sha>"
+    "bw-board": "github:CrispStrobe/cw-board#<full-commit-sha>"
   }
 }
 ```
@@ -65,11 +65,11 @@ electrical model and a controller's instruction core have different contracts.
 See the [device census](DEVICE-CENSUS.md), [parts notes](PARTS-TARGET.md) and the
 individual [device implementations](src/devices). For graphical instruments,
 import/export and CLI measurement, use
-[bw-circuit-ui](https://github.com/CrispStrobe/bw-circuit-ui); the engine itself
+[cw-circuit-ui](https://github.com/CrispStrobe/cw-circuit-ui); the engine itself
 provides no file-format or UI layer.
 
 For reproducible instrument captures and their model, clock and work limits,
-see the [CLI instrument guide](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md).
+see the [CLI instrument guide](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md).
 Qualification applies to the recorded model and source identity, not every
 imported circuit or every behaviour of the corresponding physical component.
 
@@ -107,6 +107,6 @@ MPL-2.0 — see [LICENSE](LICENSE) and the [third-party notices](THIRD-PARTY.md)
 bw-board is an independent project. It is not affiliated with, authorized by, or
 endorsed by any of the companies whose processors, boards or file formats it
 models or names for compatibility (among them Arduino, Raspberry Pi and STC, and
-the circuit formats supported through bw-circuit-ui). Those names are used only
+the circuit formats supported through cw-circuit-ui). Those names are used only
 to identify compatible hardware and formats; all trademarks belong to their
 respective owners.

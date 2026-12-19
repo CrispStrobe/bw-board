@@ -1,7 +1,7 @@
 # Experimental Intel386 DX bus with dynamic sizing
 
 This is the first non-pipelined bus phase slice of the
-[wired 386DX plan](https://github.com/CrispStrobe/brickwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
+[wired 386DX plan](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
 It models one outstanding transfer on a 32-bit bus with dynamic 16-bit
 sizing, memory code, memory data and I/O read/write status. The host
 supplies the transfer and the processor reset input. The ROM fixtures read

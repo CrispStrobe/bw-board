@@ -1,4 +1,4 @@
-# Contributing / extending BrickWright — an agent's field guide
+# Contributing / extending CrispWright — an agent's field guide
 
 Everything you need to extend the codebase without tripping a gate you didn't
 know existed. It is written for an agent (or a human) who is about to add a CPU

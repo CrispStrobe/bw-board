@@ -17,7 +17,7 @@ first LED example.
 4. Save the original netlist, source changes, timestamps and readings when
    comparing a result. The [divider and inductor test cases](../test/transient-probe.test.js)
    show explicit netlists and time stepping. Use the
-   [instrument CLI](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md)
+   [instrument CLI](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/CLI-INSTRUMENTS.md)
    when starting from a circuit file.
 
 For a new device model, check the [device census](../DEVICE-CENSUS.md) and

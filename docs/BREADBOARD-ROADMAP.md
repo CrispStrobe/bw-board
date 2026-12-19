@@ -1,10 +1,10 @@
 # Breadboard machines and experiments in bw-board
 
 Planned on 17 December 2026. All items are open. This page scopes engine work for the
-[Brickwright breadboard roadmap](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-ROADMAP.md).
-The [circuit editor](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
+[CrispWright breadboard roadmap](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-ROADMAP.md).
+The [circuit editor](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
 owns placement and wiring interactions.
-[bw-parts](https://github.com/CrispStrobe/bw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
+[bw-parts](https://github.com/CrispStrobe/cw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
 owns pin geometry. Here the deliverable is an executable model, an observable result and a
 test that can distinguish wrong wiring from correct wiring.
 
@@ -71,7 +71,7 @@ complete.
 
 ## BB-TTL · Continue the wired computer ladder
 
-- [x] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/LADDERS.md) and
+- [x] **ENG-06 · P0 · pc115 stack.** Use the [c14 and c15 fixtures](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/LADDERS.md) and
   existing [SAP-1 parts](../src/devices/sap1-chips.js). Preserve 74LS193 pin names for
   PART-02 and UI-01. Idle both clocks high. Invert 74LS189 outputs and decrement before
   the POP read.
@@ -214,7 +214,7 @@ complete.
   Run entirely offline.
 
 - [ ] **ENG-22 · Parallel · 386DX.** Continue
-  [W386-08–12](https://github.com/CrispStrobe/brickwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
+  [W386-08–12](https://github.com/CrispStrobe/crispwright/blob/main/docs/TARGET-EMULATOR-PERFORMANCE.md#wired-386dx-breadboard).
   Preserve SRAM, POST and COM1 controls.
   **Done when** separate milestone tests cover PIC/PIT access, interrupt acknowledge, ISA,
   DMA grants, locked and pipelined transfers, then DOS and protected mode on the edited
@@ -224,7 +224,7 @@ complete.
 ## BB-CPU · Additional processor families
 
 - [ ] **ENG-23 · P2 · MC68000.** Extend the [serial bench](../src/m68k-machine.js) under
-  the [existing SBC plan](https://github.com/CrispStrobe/brickwright/blob/main/notes/product-milestones.md).
+  the [existing SBC plan](https://github.com/CrispStrobe/crispwright/blob/main/notes/product-milestones.md).
   **Done when** a 24-bit map boots from reset vectors, paired byte banks respect UDS/LDS,
   MC6850 echo and debug stepping work, and a wrong lane or odd word access yields the
   expected fault or missing byte.
@@ -418,9 +418,9 @@ complete.
 
 Planned on 17 December 2026. All RB-ENG tasks are open. This branch of the
 roadmap continues the shared ENG contracts above and uses the phase order in
-[Brickwright's retrocomputer and console breadboards](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-ROADMAP.md#retrocomputer-and-console-breadboards).
-See the [circuit editor](https://github.com/CrispStrobe/bw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
-and [parts catalogue](https://github.com/CrispStrobe/bw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
+[CrispWright's retrocomputer and console breadboards](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-ROADMAP.md#retrocomputer-and-console-breadboards).
+See the [circuit editor](https://github.com/CrispStrobe/cw-circuit-ui/blob/master/docs/BREADBOARD-ROADMAP.md)
+and [parts catalogue](https://github.com/CrispStrobe/cw-parts/blob/main/docs/BREADBOARD-ROADMAP.md)
 for companion work. These are digital simulation targets. A physical component,
 an original HDL/FPGA breakout and a functional simulation have separate
 qualification requirements.
@@ -428,7 +428,7 @@ qualification requirements.
 ### Shared engine and licensing gates
 
 - [ ] **RB-ENG-01 · P0 · Permissive engine closure.** Inventory the dependency
-  graph for a strict retro target under Brickwright's RB-LIC-01 gate, including imported pin models, C/Wasm
+  graph for a strict retro target under CrispWright's RB-LIC-01 gate, including imported pin models, C/Wasm
   compilation, generated tables, linked runtimes, tools, fixtures and assets.
   Pin revisions and record per-file/per-artifact SPDX grants and hashes. Use
   MIT, BSD-2/3, Apache-2.0, zlib or equivalent explicitly verified permissive
@@ -451,7 +451,7 @@ qualification requirements.
   and notices identify the chosen permitted inputs and origins of generated
   artifacts. Publish the exact closure and list unqualified legacy paths
   separately. Engine-only original fixtures may proceed after this gate even
-  when app integration remains blocked. Brickwright RB-LIC-02 requires
+  when app integration remains blocked. CrispWright RB-LIC-02 requires
   authorised permissive grants or independent replacements for inherited MPL
   `bw-parts`/`bw-circuit-ui` code used in the strict app profile before
   downstream release. Do not copy vendor ROMs, cartridge logos, graphics, fonts,
@@ -461,7 +461,7 @@ qualification requirements.
 - [ ] **RB-ENG-02 · P0 · Tick-driven chip adapters.** After the first
   RB-ENG-01 audit and using ENG-01/02/03/04/05, evaluate the zlib
   [chips pin-mask models](https://github.com/CrispStrobe/chips) pinned by
-  [Brickwright's current module](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/chips/manifest.json).
+  [CrispWright's current module](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/chips/manifest.json).
   The existing C64/CPC wrapper executes fixed whole-machine wiring. Expose
   independently instantiated CPU, peripheral, decode, RAM and ROM device
   adapters to the actual compiled nets with one documented clock/phase model.
@@ -540,7 +540,7 @@ qualification requirements.
   uPD765 plus a virtual disk through ENG-33 as separate extensions;
   distinguish any host file service from real modeled disk commands.
   Use original diagnostic ROMs and the independently audited
-  [open firmware/CrispBASIC ROM inputs](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/cpc-open/manifest.json)
+  [open firmware/CrispBASIC ROM inputs](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/cpc-open/manifest.json)
   rebuilt with qualified tools before claiming permissive closure.
   **Done when** each phase boots from its exposed ROM nets, emits a
   known CRTC character or raster pattern, reads two different key rows,
@@ -556,12 +556,12 @@ qualification requirements.
   CPU/VIC memory map and video fetch phases, BA/AEC and IRQ/NMI; keep
   simplified raster/sound and precise timing qualification explicit.
   Initial original monitor uses independently authored glyphs and colours.
-  Review [chips NOTICE](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/chips/NOTICE)
+  Review [chips NOTICE](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/chips/NOTICE)
   for Pepto colour measurements without an explicit licence, SID
   filter/mixer public-domain origins and credited imported algorithms;
   replace unresolved inputs with independent implementations/data.
   After RB-ENG-01, qualify the
-  [MIT BASIC/KERNAL and replacement character ROMs](https://github.com/CrispStrobe/brickwright/blob/main/overlay/scratch-gui/static/c64-open/manifest.json).
+  [MIT BASIC/KERNAL and replacement character ROMs](https://github.com/CrispStrobe/crispwright/blob/main/overlay/scratch-gui/static/c64-open/manifest.json).
   **Done when** a diagnostic boots, draws a character, scrolls a sprite,
   reads a CIA keyboard row and plays a stable original tone through SID.
   Open SID chip select and hear silence while display updates, alter the
@@ -583,7 +583,7 @@ qualification requirements.
 ### P3 · NES, Atari 2600 and Master System
 
 - [ ] **RB-ENG-10 · P3 · NES / Famicom NROM.** Relate to the
-  [existing NES machine adapter plan](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md).
+  [existing NES machine adapter plan](https://github.com/CrispStrobe/crispwright/blob/main/docs/NES-AMIGA-ROADMAP.md).
   After RB-ENG-02, reuse the licensed NMOS 6502 tick substrate with
   decimal arithmetic disabled and add the 2A03/APU, DMA and arbitration,
   a 2C02 PPU, CPU RAM, separate PPU memory/CHR, CIRAM and controller
@@ -700,7 +700,7 @@ qualification requirements.
 
 - [ ] **RB-ENG-18 · P5 · Amiga 500 OCS feasibility and slices.**
   Build on ENG-18/23 and
-  [the Amiga lane](https://github.com/CrispStrobe/brickwright/blob/main/docs/NES-AMIGA-ROADMAP.md)
+  [the Amiga lane](https://github.com/CrispStrobe/crispwright/blob/main/docs/NES-AMIGA-ROADMAP.md)
   with an audited 68000, Agnus (memory arbitration, Copper, blitter),
   Denise (display), Paula (audio/IO), CIAs, ROM/RAM decode and
   an independent boot monitor. Evaluate Moira's MIT core and
@@ -735,7 +735,7 @@ a simulated board physically buildable solely because it runs in the engine.
 
 For multi-stage tasks, publish the result for each stage independently. A later
 card, guest program or compiler cannot block adoption of an already verified
-subset. Use the [lab fixtures](https://github.com/CrispStrobe/brickwright/blob/main/docs/BREADBOARD-LABS.md)
+subset. Use the [lab fixtures](https://github.com/CrispStrobe/crispwright/blob/main/docs/BREADBOARD-LABS.md)
 for the observable input, output and fault cases in ENG-31 through ENG-37.
 
 Follow [the contributor guide](CONTRIBUTING.md) and check [active work](../LANES.md)
