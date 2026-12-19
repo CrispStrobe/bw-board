@@ -1263,11 +1263,577 @@ export function createLab32LineFollowerBench({
   };
 }
 
+
+// ─── LAB-28: dc_motor_encoder + h_bridge speed loop ───────────────────────
+
+const ENCODER_QUADRATURE = [[1, 0], [1, 1], [0, 1], [0, 0]];
+
+function encoderSlot(a, b) {
+  const ia = a ? 1 : 0;
+  const ib = b ? 1 : 0;
+  return ENCODER_QUADRATURE.findIndex(([x, y]) => x === ia && y === ib);
+}
+
+/**
+ * LAB-28 real motor-speed bench: a `dc_motor_encoder` driven by an `h_bridge`
+ * from MCU PWM/direction pins, with its quadrature A/B outputs wired through
+ * physical feedback switches to MCU input pins.  The bench samples the real
+ * MCU-side encoder pins, decodes quadrature transitions, and runs a bounded
+ * PI controller from that measured speed when asked.
+ */
+export function createLab28MotorSpeedBench({
+  railVolts = 12.0,
+  carrierHz = 100,
+  dtSec = 0.02,
+  windowSec = 0.08,
+  substepSec = 0.001,
+  motorParams = {
+    kV: 0.05, kT: 0.05, J: 2e-5, windingR: 5, windingH: 0,
+    pulsesPerRev: 8, loadTorque: 0.002,
+  },
+} = {}) {
+  ensureDevices();
+  finite('railVolts', railVolts, { positive: true });
+  finite('carrierHz', carrierHz, { positive: true });
+  finite('dtSec', dtSec, { positive: true });
+  finite('windowSec', windowSec, { positive: true });
+  finite('substepSec', substepSec, { positive: true });
+  const motor = {
+    kV: 0.05, kT: 0.05, J: 2e-5, windingR: 5, windingH: 0,
+    pulsesPerRev: 8, loadTorque: 0.002,
+    ...motorParams,
+  };
+  positiveInteger('motorParams.pulsesPerRev', motor.pulsesPerRev);
+  finite('motorParams.loadTorque', motor.loadTorque, { nonNegative: true });
+  finite('motorParams.kV', motor.kV, { positive: true });
+  finite('motorParams.kT', motor.kT, { positive: true });
+  finite('motorParams.J', motor.J, { positive: true });
+  finite('motorParams.windingR', motor.windingR, { positive: true });
+
+  const parts = [
+    { id: 'VCC', kind: 'vcc', params: {}, terminals: ['vcc'] },
+    { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+    { id: 'MCU', kind: 'mcu', params: {}, terminals: ['DRIVE', 'DIR', 'ENC_A', 'ENC_B'] },
+    { id: 'HBR', kind: 'h_bridge', params: {}, terminals: [...H_BRIDGE_TERMINALS] },
+    {
+      id: 'MOTOR', kind: 'dc_motor_encoder', params: { ...motor },
+      terminals: ['a', 'b', 'enc_a', 'enc_b'],
+    },
+    { id: 'FB_A', kind: 'switch', params: {}, terminals: ['a', 'b'] },
+    { id: 'FB_B', kind: 'switch', params: {}, terminals: ['a', 'b'] },
+    { id: 'RPD_A', kind: 'resistor', params: { ohms: 10000 }, terminals: ['a', 'b'] },
+    { id: 'RPD_B', kind: 'resistor', params: { ohms: 10000 }, terminals: ['a', 'b'] },
+  ];
+  const nets = [
+    net('vcc', ['VCC', 'vcc'], ['HBR', 'vcc'], ['HBR', 'en1']),
+    net('gnd', ['GND', 'gnd'], ['HBR', 'gnd'], ['RPD_A', 'b'], ['RPD_B', 'b']),
+    net('drive', ['MCU', 'DRIVE'], ['HBR', 'in1']),
+    net('dir', ['MCU', 'DIR'], ['HBR', 'in2']),
+    net('motor_a', ['HBR', 'out1'], ['MOTOR', 'a']),
+    net('motor_b', ['HBR', 'out2'], ['MOTOR', 'b']),
+    net('enc_motor_a', ['MOTOR', 'enc_a'], ['FB_A', 'a']),
+    net('enc_motor_b', ['MOTOR', 'enc_b'], ['FB_B', 'a']),
+    net('enc_a_mcu', ['MCU', 'ENC_A'], ['FB_A', 'b'], ['RPD_A', 'a']),
+    net('enc_b_mcu', ['MCU', 'ENC_B'], ['FB_B', 'b'], ['RPD_B', 'a']),
+  ];
+
+  const circuit = circuitOf(railVolts, parts, nets);
+  const board = boardFromCircuit(circuit);
+  board.setPower(true);
+  board.setPin('DRIVE', 'pushpull', false);
+  board.setPin('DIR', 'pushpull', false);
+  board.setPin('ENC_A', 'input', false);
+  board.setPin('ENC_B', 'input', false);
+  board.setControl('FB_A', 1);
+  board.setControl('FB_B', 1);
+
+  let now = board.timeNs;
+  const tick = (ns) => {
+    now += ns;
+    board.advanceTo(now);
+  };
+  tick(100000n);
+  let tSec = Number(now) / 1e9;
+
+  const edgesPerRev = motor.pulsesPerRev * 4;
+  const edgeAngle = 2 * Math.PI / edgesPerRev;
+  const logicThreshold = 2.5;
+  let feedbackConnected = true;
+  let edgeHistory = [];
+  let decodedCount = 0;
+  let driveState = { duty: 0, direction: 'forward' };
+  let controller = {
+    mode: 'closed', targetOmega: 50, kp: 0.01, ki: 0.15, dtSec,
+    integral: 0, output: 0, saturated: false, lastCommand: null,
+  };
+
+  const readEncoderPins = () => {
+    const va = board.nodeVoltage('enc_a_mcu');
+    const vb = board.nodeVoltage('enc_b_mcu');
+    return {
+      aVolts: va, bVolts: vb,
+      a: va > logicThreshold, b: vb > logicThreshold,
+    };
+  };
+  let prevPins = readEncoderPins();
+
+  const sampleEncoder = () => {
+    const pins = readEncoderPins();
+    if (pins.a !== prevPins.a || pins.b !== prevPins.b) {
+      const from = encoderSlot(prevPins.a, prevPins.b);
+      const to = encoderSlot(pins.a, pins.b);
+      let delta = to - from;
+      if (delta === 3) delta = -1;
+      else if (delta === -3) delta = 1;
+      if (delta === 1 || delta === -1) {
+        decodedCount += delta;
+        edgeHistory.push({ timeSec: tSec, direction: delta });
+      }
+      prevPins = pins;
+    }
+    const cutoff = tSec - windowSec - 0.02;
+    while (edgeHistory.length && edgeHistory[0].timeSec < cutoff) edgeHistory.shift();
+  };
+
+  const measuredOmega = () => {
+    if (!feedbackConnected || edgeHistory.length < 2) return 0;
+    const recent = edgeHistory.slice(-8);
+    const last = recent[recent.length - 1];
+    if (tSec - last.timeSec > Math.max(0.15, windowSec * 2)) return 0;
+    const span = last.timeSec - recent[0].timeSec;
+    if (!(span > 1e-9)) return 0;
+    const net = recent.slice(1).reduce((acc, e) => acc + e.direction, 0);
+    return net * edgeAngle / span;
+  };
+
+  const setDrive = (duty, direction = 'forward') => {
+    finite('duty', duty);
+    if (duty < 0 || duty > 1) throw new RangeError('duty must lie within 0..1');
+    if (direction !== 'forward' && direction !== 'reverse') {
+      throw new RangeError('direction must be "forward" or "reverse"');
+    }
+    if (direction === 'forward') {
+      board.setPin('DIR', 'pushpull', false);
+      if (duty <= 0) board.setPin('DRIVE', 'pushpull', false);
+      else if (duty >= 1) board.setPin('DRIVE', 'pushpull', true);
+      else board.setPwm('DRIVE', duty * 100, { hz: carrierHz });
+    } else {
+      board.setPin('DRIVE', 'pushpull', false);
+      if (duty <= 0) board.setPin('DIR', 'pushpull', false);
+      else if (duty >= 1) board.setPin('DIR', 'pushpull', true);
+      else board.setPwm('DIR', duty * 100, { hz: carrierHz });
+    }
+    driveState = { duty, direction };
+    return driveState;
+  };
+
+  const setLoadTorque = (torque) => {
+    finite('torque', torque, { nonNegative: true });
+    motor.loadTorque = torque;
+    board.setPartParam('MOTOR', 'loadTorque', torque);
+    return torque;
+  };
+
+  const setFeedback = (connected) => {
+    if (typeof connected !== 'boolean') throw new RangeError('connected must be boolean');
+    feedbackConnected = connected;
+    board.setControl('FB_A', connected ? 1 : 0);
+    board.setControl('FB_B', connected ? 1 : 0);
+    prevPins = readEncoderPins();
+    edgeHistory = [];
+    return read();
+  };
+
+  const read = () => {
+    const st = board.getDeviceState('MOTOR');
+    const pins = readEncoderPins();
+    return {
+      timeSec: tSec,
+      feedbackConnected,
+      drive: { ...driveState },
+      mcuPins: pins,
+      encoder: {
+        decodedCount,
+        deviceCount: st.count,
+        angleRad: st.angle,
+        pulsesPerRev: motor.pulsesPerRev,
+        edgesPerRev,
+      },
+      measuredOmega: measuredOmega(),
+      motor: {
+        velocity: st.velocity,
+        omega: st.omega,
+        direction: st.direction,
+        angleRad: st.angle,
+        loadTorque: board.getPartParam('MOTOR', 'loadTorque'),
+      },
+      bridge: {
+        out1Volts: board.nodeVoltage('motor_a'),
+        out2Volts: board.nodeVoltage('motor_b'),
+      },
+      controller: {
+        mode: controller.mode,
+        targetOmega: controller.targetOmega,
+        kp: controller.kp,
+        ki: controller.ki,
+        dtSec: controller.dtSec,
+        integral: controller.integral,
+        output: controller.output,
+        saturated: controller.saturated,
+        lastCommand: controller.lastCommand,
+      },
+    };
+  };
+
+  const advance = (seconds, { substepSec: stepSec = substepSec } = {}) => {
+    finite('seconds', seconds, { positive: true });
+    finite('substepSec', stepSec, { positive: true });
+    let remaining = BigInt(Math.round(seconds * 1e9));
+    const step = BigInt(Math.max(1, Math.round(stepSec * 1e9)));
+    while (remaining > 0n) {
+      const dt = remaining < step ? remaining : step;
+      tick(dt);
+      tSec = Number(now) / 1e9;
+      sampleEncoder();
+      remaining -= dt;
+    }
+    return read();
+  };
+
+  const configureController = ({
+    mode = 'closed',
+    targetOmega = 50,
+    kp = 0.01,
+    ki = 0.15,
+    dtSec: controlDt = dtSec,
+    resetIntegral = true,
+  } = {}) => {
+    if (mode !== 'closed' && mode !== 'open') throw new RangeError('mode must be "closed" or "open"');
+    finite('targetOmega', targetOmega);
+    finite('kp', kp, { nonNegative: true });
+    finite('ki', ki, { nonNegative: true });
+    finite('dtSec', controlDt, { positive: true });
+    controller = {
+      mode, targetOmega, kp, ki, dtSec: controlDt,
+      integral: resetIntegral ? 0 : controller.integral,
+      output: controller.output, saturated: false, lastCommand: null,
+    };
+    return { ...controller };
+  };
+
+  const stepController = () => {
+    if (controller.mode === 'open') {
+      setDrive(0, 'forward');
+      controller.output = 0;
+      controller.saturated = false;
+      return { ...controller };
+    }
+    const measured = feedbackConnected ? measuredOmega() : 0;
+    const error = controller.targetOmega - measured;
+    const raw = controller.kp * error + controller.integral;
+    const output = Math.max(0, Math.min(1, raw));
+    const saturated = raw > 1 || raw < 0;
+    if (!((raw > 1 && error > 0) || (raw < 0 && error < 0))) {
+      controller.integral = Math.max(0, Math.min(1,
+        controller.integral + controller.ki * error * controller.dtSec));
+    }
+    setDrive(output, 'forward');
+    controller.output = output;
+    controller.saturated = saturated;
+    const command = {
+      timeSec: tSec,
+      measuredOmega: measured,
+      error,
+      raw,
+      output,
+      integral: controller.integral,
+      saturated,
+      feedbackConnected,
+    };
+    controller.lastCommand = command;
+    return command;
+  };
+
+  const runControlled = (durationSec, {
+    dtSec: controlDt = controller.dtSec,
+    substepSec: stepSec = substepSec,
+  } = {}) => {
+    finite('durationSec', durationSec, { positive: true });
+    finite('dtSec', controlDt, { positive: true });
+    finite('substepSec', stepSec, { positive: true });
+    controller.dtSec = controlDt;
+    const samples = [];
+    let remaining = BigInt(Math.round(durationSec * 1e9));
+    const controlNs = BigInt(Math.max(1, Math.round(controlDt * 1e9)));
+    const stepNs = BigInt(Math.max(1, Math.round(stepSec * 1e9)));
+    while (remaining > 0n) {
+      const interval = remaining < controlNs ? remaining : controlNs;
+      const command = stepController();
+      let left = interval;
+      while (left > 0n) {
+        const dt = left < stepNs ? left : stepNs;
+        tick(dt);
+        tSec = Number(now) / 1e9;
+        sampleEncoder();
+        left -= dt;
+      }
+      remaining -= interval;
+      const state = read();
+      samples.push({
+        timeSec: tSec,
+        command,
+        measuredOmega: state.measuredOmega,
+        motor: state.motor,
+        drive: state.drive,
+        feedbackConnected: state.feedbackConnected,
+        controller: state.controller,
+        mcuPins: state.mcuPins,
+      });
+    }
+    return { samples, final: read() };
+  };
+
+  return {
+    board,
+    circuit: circuitOf(railVolts, parts, nets),
+    toCircuit: () => circuitOf(railVolts, parts, nets),
+    railVolts,
+    carrierHz,
+    setDrive,
+    setLoadTorque,
+    setFeedback,
+    disconnectFeedback: () => setFeedback(false),
+    reconnectFeedback: () => setFeedback(true),
+    read,
+    advance,
+    measuredOmega,
+    configureController,
+    stepController,
+    runControlled,
+  };
+}
+
+// ─── LAB-30: PLC scan with physical switches, relays and LEDs ─────────────
+
+/**
+ * LAB-30 real PLC bench: two physical input switches (START/STOP) with
+ * pull-downs, two relays whose coils are driven by the PLC output update and
+ * whose contacts switch real LEDs (RUN, IDLE on the RUN relay; ALARM on the
+ * conflict relay).  The scan phases sample the board input nets, execute the
+ * latch rungs, then write coil sources and advance the board so the relays
+ * and LEDs settle.
+ */
+export function createLab30PlcBench({
+  railVolts = 5.0,
+  settleMs = 10.0,
+  relaySwitchTimeMs = 5.0,
+  pullDownOhms = 10000,
+  ledResistorOhms = 220,
+} = {}) {
+  ensureDevices();
+  finite('railVolts', railVolts, { positive: true });
+  finite('settleMs', settleMs, { positive: true });
+  finite('relaySwitchTimeMs', relaySwitchTimeMs, { nonNegative: true });
+  finite('pullDownOhms', pullDownOhms, { positive: true });
+  finite('ledResistorOhms', ledResistorOhms, { positive: true });
+
+  const parts = [
+    { id: 'VCC', kind: 'vcc', params: {}, terminals: ['vcc'] },
+    { id: 'GND', kind: 'gnd', params: {}, terminals: ['gnd'] },
+    { id: 'SW_START', kind: 'switch', params: {}, terminals: ['a', 'b'] },
+    { id: 'SW_STOP', kind: 'switch', params: {}, terminals: ['a', 'b'] },
+    { id: 'RPD_START', kind: 'resistor', params: { ohms: pullDownOhms }, terminals: ['a', 'b'] },
+    { id: 'RPD_STOP', kind: 'resistor', params: { ohms: pullDownOhms }, terminals: ['a', 'b'] },
+    { id: 'DRIVE_RUN', kind: 'vsource', params: { volts: 0 }, terminals: ['pos', 'neg'] },
+    { id: 'DRIVE_ALARM', kind: 'vsource', params: { volts: 0 }, terminals: ['pos', 'neg'] },
+    {
+      id: 'K_RUN', kind: 'relay',
+      params: { switchTimeMs: relaySwitchTimeMs },
+      terminals: ['coil_a', 'coil_b', 'com', 'nc', 'no'],
+    },
+    {
+      id: 'K_ALARM', kind: 'relay',
+      params: { switchTimeMs: relaySwitchTimeMs },
+      terminals: ['coil_a', 'coil_b', 'com', 'nc', 'no'],
+    },
+    { id: 'LED_RUN', kind: 'led', params: {}, terminals: ['anode', 'cathode'] },
+    { id: 'LED_IDLE', kind: 'led', params: {}, terminals: ['anode', 'cathode'] },
+    { id: 'LED_ALARM', kind: 'led', params: {}, terminals: ['anode', 'cathode'] },
+    { id: 'RLED_RUN', kind: 'resistor', params: { ohms: ledResistorOhms }, terminals: ['a', 'b'] },
+    { id: 'RLED_IDLE', kind: 'resistor', params: { ohms: ledResistorOhms }, terminals: ['a', 'b'] },
+    { id: 'RLED_ALARM', kind: 'resistor', params: { ohms: ledResistorOhms }, terminals: ['a', 'b'] },
+    { id: 'RPD_RUN_NO', kind: 'resistor', params: { ohms: 100000 }, terminals: ['a', 'b'] },
+    { id: 'RPD_RUN_NC', kind: 'resistor', params: { ohms: 100000 }, terminals: ['a', 'b'] },
+    { id: 'RPD_ALARM_NO', kind: 'resistor', params: { ohms: 100000 }, terminals: ['a', 'b'] },
+    { id: 'RPD_ALARM_NC', kind: 'resistor', params: { ohms: 100000 }, terminals: ['a', 'b'] },
+  ];
+  const nets = [
+    net('vcc',
+      ['VCC', 'vcc'], ['SW_START', 'a'], ['SW_STOP', 'a'],
+      ['K_RUN', 'com'], ['K_ALARM', 'com']),
+    net('gnd',
+      ['GND', 'gnd'], ['RPD_START', 'b'], ['RPD_STOP', 'b'],
+      ['DRIVE_RUN', 'neg'], ['DRIVE_ALARM', 'neg'],
+      ['K_RUN', 'coil_b'], ['K_ALARM', 'coil_b'],
+      ['RLED_RUN', 'b'], ['RLED_IDLE', 'b'], ['RLED_ALARM', 'b'],
+      ['RPD_RUN_NO', 'b'], ['RPD_RUN_NC', 'b'], ['RPD_ALARM_NO', 'b'], ['RPD_ALARM_NC', 'b']),
+    net('in_start', ['SW_START', 'b'], ['RPD_START', 'a']),
+    net('in_stop', ['SW_STOP', 'b'], ['RPD_STOP', 'a']),
+    net('coil_run', ['DRIVE_RUN', 'pos'], ['K_RUN', 'coil_a']),
+    net('coil_alarm', ['DRIVE_ALARM', 'pos'], ['K_ALARM', 'coil_a']),
+    net('run_no', ['K_RUN', 'no'], ['LED_RUN', 'anode'], ['RPD_RUN_NO', 'a']),
+    net('led_run_c', ['LED_RUN', 'cathode'], ['RLED_RUN', 'a']),
+    net('run_nc', ['K_RUN', 'nc'], ['LED_IDLE', 'anode'], ['RPD_RUN_NC', 'a']),
+    net('led_idle_c', ['LED_IDLE', 'cathode'], ['RLED_IDLE', 'a']),
+    net('alarm_no', ['K_ALARM', 'no'], ['LED_ALARM', 'anode'], ['RPD_ALARM_NO', 'a']),
+    net('led_alarm_c', ['LED_ALARM', 'cathode'], ['RLED_ALARM', 'a']),
+    net('alarm_nc', ['K_ALARM', 'nc'], ['RPD_ALARM_NC', 'a']),
+  ];
+
+  const circuit = circuitOf(railVolts, parts, nets);
+  const board = boardFromCircuit(circuit);
+  board.setPower(true);
+  board.setControl('SW_START', 0);
+  board.setControl('SW_STOP', 0);
+  board.setControl('DRIVE_RUN', 0);
+  board.setControl('DRIVE_ALARM', 0);
+  let now = board.timeNs;
+  const tick = (ns) => { now += ns; board.advanceTo(now); };
+  tick(100000n);
+
+  let inputImage = { start: false, stop: false };
+  let pendingOutputs = null;
+  let phase = 'idle';
+  let latched = { run: false, alarm: false };
+
+  const inputName = (name) => {
+    const key = String(name).toLowerCase();
+    if (key !== 'start' && key !== 'stop') throw new RangeError('input name must be "start" or "stop"');
+    return key;
+  };
+  const inputPart = { start: 'SW_START', stop: 'SW_STOP' };
+
+  const readInputs = () => ({
+    start: board.nodeVoltage('in_start') > railVolts / 2,
+    stop: board.nodeVoltage('in_stop') > railVolts / 2,
+  });
+  const readOutputs = () => {
+    const kRun = board.getDeviceState('K_RUN');
+    const kAlarm = board.getDeviceState('K_ALARM');
+    const led = (id) => board.ledBrightnessNow(id) > 0.02;
+    return {
+      run: !!kRun?.energized,
+      alarm: !!kAlarm?.energized,
+      coils: {
+        runVolts: board.nodeVoltage('coil_run'),
+        alarmVolts: board.nodeVoltage('coil_alarm'),
+      },
+      relays: {
+        run: !!kRun?.energized,
+        alarm: !!kAlarm?.energized,
+      },
+      leds: {
+        run: led('LED_RUN'),
+        idle: led('LED_IDLE'),
+        alarm: led('LED_ALARM'),
+      },
+      ledBrightness: {
+        run: board.ledBrightnessNow('LED_RUN'),
+        idle: board.ledBrightnessNow('LED_IDLE'),
+        alarm: board.ledBrightnessNow('LED_ALARM'),
+      },
+    };
+  };
+  const read = () => ({
+    timeSec: Number(board.timeNs) / 1e9,
+    phase,
+    inputs: readInputs(),
+    inputImage: { ...inputImage },
+    latched: { ...latched },
+    outputs: readOutputs(),
+  });
+
+  const setInput = (name, value) => {
+    const key = inputName(name);
+    if (typeof value !== 'boolean') throw new RangeError(`input "${key}" must be boolean`);
+    board.setControl(inputPart[key], value ? 1 : 0);
+    return read();
+  };
+
+  const sampleInputs = () => {
+    inputImage = readInputs();
+    pendingOutputs = null;
+    phase = 'sampled';
+    return { ...inputImage };
+  };
+  const executeProgram = () => {
+    if (phase !== 'sampled') {
+      throw new Error('executeProgram requires sampleInputs() first');
+    }
+    const { start, stop } = inputImage;
+    // Stop is normally closed in a relay latch; stop priority wins a
+    // simultaneous start/stop request, and the conflict is visible on ALARM.
+    const nextRun = (start || latched.run) && !stop;
+    const nextAlarm = start && stop;
+    pendingOutputs = { run: nextRun, alarm: nextAlarm };
+    phase = 'executed';
+    return { ...pendingOutputs };
+  };
+  const updateOutputs = () => {
+    if (phase !== 'executed' || !pendingOutputs) {
+      throw new Error('updateOutputs requires executeProgram() first');
+    }
+    board.setControl('DRIVE_RUN', pendingOutputs.run ? railVolts : 0);
+    board.setControl('DRIVE_ALARM', pendingOutputs.alarm ? railVolts : 0);
+    tick(BigInt(Math.max(1, Math.round(settleMs * 1e6))));
+    latched = { ...pendingOutputs };
+    pendingOutputs = null;
+    phase = 'updated';
+    return read();
+  };
+  const scan = () => {
+    const inputs = sampleInputs();
+    const command = executeProgram();
+    const physical = updateOutputs();
+    return { inputs, command, ...physical };
+  };
+  const reset = () => {
+    board.setControl('SW_START', 0);
+    board.setControl('SW_STOP', 0);
+    board.setControl('DRIVE_RUN', 0);
+    board.setControl('DRIVE_ALARM', 0);
+    tick(BigInt(Math.max(1, Math.round(settleMs * 1e6))));
+    inputImage = { start: false, stop: false };
+    pendingOutputs = null;
+    latched = { run: false, alarm: false };
+    phase = 'idle';
+    return read();
+  };
+
+  return {
+    board,
+    circuit: circuitOf(railVolts, parts, nets),
+    toCircuit: () => circuitOf(railVolts, parts, nets),
+    railVolts,
+    setInput,
+    read,
+    readInputs,
+    readOutputs,
+    sampleInputs,
+    executeProgram,
+    updateOutputs,
+    scan,
+    reset,
+  };
+}
+
 export const REAL_LAB_BENCHES = Object.freeze({
   'LAB-16': Object.freeze({ factory: 'createLab16PacketRadioBench', hardware: ['nrf24l01', 'mcu', 'air.js'] }),
   'LAB-25': Object.freeze({ factory: 'createLab25FirstOrderBench', hardware: ['opamp', 'resistor', 'capacitor'] }),
   'LAB-26': Object.freeze({ factory: 'createLab26HarmonicOscillatorBench', hardware: ['opamp', 'resistor', 'capacitor'] }),
+  'LAB-28': Object.freeze({ factory: 'createLab28MotorSpeedBench', hardware: ['dc_motor_encoder', 'h_bridge', 'switch', 'mcu'] }),
   'LAB-29': Object.freeze({ factory: 'createLab29PidThermalBench', hardware: ['tmp36', 'vsource', 'resistor', 'ThermalPlant', 'PidController'] }),
+  'LAB-30': Object.freeze({ factory: 'createLab30PlcBench', hardware: ['switch', 'relay', 'led', 'vsource'] }),
   'LAB-31': Object.freeze({ factory: 'createLab31CncStepperBench', hardware: ['stepper', 'h_bridge', 'switch', 'mcu'] }),
   'LAB-32': Object.freeze({ factory: 'createLab32LineFollowerBench', hardware: ['lm393', '74hc32', 'h_bridge', 'dc_motor'] }),
 });

@@ -15,7 +15,9 @@ const REQUIRED = {
   'LAB-16': { factory: 'createLab16PacketRadioBench', kinds: ['nrf24l01', 'mcu'] },
   'LAB-25': { factory: 'createLab25FirstOrderBench', kinds: ['opamp', 'resistor', 'capacitor'] },
   'LAB-26': { factory: 'createLab26HarmonicOscillatorBench', kinds: ['opamp', 'resistor', 'capacitor'] },
+  'LAB-28': { factory: 'createLab28MotorSpeedBench', kinds: ['dc_motor_encoder', 'h_bridge', 'switch', 'resistor', 'mcu'] },
   'LAB-29': { factory: 'createLab29PidThermalBench', kinds: ['tmp36', 'resistor', 'vsource'] },
+  'LAB-30': { factory: 'createLab30PlcBench', kinds: ['switch', 'relay', 'led', 'vsource'] },
   'LAB-31': { factory: 'createLab31CncStepperBench', kinds: ['stepper', 'h_bridge', 'switch', 'mcu'] },
   'LAB-32': { factory: 'createLab32LineFollowerBench', kinds: ['lm393', '74hc32', 'h_bridge', 'dc_motor'] },
 };
@@ -57,7 +59,9 @@ test('LAB gate: roadmap keeps real circuit benches distinct from behavioral JS o
     'compactflash.js',
     'differential-solver.js',
     'harmonic-oscillator.js',
+    'motor-speed-regulator.js',
     'pid-controller.js',
+    'plc-controller.js',
     'cnc-motion-controller.js',
     'line-follower.js',
   ]) {
