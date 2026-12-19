@@ -32,7 +32,7 @@ export function linuxDeviceTree(machine, {bootargs, initrd, timebaseHz = 10_000_
         chosen['linux,initrd-end'] = (initrd.start + initrd.size) >>> 0;
     }
     return {
-        name: '', props: {'#address-cells': 1, '#size-cells': 1, compatible: 'bw-board,riscv32', model: 'bw-board RiscV32Machine'},
+        name: '', props: {'#address-cells': 1, '#size-cells': 1, compatible: 'cw-board,riscv32', model: 'cw-board RiscV32Machine'},
         children: [
             {name: 'chosen', props: chosen},
             {name: `memory@${ram.toString(16)}`, props: {device_type: 'memory', reg: [ram, size]}},
