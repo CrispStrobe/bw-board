@@ -28,7 +28,7 @@ return instruction. The manual's paper procedure leaves some software edge
 cases open to convention. The following named contract makes those decisions
 testable instead of relying on an unspecified emulator dialect.
 
-### Brickwright CARDIAC v1
+### CrispWright CARDIAC v1
 
 The checkpoint model identifier is `brickwright-cardiac-v1`.
 

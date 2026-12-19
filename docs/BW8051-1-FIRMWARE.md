@@ -1,6 +1,6 @@
 # bw8051_1: selected STC15 firmware and circuit lessons
 
-This corpus adds reproducible guest firmware to Brickwright's existing
+This corpus adds reproducible guest firmware to CrispWright's existing
 `emu8051-stc` → `bw-board` → circuit path. It qualifies a small part of
 STC15lib, an early ElectronicHourGlassKit lesson, and a four-digit DIY clock.
 The sources, licenses, compatibility patch, Intel HEX images, symbol maps and

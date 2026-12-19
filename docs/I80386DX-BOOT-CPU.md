@@ -122,7 +122,7 @@ Use `serialIn(byte)` to inject a received byte after reset and
 `drainSerial()` to retrieve and clear the transmitted bytes. Transmit
 is byte-level, and IRQ4 and serial bit timing are outside this board
 fixture. The optional block is available through the board factory.
-[Brickwright #2781](https://github.com/CrispStrobe/brickwright/pull/2781)
+[CrispWright #2781](https://github.com/CrispStrobe/crispwright/pull/2781)
 added the COM1 lesson and Controller terminal alongside memory and POST.
 [ENG-22](BREADBOARD-ROADMAP.md#bb-pc--wired-x86) tracks the next wired stages.
 
