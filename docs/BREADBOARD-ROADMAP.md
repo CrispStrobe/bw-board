@@ -342,8 +342,17 @@ complete.
   and `FirstOrderSolver` (feedback wire `(input - output) / timeConstant`);
   `test/lab25-differential-solver.test.mjs` compares decay at one and two time constants
   against `exp(-t/tau)`, repeats at half the timestep and checks the Euler error shrinks,
-  and identifies saturation when an input drives the output past its limit. Coupled
-  oscillators, trajectories and instrument acquisition remain open.
+  and identifies saturation when an input drives the output past its limit. Harmonic
+  oscillator stage implemented for LAB-26: `src/harmonic-oscillator.js` couples position
+  and velocity `Integrator`s with spring and damping feedback and exposes analytic
+  undamped/damped positions; `test/lab26-harmonic-oscillator.test.mjs` checks period and
+  phase over four cycles, coefficient scaling with initial-velocity phase, reduced peak
+  after a damping feedback change, analytic damped decay and reset. Ballistic trajectory
+  stage implemented for LAB-27: `src/ballistic-trajectory.js` integrates constant
+  acceleration twice with midpoint-velocity steps and ground-crossing interpolation;
+  `test/lab27-ballistic-trajectory.test.mjs` compares flight time, apex and range with
+  the no-drag solution, verifies 30/60-degree launches, elevated launch and reset.
+  Instrument acquisition remains open.
 
 - [ ] **ENG-36 · P2–P4 · Control systems.** Reuse shaft, motor, encoder and sensor models
   for PID, PLC scans, CNC stepping and discrete line-following and obstacle-avoidance
