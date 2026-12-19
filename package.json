@@ -15,6 +15,7 @@
     "./debug-session": "./src/debug-session.js",
     "./validate": "./src/validate.js",
     "./preflight": "./src/preflight.js",
+    "./eda-importers": "./src/eda-importers.js",
     "./spice-parser": "./src/spice-parser.js",
     "./spice-sim": "./src/spice-sim.js",
     "./mos-bsim3": "./src/mos-bsim3.js",
