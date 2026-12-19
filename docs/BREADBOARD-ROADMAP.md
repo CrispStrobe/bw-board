@@ -372,7 +372,13 @@ complete.
   `test/lab29-pid-controller.test.mjs` records overshoot, settling time, steady-state
   error, saturation count and recovery for conservative and aggressive gain sets on a
   fixed second-order plant, and checks setpoint-step derivative behavior and reset.
-  PLC, CNC, line-following, obstacle-avoidance and LEGO-controller tasks remain open.
+  Programmable logic controller stage implemented for LAB-30: `src/plc-controller.js`
+  exposes the three scan phases — `sampleInputs` (frozen input image), `executeProgram`
+  (latch/coil rungs with earlier-rung outputs visible) and `updateOutputs` (atomic output
+  publication and change trace); `test/lab30-plc.test.mjs` verifies latched start,
+  stop-priority on simultaneous start/stop conflict, input-sampling isolation between
+  scans, phase ordering refusals and reset. CNC, line-following, obstacle-avoidance and
+  LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
