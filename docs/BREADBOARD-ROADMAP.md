@@ -359,6 +359,14 @@ complete.
   circuits with LEGO mechanisms.
   **Done when** fixed inputs reproduce position, limit and stop traces, and reversing
   encoder polarity or losing a sensor is observable.
+  Motor speed regulator stage implemented for LAB-28: `src/motor-speed-regulator.js`
+  reuses the DC motor's `stepMotorVelocity`/`advanceShaftAngle` mechanics with an
+  explicit `MotorSpeedRegulator` PI controller and bounded supply voltage;
+  `test/lab28-motor-speed-regulator.test.mjs` compares open-loop fixed-voltage and
+  closed-loop steady speed across a load step, checks the closed-loop transient and drive
+  increase, and shows that disconnecting feedback makes the sensor read 0 rad/s, saturates
+  the drive and overspeeds the motor until feedback is reconnected. PID, PLC, CNC,
+  line-following, obstacle-avoidance and LEGO-controller tasks remain open.
 
 - [ ] **ENG-37 · P3–P4 · Arithmetic and unconventional CPUs.** Test BCD, RPN,
   floating-point and mechanical calculators, then relay, transistor, one-bit, bit-serial
