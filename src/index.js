@@ -132,3 +132,25 @@ export {
 export {
   parseSExpr, importKicadSchematic, importAscSchematic, importEdaSchematic,
 } from './eda-importers.js';
+export {
+  DEFAULT_OPEN_BYPASS_OHMS,
+  DEFAULT_SHORT_BYPASS_OHMS,
+  DEFAULT_MLCC_DC_BIAS_CURVE,
+  DEFAULT_INDUCTOR_SAT_CURVE,
+  DEFAULT_BATTERY_SOC_CURVE,
+  evalPwlCurve,
+  evalCapDCBias,
+  evalInductorSaturation,
+  evalBatterySocVoltage,
+  stepJunctionThermal,
+  createI2tFuse,
+  createPptcBreaker,
+  applyPartBypass,
+  restorePartBypass,
+  applyPartBypassToNetlist,
+  parseRailVoltage,
+  synthesizeRailSources,
+  namespaceLibrarySubckts,
+  namespaceLibrarySubcktsWithMap,
+  computeGappedTransformer,
+} from './spice-physics-ext.js';

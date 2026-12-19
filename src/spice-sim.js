@@ -31,6 +31,10 @@ import {
   evaluateSpiceExpr,
   normalizeNodeName,
 } from './spice-parser.js';
+import {
+  applyPartBypassToNetlist,
+  synthesizeRailSources,
+} from './spice-physics-ext.js';
 
 /**
  * @typedef {object} SpiceDiagnostic
@@ -773,10 +777,28 @@ export function compileSpiceToBoard(parsed, tranHints = {}) {
     }
   }
 
-  const nets = [...netTerms.entries()].map(([id, terminals]) => ({ id, terminals }));
+  let finalParts = parts;
+  let finalNets = [...netTerms.entries()].map(([id, terminals]) => ({ id, terminals }));
+  let railResult = null;
+  if (tranHints.railFlags) {
+    railResult = synthesizeRailSources(finalParts, finalNets, tranHints.railFlags, tranHints.railOptions);
+    finalParts = railResult.parts;
+    finalNets = railResult.nets;
+  }
+  if (tranHints.bypass) {
+    const bypassed = applyPartBypassToNetlist(finalParts, finalNets, tranHints.bypass, tranHints.bypassOptions);
+    finalParts = bypassed.parts;
+    finalNets = bypassed.nets;
+  }
   const userNodes = parsed.nodes.filter((n) => n !== '0' && !n.startsWith('__sense_'));
 
-  return { parts, nets, sourceMeta, userNodes };
+  return {
+    parts: finalParts,
+    nets: finalNets,
+    sourceMeta,
+    userNodes,
+    ...(railResult ? { railSources: railResult.sources, railConflicts: railResult.conflicts } : {}),
+  };
 }
 
 // ─── AC Frequency Grid Generator ────────────────────────────────────────────

@@ -26,6 +26,8 @@
 
 // ─── Typed Error Hierarchy ──────────────────────────────────────────────────
 
+import { namespaceLibrarySubckts } from './spice-physics-ext.js';
+
 /**
  * Base class for all structured SPICE errors.
  */
@@ -1192,7 +1194,7 @@ function extractLibSection(libText, section, path) {
 /**
  * Resolve `.include` and `.lib` directives asynchronously via `includeResolver`.
  */
-async function expandIncludesAsync(text, includeResolver, stack = [], from = '<root>', isRoot = true) {
+async function expandIncludesAsync(text, includeResolver, stack = [], from = '<root>', isRoot = true, namespaceLibraries = false) {
   const rawLines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
 
@@ -1224,7 +1226,7 @@ async function expandIncludesAsync(text, includeResolver, stack = [], from = '<r
       if (typeof content !== 'string') {
         throw new SpiceParseError(`includeResolver returned non-string for "${incPath}"`, { line: i + 1 });
       }
-      const expanded = await expandIncludesAsync(content, includeResolver, [...stack, key], incPath, false);
+      const expanded = await expandIncludesAsync(content, includeResolver, [...stack, key], incPath, false, namespaceLibraries);
       out.push(expanded);
       continue;
     }
@@ -1251,8 +1253,11 @@ async function expandIncludesAsync(text, includeResolver, stack = [], from = '<r
         if (typeof content !== 'string') {
           throw new SpiceParseError(`includeResolver returned non-string for .lib "${libPath}"`, { line: i + 1 });
         }
-        const sectionText = extractLibSection(content, section, libPath);
-        const expanded = await expandIncludesAsync(sectionText, includeResolver, [...stack, key], libPath, false);
+        let sectionText = extractLibSection(content, section, libPath);
+        if (namespaceLibraries) {
+          sectionText = namespaceLibrarySubckts(sectionText, `${libPath}_${section}`);
+        }
+        const expanded = await expandIncludesAsync(sectionText, includeResolver, [...stack, key], libPath, false, namespaceLibraries);
         out.push(expanded);
         continue;
       }
@@ -1266,7 +1271,7 @@ async function expandIncludesAsync(text, includeResolver, stack = [], from = '<r
 /**
  * Synchronous include expansion when `opts.includes` (Map/Record) or sync `opts.includeResolver` is given.
  */
-function expandIncludesSync(text, syncResolver, stack = [], from = '<root>', isRoot = true) {
+function expandIncludesSync(text, syncResolver, stack = [], from = '<root>', isRoot = true, namespaceLibraries = false) {
   const rawLines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
 
@@ -1298,7 +1303,7 @@ function expandIncludesSync(text, syncResolver, stack = [], from = '<root>', isR
       if (typeof content !== 'string') {
         throw new SpiceParseError(`Unresolved .include "${incPath}"`, { line: i + 1 });
       }
-      out.push(expandIncludesSync(content, syncResolver, [...stack, key], incPath, false));
+      out.push(expandIncludesSync(content, syncResolver, [...stack, key], incPath, false, namespaceLibraries));
       continue;
     }
     if (/^\.lib\b/i.test(trimmed)) {
@@ -1321,8 +1326,11 @@ function expandIncludesSync(text, syncResolver, stack = [], from = '<root>', isR
         if (typeof content !== 'string') {
           throw new SpiceParseError(`Unresolved .lib "${libPath}"`, { line: i + 1 });
         }
-        const sectionText = extractLibSection(content, section, libPath);
-        out.push(expandIncludesSync(sectionText, syncResolver, [...stack, key], libPath, false));
+        let sectionText = extractLibSection(content, section, libPath);
+        if (namespaceLibraries) {
+          sectionText = namespaceLibrarySubckts(sectionText, `${libPath}_${section}`);
+        }
+        out.push(expandIncludesSync(sectionText, syncResolver, [...stack, key], libPath, false, namespaceLibraries));
         continue;
       }
     }
@@ -1878,7 +1886,7 @@ export function parseSpiceNetlist(text, opts = {}) {
     const map = opts.includes instanceof Map ? opts.includes : new Map(Object.entries(opts.includes));
     syncResolver = (p) => map.get(p);
   }
-  const expanded = expandIncludesSync(text, syncResolver);
+  const expanded = expandIncludesSync(text, syncResolver, [], '<root>', true, Boolean(opts.namespaceLibraries));
   const { title, lines } = preprocessLines(expanded, opts);
   const topBlock = parseBlock(lines, 0, false);
   return finalizeParsedNetlist(title, topBlock, opts);
@@ -1895,7 +1903,7 @@ export function parseSpiceNetlist(text, opts = {}) {
  * @param {boolean} [opts.allowUnknownSubckt=false]
  */
 export async function parseSpiceNetlistAsync(text, opts = {}) {
-  const expanded = await expandIncludesAsync(text, opts.includeResolver ?? null);
+  const expanded = await expandIncludesAsync(text, opts.includeResolver ?? null, [], '<root>', true, Boolean(opts.namespaceLibraries));
   const { title, lines } = preprocessLines(expanded, opts);
   const topBlock = parseBlock(lines, 0, false);
   return finalizeParsedNetlist(title, topBlock, opts);
