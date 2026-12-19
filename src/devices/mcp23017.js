@@ -53,12 +53,13 @@ export const MCP23017_REG = Object.freeze({
   OLATB:    0x15,
 });
 
-const REG_COUNT = 0x16;
+export const MCP23017_REG_COUNT = 0x16;
+const REG_COUNT = MCP23017_REG_COUNT;
 
-const GPA_PINS = ['gpa0', 'gpa1', 'gpa2', 'gpa3', 'gpa4', 'gpa5', 'gpa6', 'gpa7'];
-const GPB_PINS = ['gpb0', 'gpb1', 'gpb2', 'gpb3', 'gpb4', 'gpb5', 'gpb6', 'gpb7'];
+export const GPA_PINS = ['gpa0', 'gpa1', 'gpa2', 'gpa3', 'gpa4', 'gpa5', 'gpa6', 'gpa7'];
+export const GPB_PINS = ['gpb0', 'gpb1', 'gpb2', 'gpb3', 'gpb4', 'gpb5', 'gpb6', 'gpb7'];
 
-function resetRegisters(state) {
+export function resetRegisters(state) {
   state.regs.fill(0);
   state.regs[MCP23017_REG.IODIRA] = 0xFF;
   state.regs[MCP23017_REG.IODIRB] = 0xFF;
@@ -74,7 +75,7 @@ function driveEquals(a, b) {
   return a && b && a.vTh === b.vTh && a.rTh === b.rTh;
 }
 
-function syncPortDrives(state, portPins, iodir, gppu, olat, vcc) {
+export function syncPortDrives(state, portPins, iodir, gppu, olat, vcc) {
   let changed = false;
   for (let i = 0; i < 8; i++) {
     const isInput = ((iodir >> i) & 1) === 1;
@@ -95,7 +96,7 @@ function syncPortDrives(state, portPins, iodir, gppu, olat, vcc) {
   return changed;
 }
 
-function computeIntDrive(active, iocon, vcc) {
+export function computeIntDrive(active, iocon, vcc) {
   const odr = (iocon & 0x04) !== 0;
   const intpol = (iocon & 0x02) !== 0;
   if (odr) {
@@ -107,7 +108,7 @@ function computeIntDrive(active, iocon, vcc) {
   return { vTh: high ? vcc : 0, rTh: R_OUT };
 }
 
-function syncIntDrives(state, vcc) {
+export function syncIntDrives(state, vcc) {
   const iocon = state.regs[MCP23017_REG.IOCONA];
   const mirror = (iocon & 0x40) !== 0;
   const activeA = state.regs[MCP23017_REG.INTFA] !== 0;
@@ -129,7 +130,7 @@ function syncIntDrives(state, vcc) {
   return changed;
 }
 
-function syncAllDrives(state) {
+export function syncAllDrives(state) {
   const vcc = state._vcc;
   const cA = syncPortDrives(
     state,
@@ -151,7 +152,7 @@ function syncAllDrives(state) {
   return cA || cB || cInt;
 }
 
-function sensePort(read, portPins, iodir, olat, threshold) {
+export function sensePort(read, portPins, iodir, olat, threshold) {
   let raw = 0;
   for (let i = 0; i < 8; i++) {
     const isInput = ((iodir >> i) & 1) === 1;
@@ -161,12 +162,12 @@ function sensePort(read, portPins, iodir, olat, threshold) {
   return raw;
 }
 
-function applyPolarity(raw, ipol, iodir) {
+export function applyPolarity(raw, ipol, iodir) {
   // IPOL inverts the logic state of input pins only.
   return (raw ^ (ipol & iodir)) & 0xFF;
 }
 
-function evaluatePortInterrupt(state, isPortB, rawNow) {
+export function evaluatePortInterrupt(state, isPortB, rawNow) {
   const iodir = state.regs[isPortB ? MCP23017_REG.IODIRB : MCP23017_REG.IODIRA];
   const ipol = state.regs[isPortB ? MCP23017_REG.IPOLB : MCP23017_REG.IPOLA];
   const gpinten = state.regs[isPortB ? MCP23017_REG.GPINTENB : MCP23017_REG.GPINTENA];
@@ -214,7 +215,7 @@ function evaluatePortInterrupt(state, isPortB, rawNow) {
   }
 }
 
-function writeRegister(state, reg, val) {
+export function writeRegister(state, reg, val) {
   const b = val & 0xFF;
   switch (reg) {
     case MCP23017_REG.INTFA:
@@ -247,7 +248,7 @@ function writeRegister(state, reg, val) {
   syncAllDrives(state);
 }
 
-function readRegister(state, reg) {
+export function readRegister(state, reg) {
   if (reg >= REG_COUNT) return 0x00;
   const val = state.regs[reg];
   // Reading GPIO or INTCAP clears the corresponding port's interrupt flags.
@@ -261,7 +262,7 @@ function readRegister(state, reg) {
   return val;
 }
 
-function advancePointer(state) {
+export function advancePointer(state) {
   // SEQOP (IOCON bit 5): 0 = sequential auto-increment, 1 = disabled (byte mode)
   if ((state.regs[MCP23017_REG.IOCONA] & 0x20) === 0) {
     state.ptr = (state.ptr + 1) % REG_COUNT;
