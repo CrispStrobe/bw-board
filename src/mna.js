@@ -1001,10 +1001,24 @@ function bjtTransientCharge(part, vbe, vbc, em, transient) {
   const charge = ebersMollCharges(vbe, vbc, em);
   const slope = ebersMollChargeCompanion(vbe, vbc, em);
   const trap = transient.method === 'trap';
-  const rate = (trap ? 2 : 1) / Math.max(transient.dtSec, 1e-15);
-  const ibe = rate * (charge.qbe - previous.qbe) - (trap ? transient.capCurrents?.get(be) ?? 0 : 0);
-  const ibc = rate * (charge.qbc - previous.qbc) - (trap ? transient.capCurrents?.get(bc) ?? 0 : 0);
-  const gpi = rate * slope.cbe, gmu = rate * (slope.cbc + slope.cbeVbc), gcR = -rate * slope.cbc;
+  let ibe, ibc, gpi, gmu, gcR;
+  if (transient.method === 'gear2' && gear2HasHistory(transient, be) && gear2HasHistory(transient, bc)) {
+    const { a0, a1, a2 } = bdf2Coefficients(transient.dtSec, transient.dtPrevSec);
+    const prev2 = ebersMollCharges(transient.capVoltagesPrev.get(be) ?? 0,
+      transient.capVoltagesPrev.get(bc) ?? 0, em);
+    ibe = a0 * charge.qbe + a1 * previous.qbe + a2 * prev2.qbe;
+    ibc = a0 * charge.qbc + a1 * previous.qbc + a2 * prev2.qbc;
+    gpi = a0 * slope.cbe;
+    gmu = a0 * (slope.cbc + slope.cbeVbc);
+    gcR = -a0 * slope.cbc;
+  } else {
+    const rate = (trap ? 2 : 1) / Math.max(transient.dtSec, 1e-15);
+    ibe = rate * (charge.qbe - previous.qbe) - (trap ? transient.capCurrents?.get(be) ?? 0 : 0);
+    ibc = rate * (charge.qbc - previous.qbc) - (trap ? transient.capCurrents?.get(bc) ?? 0 : 0);
+    gpi = rate * slope.cbe;
+    gmu = rate * (slope.cbc + slope.cbeVbc);
+    gcR = -rate * slope.cbc;
+  }
   return {ibe, ibc, gpi, gmu, gcF: 0, gcR,
     ieqB: ibe + ibc - gpi * vbe - gmu * vbc,
     ieqC: -ibc - gcR * vbc};
@@ -1764,9 +1778,86 @@ export function normalizeIntegrationMethod(method) {
   if (typeof method === 'string') {
     const m = method.trim().toLowerCase();
     if (m === 'trap' || m === 'trapezoidal') return 'trap';
+    if (m === 'gear' || m === 'gear2' || m === 'gear-2' || m === 'bdf2') return 'gear2';
     if (m === 'euler' || m === 'be' || m === 'backward-euler' || m === 'backward_euler') return 'be';
   }
   return 'be';
+}
+
+/** Variable-step BDF2 coefficients for derivative at t_{n+1}. */
+function bdf2Coefficients(dtSec, dtPrevSec) {
+  const h = Math.max(Number(dtSec) || 0, 1e-15);
+  const hp = Number.isFinite(dtPrevSec) && dtPrevSec > 0 ? dtPrevSec : h;
+  const denom = h * (h + hp);
+  return {
+    h, hp,
+    a0: (2 * h + hp) / denom,
+    a1: -(h + hp) / (h * hp),
+    a2: h / (hp * (h + hp)),
+  };
+}
+
+function gear2HasHistory(transient, key) {
+  return transient?.method === 'gear2' && Number.isFinite(transient.dtPrevSec)
+    && transient.dtPrevSec > 0 && transient.capVoltagesPrev instanceof Map
+    && transient.capVoltagesPrev.has(key);
+}
+
+function gear2HasInductorHistory(transient, key) {
+  return transient?.method === 'gear2' && Number.isFinite(transient.dtPrevSec)
+    && transient.dtPrevSec > 0 && transient.inductorCurrentsPrev instanceof Map
+    && transient.inductorCurrentsPrev.has(key);
+}
+
+/**
+ * Capacitor companion as Norton `{ g, iHist }` with
+ * `i(a -> b) = g*v - iHist`.  Supports BE, trapezoidal and Gear-2/BDF2.
+ */
+function capacitorCompanion(transient, key, farads, forceBe = false) {
+  const C = farads;
+  const h = Math.max(transient.dtSec, 1e-15);
+  const method = forceBe ? 'be' : transient.method;
+  if (method === 'gear2' && gear2HasHistory(transient, key)) {
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const vPrev = transient.capVoltages?.get(key) ?? 0;
+    const vPrev2 = transient.capVoltagesPrev.get(key);
+    const g = C * a0;
+    return { g, iHist: -C * (a1 * vPrev + a2 * vPrev2) };
+  }
+  if (method === 'trap') {
+    const g = 2 * C / h;
+    const vPrev = transient.capVoltages?.get(key) ?? 0;
+    const iPrev = transient.capCurrents?.get(key) ?? 0;
+    return { g, iHist: g * vPrev + iPrev };
+  }
+  const g = C / h;
+  const vPrev = transient.capVoltages?.get(key) ?? 0;
+  return { g, iHist: g * vPrev };
+}
+
+/** Inductor companion `{ g, iNorton }` with `i(a -> b) = g*v + iNorton`. */
+function inductorCompanion(transient, key, henrys) {
+  const L = Math.max(henrys, 1e-12);
+  const h = Math.max(transient.dtSec, 1e-15);
+  if (transient.method === 'gear2' && gear2HasInductorHistory(transient, key)) {
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+    const iPrev2 = transient.inductorCurrentsPrev.get(key);
+    return {
+      g: 1 / (a0 * L),
+      iNorton: -(a1 * iPrev + a2 * iPrev2) / a0,
+      order: 2,
+    };
+  }
+  if (transient.method === 'trap') {
+    const g = h / (2 * L);
+    const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+    const vPrev = transient.inductorVoltages?.get(key) ?? 0;
+    return { g, iNorton: iPrev + g * vPrev, order: 2 };
+  }
+  const g = h / L;
+  const iPrev = transient.inductorCurrents?.get(key) ?? 0;
+  return { g, iNorton: iPrev, order: 1 };
 }
 
 /**
@@ -1953,6 +2044,11 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
         ),
         capVoltages: rawTransient.capVoltages ?? new Map(),
         inductorCurrents: rawTransient.inductorCurrents ?? new Map(),
+        capVoltagesPrev: rawTransient.capVoltagesPrev instanceof Map
+          ? rawTransient.capVoltagesPrev : null,
+        inductorCurrentsPrev: rawTransient.inductorCurrentsPrev instanceof Map
+          ? rawTransient.inductorCurrentsPrev : null,
+        dtPrevSec: Number.isFinite(rawTransient.dtPrevSec) ? rawTransient.dtPrevSec : null,
       }
     : null;
   const reuseTopology = opts.reuseBoardTopology === true && !powerOff && !testNodeA && !testNodeB;
@@ -2878,12 +2974,21 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             //   trap: i(t+h) = i(t) + (h/2L)·(v(t+h) + v(t))
             //         → G = h/2L, Norton I = i(t) + G·v(t)
             const L = /** @type {number} */ (part.params.henrys ?? part.params.henries ?? 0.001);
-            const h = Math.max(transient.dtSec, 1e-15);
-            const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
-            const trap = transient.method === 'trap';
-            const g = trap ? h / (2 * Math.max(L, 1e-12)) : h / Math.max(L, 1e-12);
-            const vPrev = trap ? (transient.inductorVoltages?.get(part.id) ?? 0) : 0;
-            const iNorton = iPrev + (trap ? g * vPrev : 0);
+            let g, iNorton;
+            if (transient.method === 'gear2' && gear2HasInductorHistory(transient, part.id)) {
+              const companion = inductorCompanion(transient, part.id, L);
+              g = companion.g; iNorton = companion.iNorton;
+            } else if (transient.method === 'gear2') {
+              g = Math.max(transient.dtSec, 1e-15) / Math.max(L, 1e-12);
+              iNorton = transient.inductorCurrents.get(part.id) ?? 0;
+            } else {
+              const h = Math.max(transient.dtSec, 1e-15);
+              const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+              const trap = transient.method === 'trap';
+              g = trap ? h / (2 * Math.max(L, 1e-12)) : h / Math.max(L, 1e-12);
+              const vPrev = trap ? (transient.inductorVoltages?.get(part.id) ?? 0) : 0;
+              iNorton = iPrev + (trap ? g * vPrev : 0);
+            }
             const netA = findNet(nets, part.id, 'a');
             const netB = findNet(nets, part.id, 'b');
             stampTwoTerminal(A, netA, netB, g, nodeIndex);
@@ -2891,6 +2996,16 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             const idxB = netB ? nodeIndex.get(netB) : undefined;
             if (idxA !== undefined) b[idxA] -= iNorton; // i flows a→b
             if (idxB !== undefined) b[idxB] += iNorton;
+          } else if (opts.holdInductorCurrents instanceof Map) {
+            // State-preserving live edit: enforce the stored winding current
+            // as an ideal current source at this instant.
+            const iHold = opts.holdInductorCurrents.get(part.id) ?? 0;
+            const netA = findNet(nets, part.id, 'a');
+            const netB = findNet(nets, part.id, 'b');
+            const idxA = netA ? nodeIndex.get(netA) : undefined;
+            const idxB = netB ? nodeIndex.get(netB) : undefined;
+            if (idxA !== undefined) b[idxA] -= iHold;
+            if (idxB !== undefined) b[idxB] += iHold;
           } else {
             // DC steady-state: an inductor is a short (1 mΩ wire).
             stampTwoTerminal(A,
@@ -2915,14 +3030,28 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           if (transient) {
             const { g11, g12, g22 } = transformerGamma(part);
             const h = Math.max(transient.dtSec, 1e-15);
-            const trap = transient.method === 'trap';
-            const sc = trap ? h / 2 : h;
-            const iP = transient.inductorCurrents.get(part.id + ':p') ?? 0;
-            const iS = transient.inductorCurrents.get(part.id + ':s') ?? 0;
-            const vpP = trap ? (transient.inductorVoltages?.get(part.id + ':p') ?? 0) : 0;
-            const vpS = trap ? (transient.inductorVoltages?.get(part.id + ':s') ?? 0) : 0;
-            const inP = iP + (trap ? sc * (g11 * vpP + g12 * vpS) : 0);
-            const inS = iS + (trap ? sc * (g12 * vpP + g22 * vpS) : 0);
+            const keyP = part.id + ':p', keyS = part.id + ':s';
+            let sc, inP, inS;
+            if (transient.method === 'gear2' && gear2HasInductorHistory(transient, keyP)
+                && gear2HasInductorHistory(transient, keyS)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              sc = 1 / a0;
+              const iP = transient.inductorCurrents.get(keyP) ?? 0;
+              const iS = transient.inductorCurrents.get(keyS) ?? 0;
+              const iP2 = transient.inductorCurrentsPrev.get(keyP);
+              const iS2 = transient.inductorCurrentsPrev.get(keyS);
+              inP = -(a1 * iP + a2 * iP2) / a0;
+              inS = -(a1 * iS + a2 * iS2) / a0;
+            } else {
+              const trap = transient.method === 'trap';
+              sc = trap ? h / 2 : h;
+              const iP = transient.inductorCurrents.get(keyP) ?? 0;
+              const iS = transient.inductorCurrents.get(keyS) ?? 0;
+              const vpP = trap ? (transient.inductorVoltages?.get(keyP) ?? 0) : 0;
+              const vpS = trap ? (transient.inductorVoltages?.get(keyS) ?? 0) : 0;
+              inP = iP + (trap ? sc * (g11 * vpP + g12 * vpS) : 0);
+              inS = iS + (trap ? sc * (g12 * vpP + g22 * vpS) : 0);
+            }
             stampPortCoupling(A, netP1, netP2, netP1, netP2, sc * g11, nodeIndex);
             stampPortCoupling(A, netP1, netP2, netS1, netS2, sc * g12, nodeIndex);
             stampPortCoupling(A, netS1, netS2, netP1, netP2, sc * g12, nodeIndex);
@@ -2969,12 +3098,23 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
             const damp = part.params.dampedBy;
             const damped = damp
               && opts.deviceStates?.get(damp.part)?.poleClamped?.[damp.channel] === true;
-            const trap = transient.method === 'trap' && !damped;
-            const vPrev = transient.capVoltages.get(part.id) ?? 0;
-            const iPrev = trap ? (transient.capCurrents?.get(part.id) ?? 0) : 0;
-            const resistance = h / ((trap ? 2 : 1) * C);
-            stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
-              resistance, vPrev + resistance * iPrev);
+            if (transient.method === 'gear2' && !damped
+                && gear2HasHistory(transient, part.id)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              const vPrev = transient.capVoltages.get(part.id) ?? 0;
+              const vPrev2 = transient.capVoltagesPrev.get(part.id);
+              const resistance = 1 / (C * a0);
+              const vHistory = -(a1 * vPrev + a2 * vPrev2) / a0;
+              stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
+                resistance, vHistory);
+            } else {
+              const trap = transient.method === 'trap' && !damped;
+              const vPrev = transient.capVoltages.get(part.id) ?? 0;
+              const iPrev = trap ? (transient.capCurrents?.get(part.id) ?? 0) : 0;
+              const resistance = h / ((trap ? 2 : 1) * C);
+              stampCapTransientSource(A, b, part, nets, nodeIndex, vsIndex,
+                resistance, vPrev + resistance * iPrev);
+            }
           } else if (capVoltagesIn && vsIndex.has(part.id)) {
             // Instantaneous solve: hold the stored voltage as a source row.
             // (Only the first cap of each net pair carries the row — see
@@ -3876,7 +4016,18 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     };
   };
   const restoreStart = transient ? null : snapshotNewton();
+  // Ordered rescue ladder metadata (SPICE-RESCUE-BUDGET). An untouched
+  // direct Newton solve is the voltage-limiting rung; each fallback appends
+  // its canonical stage name so callers can see exactly what rescued it.
+  const rescueOrder = ['voltage-limiting', 'gmin-stepping', 'source-stepping',
+    'pseudo-transient', 'gear-2', 'step-reduction'];
+  const rescueAttempted = ['voltage-limiting'];
+  let rescueRung = null;
+  let rescueFallbackUsed = false;
+  let rescueDetail = null;
+  if (transient?.method === 'gear2') rescueAttempted.push('gear-2');
   converged = runNewton(GMIN, 1, transient !== null && !blanketShunt);
+  if (converged) rescueRung = 'voltage-limiting';
   // A transient step whose selective shunt leaves an ISLAND with no path to
   // the reference (resistors hanging between two high-Z MCU input pins,
   // say) is singular: every row has a diagonal, so none kept its GMIN. That
@@ -3888,6 +4039,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   if (!converged && transient !== null && !blanketShunt) {
     converged = runNewton(GMIN, 1, false);
     blanketShunt = converged;
+    if (converged) { rescueRung = 'voltage-limiting'; rescueDetail = 'blanket-shunt'; }
   }
 
   // E1.4 fallback ladder: GMIN stepping. A heavily inflated gmin makes any
@@ -3898,11 +4050,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // (Source stepping is the spec's rung (b) and is NOT implemented yet —
   // stated in spec-updates/shockley-junction-limiting.md.)
   if (!converged && !transient) {
+    rescueAttempted.push('gmin-stepping');
+    rescueFallbackUsed = true;
     let laddered = true;
     for (let k = 9; k >= 0; k--) {
       if (!runNewton(GMIN * DMath.pow(10, k))) { laddered = false; break; }
     }
     converged = laddered;
+    if (converged) { rescueRung = 'gmin-stepping'; rescueDetail = 'gmin-ladder'; }
   }
 
   // Rung (b): source stepping. Every source ramps together from a tenth of
@@ -3912,11 +4067,14 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // its trouble is the region FSMs flip-flopping at full drive, not a
   // floating node).
   if (!converged && !transient) {
+    rescueAttempted.push('source-stepping');
+    rescueFallbackUsed = true;
     let laddered = true;
     for (const s of [0.1, 0.2, 0.4, 0.6, 0.8, 1.0]) {
       if (!runNewton(GMIN, s)) { laddered = false; break; }
     }
     converged = laddered;
+    if (converged) { rescueRung = 'source-stepping'; rescueDetail = 'source-ramp'; }
   }
 
   // Rung (c): PSEUDO-TRANSIENT CONTINUATION, from where the circuit WAS.
@@ -3946,6 +4104,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // Only reached when everything above failed, so every circuit that
   // converged before converges to exactly what it did.
   if (!converged && !transient) {
+    rescueAttempted.push('pseudo-transient');
+    rescueFallbackUsed = true;
     restoreStart();
     const guess = opts.warmStart?.nodeVoltages instanceof Map ? opts.warmStart.nodeVoltages
       : opts.nonlinearGuess instanceof Map ? opts.nonlinearGuess : null;
@@ -3976,6 +4136,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     }
     if (done) converged = runNewton(GMIN);
     if (!converged) accepted();
+    else { rescueRung = 'pseudo-transient'; rescueDetail = 'pseudo-transient-continuation'; }
   }
 
   // Rung (c) for ONE TRANSIENT STEP, on request only (`opts.transientRescue`:
@@ -3993,6 +4154,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   // Only failing minimum-size steps reach this, so no converging solve
   // changes.
   if (!converged && transient && opts.transientRescue === true) {
+    rescueAttempted.push('pseudo-transient');
+    rescueFallbackUsed = true;
     const guess = opts.warmStart?.nodeVoltages instanceof Map ? opts.warmStart.nodeVoltages
       : opts.nonlinearGuess instanceof Map ? opts.nonlinearGuess : null;
     let anchor = new Float64Array(dim);
@@ -4017,6 +4180,7 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       }
     }
     if (done) converged = runNewton(GMIN);
+    if (converged) { rescueRung = 'pseudo-transient'; rescueDetail = 'transient-pseudo-time'; }
   }
 
   // THE REFINEMENT. Everything above ran with the blanket node shunt, because
@@ -4681,10 +4845,16 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       let iGIn = 0;
       let iSIn = -iDIn;
       if (transient) {
-        const h = Math.max(transient.dtSec, 1e-15);
-        const trap = transient.method === 'trap';
         const capI = (key, C, vNow) => {
           if (!(C > 0)) return 0;
+          if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+            const { a0, a1, a2 } = bdf2Coefficients(transient.dtSec, transient.dtPrevSec);
+            const vPrev = transient.capVoltages?.get(key) ?? 0;
+            const vPrev2 = transient.capVoltagesPrev.get(key);
+            return C * (a0 * vNow + a1 * vPrev + a2 * vPrev2);
+          }
+          const h = Math.max(transient.dtSec, 1e-15);
+          const trap = transient.method === 'trap';
           const g = (trap ? 2 : 1) * C / h;
           const vPrev = transient.capVoltages?.get(key) ?? 0;
           const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
@@ -4737,14 +4907,27 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       let i;
       if (transient) {
         const L = /** @type {number} */ (part.params.henrys ?? part.params.henries ?? 0.001);
-        const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
-        const h = Math.max(transient.dtSec, 1e-15);
-        if (transient.method === 'trap') {
-          const vPrev = transient.inductorVoltages?.get(part.id) ?? 0;
-          i = iPrev + (h / (2 * Math.max(L, 1e-12))) * ((vA - vB) + vPrev);
-        } else {
+        if (transient.method === 'gear2' && gear2HasInductorHistory(transient, part.id)) {
+          const companion = inductorCompanion(transient, part.id, L);
+          i = companion.g * (vA - vB) + companion.iNorton;
+        } else if (transient.method === 'gear2') {
+          const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+          const h = Math.max(transient.dtSec, 1e-15);
           i = iPrev + (h / Math.max(L, 1e-12)) * (vA - vB);
+        } else {
+          const iPrev = transient.inductorCurrents.get(part.id) ?? 0;
+          const h = Math.max(transient.dtSec, 1e-15);
+          if (transient.method === 'trap') {
+            const vPrev = transient.inductorVoltages?.get(part.id) ?? 0;
+            i = iPrev + (h / (2 * Math.max(L, 1e-12))) * ((vA - vB) + vPrev);
+          } else {
+            i = iPrev + (h / Math.max(L, 1e-12)) * (vA - vB);
+          }
         }
+      } else if (opts.holdInductorCurrents instanceof Map) {
+        // State-preserving live edit: hold the winding current as a current
+        // source at this instant instead of collapsing the coil to a wire.
+        i = opts.holdInductorCurrents.get(part.id) ?? 0;
       } else {
         // DC: inductor is a wire, current = V_drop / R_wire
         i = (vA - vB) / 0.001;
@@ -4788,14 +4971,35 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       if (transient) {
         const { g11, g12, g22 } = transformerGamma(part);
         const h = Math.max(transient.dtSec, 1e-15);
-        const trap = transient.method === 'trap';
-        const sc = trap ? h / 2 : h;
-        const iPp = transient.inductorCurrents.get(part.id + ':p') ?? 0;
-        const iSp = transient.inductorCurrents.get(part.id + ':s') ?? 0;
-        const vpP = trap ? (transient.inductorVoltages?.get(part.id + ':p') ?? 0) : 0;
-        const vpS = trap ? (transient.inductorVoltages?.get(part.id + ':s') ?? 0) : 0;
-        iP = iPp + sc * (g11 * (vP + vpP) + g12 * (vS + vpS));
-        iS = iSp + sc * (g12 * (vP + vpP) + g22 * (vS + vpS));
+        const keyP = part.id + ':p', keyS = part.id + ':s';
+        if (transient.method === 'gear2' && gear2HasInductorHistory(transient, keyP)
+            && gear2HasInductorHistory(transient, keyS)) {
+          const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+          const sc = 1 / a0;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          const iP2 = transient.inductorCurrentsPrev.get(keyP);
+          const iS2 = transient.inductorCurrentsPrev.get(keyS);
+          const hP = -(a1 * iPp + a2 * iP2) / a0;
+          const hS = -(a1 * iSp + a2 * iS2) / a0;
+          iP = hP + sc * (g11 * vP + g12 * vS);
+          iS = hS + sc * (g12 * vP + g22 * vS);
+        } else if (transient.method === 'gear2') {
+          const sc = h;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          iP = iPp + sc * (g11 * vP + g12 * vS);
+          iS = iSp + sc * (g12 * vP + g22 * vS);
+        } else {
+          const trap = transient.method === 'trap';
+          const sc = trap ? h / 2 : h;
+          const iPp = transient.inductorCurrents.get(keyP) ?? 0;
+          const iSp = transient.inductorCurrents.get(keyS) ?? 0;
+          const vpP = trap ? (transient.inductorVoltages?.get(keyP) ?? 0) : 0;
+          const vpS = trap ? (transient.inductorVoltages?.get(keyS) ?? 0) : 0;
+          iP = iPp + sc * (g11 * (vP + vpP) + g12 * (vS + vpS));
+          iS = iSp + sc * (g12 * (vP + vpP) + g22 * (vS + vpS));
+        }
       } else {
         iP = vP / 0.001;
         iS = vS / 0.001;
@@ -4999,6 +5203,17 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
       Object.freeze({region: bjtVbc.has(id) ? 'ebers-moll' : region,
         saturationVoltage: bjtVbc.has(id) ? null
           : parts.find(part => part.id === id)?.params?.vceSat ?? bjtVceSat.get(id) ?? .2})])) : undefined;
+  const rescue = {
+    order: rescueOrder,
+    attempted: rescueAttempted,
+    rung: converged ? rescueRung : null,
+    stage: converged ? rescueRung : null,
+    succeeded: converged,
+    fallbackUsed: rescueFallbackUsed,
+    method: transient?.method ?? 'dc',
+    ...(rescueDetail ? { detail: rescueDetail } : {}),
+  };
+
   if (transient) {
     const capVoltagesNext = new Map();
     const capCurrentsNext = new Map();
@@ -5035,14 +5250,21 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
           const vD = vdmosDrainIndex.has(part.id) ? solution[vdmosDrainIndex.get(part.id)] : (netD ? (nodeVoltages.get(netD) ?? 0) : 0);
           const vS = vdmosSourceIndex.has(part.id) ? solution[vdmosSourceIndex.get(part.id)] : (netS ? (nodeVoltages.get(netS) ?? 0) : 0);
           const h = Math.max(transient.dtSec, 1e-15);
-          const trap = transient.method === 'trap';
           const recordCap = (key, C, vNow) => {
             if (!(C > 0)) return;
-            const g = (trap ? 2 : 1) * C / h;
-            const vPrev = transient.capVoltages?.get(key) ?? 0;
-            const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
             capVoltagesNext.set(key, vNow);
-            capCurrentsNext.set(key, g * (vNow - vPrev) - (trap ? iPrev : 0));
+            if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+              const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+              const vPrev = transient.capVoltages?.get(key) ?? 0;
+              const vPrev2 = transient.capVoltagesPrev.get(key);
+              capCurrentsNext.set(key, C * (a0 * vNow + a1 * vPrev + a2 * vPrev2));
+            } else {
+              const trap = transient.method === 'trap';
+              const g = (trap ? 2 : 1) * C / h;
+              const vPrev = transient.capVoltages?.get(key) ?? 0;
+              const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+              capCurrentsNext.set(key, g * (vNow - vPrev) - (trap ? iPrev : 0));
+            }
           };
           recordCap(`${part.id}:cgs`, vp.cgs, vG - vS);
           recordCap(`${part.id}:cgd`, vdmosCgd(vG - vD, vp), vG - vD);
@@ -5084,7 +5306,8 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
     dropOpenEnds(nodeVoltages);
     const result = { nodeVoltages, branchCurrents, indeterminateBranchCurrents, railCurrents,
       capVoltagesNext, capCurrentsNext, inductorCurrentsNext, inductorVoltagesNext,
-      converged, opampRegions, deviceStamps, blanketShunt,
+      converged, opampRegions, deviceStamps, blanketShunt, rescue,
+      rescueRung: rescue.rung, rescueLadder: rescue,
       newtonState: converged ? captureNewtonState() : undefined };
     if (bjtRegionDiagnostics) result.bjtRegionDiagnostics = bjtRegionDiagnostics;
     result.warmState = { bjtRegions, bjtVceSat, mosRegions };
@@ -5096,6 +5319,9 @@ export function solveMNA(parts, nets, pinSources, controls, vcc, opts = {}) {
   const result = { nodeVoltages, branchCurrents, indeterminateBranchCurrents, railCurrents };
   if (opts.capVoltages && chargedBjtIds.length) result.deferredBjtChargeIds = chargedBjtIds;
   result.converged = converged;
+  result.rescue = rescue;
+  result.rescueRung = rescue.rung;
+  result.rescueLadder = rescue;
   result.opampRegions = opampRegions;
   result.deviceStamps = deviceStamps;
   if (bjtRegionDiagnostics) result.bjtRegionDiagnostics = bjtRegionDiagnostics;
@@ -5868,6 +6094,14 @@ export function parasiticCaps(part) {
 /** Companion {g, iHist} of a parasitic: i(v) = g*v - iHist; null with no history. */
 function parasiticCompanion(cap, transient) {
   if (!transient) return null;
+  if (transient.method === 'gear2' && gear2HasHistory(transient, cap.key)) {
+    const h = Math.max(transient.dtSec, 1e-15);
+    const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+    const vPrev = transient.capVoltages?.get(cap.key) ?? 0;
+    const vPrev2 = transient.capVoltagesPrev.get(cap.key);
+    const g = cap.farads * a0;
+    return { g, iHist: -cap.farads * (a1 * vPrev + a2 * vPrev2) };
+  }
   const h = Math.max(transient.dtSec, 1e-15);
   const trap = transient.method === 'trap';
   const g = (trap ? 2 : 1) * cap.farads / h;
@@ -7826,10 +8060,19 @@ function stampVDMOS(A, b, part, nets, nodeIndex, diodeVoltages, mosVds,
     const trap = transient.method === 'trap';
     const stampCapIdx = (ia, ib, key, C) => {
       if (!(C > 0)) return;
-      const g = (trap ? 2 : 1) * C / h;
-      const vPrev = transient.capVoltages?.get(key) ?? 0;
-      const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
-      const iHist = g * vPrev + iPrev;
+      let g, iHist;
+      if (transient.method === 'gear2' && gear2HasHistory(transient, key)) {
+        const { a0, a1, a2 } = bdf2Coefficients(h, transient.dtPrevSec);
+        const vPrev = transient.capVoltages?.get(key) ?? 0;
+        const vPrev2 = transient.capVoltagesPrev.get(key);
+        g = C * a0;
+        iHist = -C * (a1 * vPrev + a2 * vPrev2);
+      } else {
+        g = (trap ? 2 : 1) * C / h;
+        const vPrev = transient.capVoltages?.get(key) ?? 0;
+        const iPrev = trap ? (transient.capCurrents?.get(key) ?? 0) : 0;
+        iHist = g * vPrev + iPrev;
+      }
       if (ia !== undefined) { A.add(ia, ia, g); b[ia] += iHist; }
       if (ib !== undefined) { A.add(ib, ib, g); b[ib] -= iHist; }
       if (ia !== undefined && ib !== undefined) {

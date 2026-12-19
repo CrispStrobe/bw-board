@@ -10,7 +10,7 @@
  * @module bw-board
  */
 
-export { BoardImpl } from './board.js';
+export { BoardImpl, estimateTransientTmax, RESCUE_RUNG_ORDER } from './board.js';
 export { createM68kMachine, M68K_BENCH } from './m68k-machine.js';
 export { Tms1600, TMS1600_RAM_SIZE, TMS1600_ROM_SIZE, TMS1600_RESET_ADDRESS } from './tms1600.js';
 export { extractCp1Machine } from './cp1-extract.js';
@@ -31,7 +31,10 @@ export { pinThevenin, R_STRONG, R_QUASI_PULLUP } from './pin-model.js';
 // invented. See pin-aliases.js; sb3-creator's bench-invariants gate is the
 // caller that made this an export rather than an internal.
 export { DUAL_FUNCTION_PINS, dualFunctionAlias, buildPinAliasTable } from './pin-aliases.js';
-export { solveMNA, JUNCTION_THERMAL_VOLTAGE, buildMosBatch, stampMosBatch } from './mna.js';
+export {
+  solveMNA, normalizeIntegrationMethod, JUNCTION_THERMAL_VOLTAGE,
+  buildMosBatch, stampMosBatch,
+} from './mna.js';
 export { BSIM3_DEFAULTS, isBsim3Part, bsim3Params, bsim3Eval } from './mos-bsim3.js';
 export { acSweep } from './ac.js';
 export { inferNetlist, checkWiring } from './infer-netlist.js';
@@ -118,7 +121,14 @@ export {
 export {
   validateSpiceNetlist, compileSpiceToBoard, generateAcFrequencies,
   evaluateMeasures, simulateSpiceStream, simulateSpice,
+  estimateAutoTmax, autoTmaxEstimate,
 } from './spice-sim.js';
+export {
+  createSeededRng, runMonteCarlo, monteCarlo, runWorstCase, worstCaseTolerance,
+  runTemperatureSupplyCorners, runCorners, runFmea, runSingleFaultFmea,
+  analyzeFmea, runDerating, derating, runSpiceMcFmea, runMcFmea,
+  DEFAULT_DERATING_RATINGS,
+} from './spice-mc-fmea.js';
 export {
   parseSExpr, importKicadSchematic, importAscSchematic, importEdaSchematic,
 } from './eda-importers.js';
