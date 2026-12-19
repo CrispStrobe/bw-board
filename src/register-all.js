@@ -80,6 +80,11 @@ import { registerCardiacDevice } from './devices/cardiac.js';
 import { registerKim1Device } from './devices/kim1.js';
 import { registerMcp23017 } from './devices/mcp23017.js';
 import { registerSht3x } from './devices/sht3x.js';
+import { registerMcp23s17 } from './devices/mcp23s17.js';
+import { registerPcd8544 } from './devices/pcd8544.js';
+import { registerAdxl345 } from './devices/adxl345.js';
+import { registerDs1621 } from './devices/ds1621.js';
+import { registerW5500 } from './devices/w5500.js';
 
 export function registerAllDevices() {
   registerCp1Device();
@@ -154,5 +159,10 @@ export function registerAllDevices() {
   registerI2CSensors();
   registerMcp23017();
   registerSht3x();
+  registerMcp23s17();
+  registerPcd8544();
+  registerAdxl345();
+  registerDs1621();
+  registerW5500();
 }
 
