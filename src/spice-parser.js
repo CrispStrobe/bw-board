@@ -13,7 +13,7 @@
  *   - Elements: `R`, `C`, `L`, `V` (`DC`, `AC`, `SIN`, `PULSE`, `EXP`, `PWL`), `I`,
  *     `D`, `Q` (NPN/PNP), `M` (NMOS/PMOS), `E` (VCVS), `G` (VCCS), `H` (CCVS),
  *     `F` (CCCS), and `X` (subcircuit instance)
- *   - Directives: `.op`, `.dc`, `.tran`, `.ac` (`dec`/`oct`/`lin`), `.model`,
+ *   - Directives: `.op`, `.dc`, `.tran`, `.ac` (`dec`/`oct`/`lin`), `.noise`, `.pz`, `.model`,
  *     `.subckt`/`.ends` (nested + parameterized `params:` expansion with scoped
  *     node renaming), `.param`, `.include`, `.lib`/`.endl` (section selection),
  *     `.measure` / `.meas`, `.options`, `.end`
@@ -1505,6 +1505,60 @@ function parseBlock(lines, startIdx = 0, isSubckt = false) {
         continue;
       }
 
+      if (cmd === '.noise') {
+        if (tokens.length < 7) {
+          throw new SpiceParseError('.noise requires output, source, sweep type (dec|oct|lin), npoints, fstart, fstop', { line });
+        }
+        const match = tokens[1].match(/^v\(([^(),]+)(?:,([^()]+))?\)$/i);
+        if (!match) {
+          throw new SpiceParseError(`Unsupported .noise output "${tokens[1]}" (expected V(node[,ref]))`, { line });
+        }
+        const sweepType = tokens[3].toLowerCase();
+        if (!['dec', 'oct', 'lin'].includes(sweepType)) {
+          throw new SpiceParseError(`Unsupported .noise sweep type "${tokens[3]}" (expected dec, oct, or lin)`, { line });
+        }
+        analyses.push({
+          type: 'noise',
+          outputRaw: match[1],
+          refRaw: match[2] ?? '0',
+          source: tokens[2],
+          sweepType,
+          pointsRaw: tokens[4],
+          fstartRaw: tokens[5],
+          fstopRaw: tokens[6],
+          ptsPerSummaryRaw: tokens[7] ?? null,
+          line,
+        });
+        i++;
+        continue;
+      }
+
+      if (cmd === '.pz') {
+        if (tokens.length < 7) {
+          throw new SpiceParseError('.pz requires in+, in-, out+, out-, vol|cur and pol|zer|pz', { line });
+        }
+        const outputMode = tokens[5].toLowerCase();
+        if (outputMode !== 'vol' && outputMode !== 'cur') {
+          throw new SpiceParseError(`Unsupported .pz output mode "${tokens[5]}" (expected vol or cur)`, { line });
+        }
+        const mode = tokens[6].toLowerCase();
+        if (!['pol', 'zer', 'pz'].includes(mode)) {
+          throw new SpiceParseError(`Unsupported .pz analysis type "${tokens[6]}" (expected pol, zer, or pz)`, { line });
+        }
+        analyses.push({
+          type: 'pz',
+          inputPosRaw: tokens[1],
+          inputNegRaw: tokens[2],
+          outputPosRaw: tokens[3],
+          outputNegRaw: tokens[4],
+          outputMode,
+          mode,
+          line,
+        });
+        i++;
+        continue;
+      }
+
       if (cmd === '.measure' || cmd === '.meas') {
         measures.push(parseMeasureDirective(tokens, line));
         i++;
@@ -1741,6 +1795,34 @@ function finalizeParsedNetlist(title, topBlock, opts = {}) {
         points: Math.round(evaluateSpiceExpr(a.pointsRaw, flat.params, a.line)),
         fstart: evaluateSpiceExpr(a.fstartRaw, flat.params, a.line),
         fstop: evaluateSpiceExpr(a.fstopRaw, flat.params, a.line),
+        line: a.line,
+      };
+    }
+    if (a.type === 'noise') {
+      return {
+        type: 'noise',
+        output: normalizeNodeName(a.outputRaw),
+        reference: normalizeNodeName(a.refRaw),
+        source: a.source,
+        sweepType: a.sweepType,
+        points: Math.round(evaluateSpiceExpr(a.pointsRaw, flat.params, a.line)),
+        fstart: evaluateSpiceExpr(a.fstartRaw, flat.params, a.line),
+        fstop: evaluateSpiceExpr(a.fstopRaw, flat.params, a.line),
+        ptsPerSummary: a.ptsPerSummaryRaw !== null
+          ? Math.round(evaluateSpiceExpr(a.ptsPerSummaryRaw, flat.params, a.line))
+          : null,
+        line: a.line,
+      };
+    }
+    if (a.type === 'pz') {
+      return {
+        type: 'pz',
+        inputPos: normalizeNodeName(a.inputPosRaw),
+        inputNeg: normalizeNodeName(a.inputNegRaw),
+        outputPos: normalizeNodeName(a.outputPosRaw),
+        outputNeg: normalizeNodeName(a.outputNegRaw),
+        outputMode: a.outputMode,
+        mode: a.mode,
         line: a.line,
       };
     }
@@ -2012,6 +2094,20 @@ export class SpiceCircuit {
 
   ac(sweepType, points, fstart, fstop) {
     this._lines.push(`.ac ${sweepType} ${points} ${fstart} ${fstop}`);
+    return this;
+  }
+
+  noise(output, source, sweepType, points, fstart, fstop, ptsPerSummary = null) {
+    const out = String(output).trim().toLowerCase().startsWith('v(')
+      ? output
+      : `V(${output})`;
+    const extra = ptsPerSummary === null ? '' : ` ${ptsPerSummary}`;
+    this._lines.push(`.noise ${out} ${source} ${sweepType} ${points} ${fstart} ${fstop}${extra}`);
+    return this;
+  }
+
+  pz(inputPos, inputNeg, outputPos, outputNeg, outputMode = 'vol', mode = 'pz') {
+    this._lines.push(`.pz ${inputPos} ${inputNeg} ${outputPos} ${outputNeg} ${outputMode} ${mode}`);
     return this;
   }
 

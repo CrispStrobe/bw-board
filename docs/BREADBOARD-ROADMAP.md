@@ -286,9 +286,15 @@ completion and must not be cited as one.
 - **LAB-26** — `createLab26HarmonicOscillatorBench`: three op-amps (two MNA
   integrators plus inverter) with R + C feedback; verified by
   `test/lab26-real-opamp-oscillator.test.mjs`.
+- **LAB-28** — `createLab28MotorSpeedBench`: `dc_motor_encoder` driven by an
+  `h_bridge` from MCU PWM/direction pins, with physical feedback switches and
+  quadrature decoding; verified by `test/lab28-real-motor-speed.test.mjs`.
 - **LAB-29** — `createLab29PidThermalBench`: `PidController` + `ThermalPlant`
   closed through a BoardImpl TMP36 sensor and controlled heater resistor;
   verified by `test/lab29-real-pid-thermal.test.mjs`.
+- **LAB-30** — `createLab30PlcBench`: two physical input switches, two relays
+  and three LEDs with scan phases (sample/execute/update) and coil drives;
+  verified by `test/lab30-real-plc-relay.test.mjs`.
 - **LAB-31** — `createLab31CncStepperBench`: two bipolar `stepper` motors
   driven by `h_bridge` channels on MCU pins with four physical limit switches;
   verified by `test/lab31-real-stepper-cnc.test.mjs`.
@@ -313,8 +319,8 @@ while circuit integration remains open):
   BoardImpl bench yet.
 - LAB-28 `src/motor-speed-regulator.js`, LAB-29 `src/pid-controller.js`,
   LAB-30 `src/plc-controller.js`, LAB-31 `src/cnc-motion-controller.js`,
-  LAB-32 `src/line-follower.js` — control/mechanics oracles; LAB-28 and LAB-30
-  have no BoardImpl bench yet.
+  LAB-32 `src/line-follower.js` — control/mechanics oracles and independent
+  references for the real benches listed above.
 
 - [ ] **ENG-31 · P1 · EEPROM programmer.** Reuse [28C256 edge commits](../src/devices/bus-memory.js) and expose a verified image for another socket.
   **Done when** a wired writer programs and reads back a pattern, the exported bytes boot
@@ -410,18 +416,29 @@ while circuit integration remains open):
   circuits with LEGO mechanisms.
   **Done when** fixed inputs reproduce position, limit and stop traces, and reversing
   encoder polarity or losing a sensor is observable.
-  LAB-28 remains a behavioral-only JavaScript speed-regulator oracle
-  (`src/motor-speed-regulator.js`, tested by `test/lab28-motor-speed-regulator.test.mjs`);
-  it has no BoardImpl bench yet. LAB-29 has a behavioral-only PID oracle
+  LAB-28 has a behavioral-only JavaScript speed-regulator oracle
+  (`src/motor-speed-regulator.js`, tested by
+  `test/lab28-motor-speed-regulator.test.mjs`) **and** a real BoardImpl bench:
+  `createLab28MotorSpeedBench` drives a `dc_motor_encoder` through an `h_bridge`
+  from MCU PWM/direction pins, routes quadrature A/B through physical feedback
+  switches to MCU input pins, decodes pin edges and runs the PI loop; its test
+  verifies open-loop load sag, reverse encoder counting, closed-loop load
+  rejection, feedback disconnection causing 100% duty overspeed, and
+  reconnection recovery. LAB-29 has a behavioral-only PID oracle
   (`src/pid-controller.js`, tested by `test/lab29-pid-controller.test.mjs`) **and** a
   real BoardImpl bench: `createLab29PidThermalBench` combines `PidController` with
   `ThermalPlant`, reads a real TMP36 sensor on the board, drives a controlled heater
   resistor and feeds the measured board heater power back into the plant;
   `test/lab29-real-pid-thermal.test.mjs` records overshoot, settling, steady-state error,
   actuator saturation and recovery for two gain sets and checks the board sensor/power
-  traces. LAB-30 remains a behavioral-only JavaScript PLC scan oracle
-  (`src/plc-controller.js`, tested by `test/lab30-plc.test.mjs`); it has no BoardImpl
-  bench yet. LAB-31 has a behavioral-only Bresenham/limit oracle
+  traces. LAB-30 has a behavioral-only JavaScript PLC scan oracle
+  (`src/plc-controller.js`, tested by `test/lab30-plc.test.mjs`) **and** a real
+  BoardImpl bench: `createLab30PlcBench` wires two physical input switches,
+  two relays and three LEDs to coil drives, samples the board input nets,
+  executes the latch/conflict rungs and updates the physical outputs;
+  `test/lab30-real-plc-relay.test.mjs` proves latched START, STOP priority on
+  a simultaneous conflict with ALARM, frozen input-image sampling and
+  out-of-order phase refusals. LAB-31 has a behavioral-only Bresenham/limit oracle
   (`src/cnc-motion-controller.js`, tested by `test/lab31-cnc-motion-controller.test.mjs`)
   **and** a real BoardImpl bench: `createLab31CncStepperBench` drives two bipolar
   `stepper` parts through `h_bridge` channels on MCU pins and reads four physical

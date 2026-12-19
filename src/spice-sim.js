@@ -13,6 +13,8 @@
  */
 
 import { BoardImpl } from './board.js';
+import { acSweep } from './ac.js';
+import { generalizedPoleZeroRoots, describeRoot } from './pz.js';
 import {
   solveMNA,
   expandPassiveParasitics,
@@ -812,6 +814,314 @@ export function generateAcFrequencies(sweepType, points, fstart, fstop) {
   }
   if (freqs.length === 0) freqs.push(fstart);
   return freqs;
+}
+
+// ─── Small-signal .noise / .pz helpers ─────────────────────────────────────
+
+function currentsIntoTerminals(branchCurrents) {
+  const out = new Map();
+  for (const [partId, terminals] of branchCurrents ?? []) {
+    out.set(partId, new Map([...terminals].map(([terminal, amps]) => [terminal, amps === 0 ? 0 : -amps])));
+  }
+  return out;
+}
+
+function smallSignalBoard(compiled, parsed) {
+  const board = new BoardImpl(5);
+  board.setNetlist(compiled.parts, compiled.nets);
+  const tempC = Number.isFinite(Number(parsed.options?.temp)) ? Number(parsed.options.temp) : 27;
+  board.setTemperature(tempC);
+  const op = board._solveDcOperatingPoint({
+    parts: board._solveParts,
+    controls: new Map(),
+    deviceStates: board._deviceStates,
+    tSeconds: 0,
+    dcSources: true,
+  });
+  if (op.converged === false) {
+    throw new SpiceConvergenceError('DC operating point failed to converge');
+  }
+  const opBranchCurrents = currentsIntoTerminals(op.branchCurrents);
+  return {
+    board,
+    op,
+    opBranchCurrents,
+    tempK: tempC + 273.15,
+    acArgs: {
+      parts: board._solveParts,
+      nets: board._solveNets,
+      pinSources: board._pinSources(),
+      controls: new Map(),
+      vcc: board.vcc,
+      opVoltages: op.nodeVoltages,
+      opBranchCurrents,
+      opRegions: op.opampRegions,
+      deviceStates: board._deviceStates,
+      partTemperatures: board._thermal?.temps ?? null,
+      analysisProfile: 'source-analysis-v1',
+      nodeRegularizationSiemens: 1e-12,
+    },
+  };
+}
+
+function terminalNetMap(compiled) {
+  const map = new Map();
+  for (const net of compiled.nets) {
+    for (const t of net.terminals) map.set(`${t.part}\0${t.terminal}`, net.id);
+  }
+  return map;
+}
+
+function collectNoiseSources(compiled, small) {
+  const netOf = terminalNetMap(compiled);
+  const currentOf = (partId, terminal) => {
+    const v = small.opBranchCurrents.get(partId)?.get(terminal);
+    if (Number.isFinite(v)) return v;
+    const raw = small.op.branchCurrents?.get(partId)?.get(terminal);
+    return Number.isFinite(raw) ? -raw : 0;
+  };
+  const KB = 1.380649e-23;
+  const Q = 1.602176634e-19;
+  const sources = [];
+  for (const part of compiled.parts) {
+    const P = part.params ?? {};
+    const net = (t) => netOf.get(`${part.id}\0${t}`);
+    if (part.kind === 'resistor') {
+      const R = Number(P.ohms);
+      if (!(R > 0) || !Number.isFinite(R)) continue;
+      const a = net('a');
+      const b = net('b');
+      if (!a || !b) continue;
+      sources.push({
+        partId: part.id, kind: 'resistor', posNet: a, negNet: b,
+        psd: (4 * KB * small.tempK) / R,
+      });
+    } else if (part.kind === 'led' || part.kind === 'diode') {
+      const current = Math.abs(currentOf(part.id, 'anode'));
+      const a = net('anode');
+      const k = net('cathode');
+      if (current > 0 && a && k) {
+        sources.push({
+          partId: part.id, kind: part.kind, posNet: a, negNet: k,
+          psd: 2 * Q * current,
+        });
+      }
+    } else if (part.kind === 'npn' || part.kind === 'pnp') {
+      const c = net('collector');
+      const b = net('base');
+      const e = net('emitter');
+      const ic = Math.abs(currentOf(part.id, 'collector'));
+      const ib = Math.abs(currentOf(part.id, 'base'));
+      if (ic > 0 && c && e) {
+        sources.push({
+          partId: part.id, kind: `${part.kind}-ic`, posNet: c, negNet: e,
+          psd: 2 * Q * ic,
+        });
+      }
+      if (ib > 0 && b && e) {
+        sources.push({
+          partId: part.id, kind: `${part.kind}-ib`, posNet: b, negNet: e,
+          psd: 2 * Q * ib,
+        });
+      }
+    }
+  }
+  return sources;
+}
+
+function integrateNoiseBand(amplitudes, frequencies, sweepType) {
+  if (!amplitudes || amplitudes.length !== frequencies.length) return null;
+  if (amplitudes.some((v) => v === null || !Number.isFinite(v))) return null;
+  if (frequencies.length < 2) return 0;
+  let integral = 0;
+  for (let i = 1; i < frequencies.length; i++) {
+    const f0 = frequencies[i - 1];
+    const f1 = frequencies[i];
+    const p0 = amplitudes[i - 1] * amplitudes[i - 1];
+    const p1 = amplitudes[i] * amplitudes[i];
+    if (sweepType === 'lin') {
+      integral += 0.5 * (p0 + p1) * (f1 - f0);
+    } else {
+      integral += 0.5 * (p0 * f0 + p1 * f1) * Math.log(f1 / f0);
+    }
+  }
+  return Math.sqrt(Math.max(0, integral));
+}
+
+function sortedRoots(roots) {
+  return roots.map(describeRoot).sort((a, b) => (a.re - b.re) || (a.im - b.im));
+}
+
+function solveSpiceNoise(compiled, parsed, analysis, srcMeta, small) {
+  const frequencies = generateAcFrequencies(
+    analysis.sweepType, analysis.points, analysis.fstart, analysis.fstop,
+  );
+  const sources = collectNoiseSources(compiled, small);
+  const rows = acSweep({
+    ...small.acArgs,
+    sourceId: srcMeta.partId,
+    frequencies,
+    probes: compiled.userNodes,
+    freqs: frequencies,
+    noise: {
+      outputPos: analysis.output,
+      outputNeg: analysis.reference,
+      sources,
+    },
+  });
+  const onoiseSpectrum = rows.map((r) => r.noise.onoiseSpectrum);
+  const inoiseSpectrum = rows.map((r) => r.noise.inoiseSpectrum);
+  const partIds = [...new Set(sources.map((s) => s.partId))];
+  const contributions = {};
+  for (const partId of partIds) {
+    const on = rows.map((r) => r.noise.contributions[partId]?.onoiseSpectrum ?? 0);
+    const inz = rows.map((r) => r.noise.contributions[partId]?.inoiseSpectrum ?? null);
+    contributions[partId] = {
+      onoiseSpectrum: on,
+      inoiseSpectrum: inz.slice(),
+      onoiseTotal: integrateNoiseBand(on, frequencies, analysis.sweepType),
+      inoiseTotal: integrateNoiseBand(inz, frequencies, analysis.sweepType),
+    };
+  }
+  return {
+    output: analysis.output,
+    reference: analysis.reference,
+    inputSource: srcMeta.partId,
+    sweepType: analysis.sweepType,
+    frequencies,
+    onoiseSpectrum,
+    inoiseSpectrum,
+    onoiseTotal: integrateNoiseBand(onoiseSpectrum, frequencies, analysis.sweepType),
+    inoiseTotal: integrateNoiseBand(inoiseSpectrum, frequencies, analysis.sweepType),
+    contributions,
+  };
+}
+
+function solveSpicePz(compiled, parsed, analysis, small) {
+  const firstSource = [...compiled.sourceMeta.values()][0] ?? null;
+  const dense = acSweep({
+    ...small.acArgs,
+    nodeRegularizationSiemens: 0,
+    sourceId: firstSource?.partId,
+    freqs: [],
+    dense: true,
+  });
+  const N0 = dense.N;
+  const m1 = dense.matrix(1);
+  const m2 = dense.matrix(2);
+  let scale = 1;
+  for (let i = 0; i < m1.re.length; i++) {
+    scale = Math.max(scale, Math.abs(m1.re[i]), Math.abs(m1.im[i]), Math.abs(m2.re[i]), Math.abs(m2.im[i]));
+  }
+  for (let i = 0; i < m1.re.length; i++) {
+    if (Math.abs(m2.re[i] - m1.re[i]) > 1e-8 * scale
+        || Math.abs(m2.im[i] - 2 * m1.im[i]) > 1e-8 * scale) {
+      throw new SpiceParseError(
+        'Pole-zero analysis requires a polynomial (G + sC) circuit; non-linear frequency-dependent parts are unsupported',
+        { line: analysis.line },
+      );
+    }
+  }
+  let N = N0;
+  let G = Float64Array.from(m1.re);
+  let C = Float64Array.from(m1.im);
+  const netOf = terminalNetMap(compiled);
+  const sourceParts = compiled.parts.filter((p) => p.kind === 'vsource');
+  const findSourceBetween = (n1, n2) => sourceParts.find((p) => {
+    const pos = netOf.get(`${p.id}\0pos`);
+    const neg = netOf.get(`${p.id}\0neg`);
+    return (pos === n1 && neg === n2) || (pos === n2 && neg === n1);
+  });
+
+  const ip = dense.idxOf(analysis.inputPos);
+  const ineg = dense.idxOf(analysis.inputNeg);
+  if ((ip === undefined && ineg === undefined) || analysis.inputPos === analysis.inputNeg) {
+    throw new SpiceParseError('.pz input port must connect two distinct non-ground nodes', { line: analysis.line });
+  }
+  let b = new Float64Array(N);
+  let inputBranchRow = null;
+  let inputSource = findSourceBetween(analysis.inputPos, analysis.inputNeg);
+  if (inputSource) {
+    const rowIdx = dense.rowIndex.get(inputSource.id);
+    if (rowIdx === undefined) {
+      throw new SpiceParseError(`.pz input source "${inputSource.id}" has no AC branch row`, { line: analysis.line });
+    }
+    inputBranchRow = dense.nodeCount + rowIdx;
+    b[inputBranchRow] = 1;
+  } else {
+    // Insert an ideal input voltage source between the named input nodes.
+    const oldN = N;
+    N = oldN + 1;
+    const G2 = new Float64Array(N * N);
+    const C2 = new Float64Array(N * N);
+    for (let i = 0; i < oldN; i++) {
+      for (let j = 0; j < oldN; j++) {
+        G2[i * N + j] = G[i * oldN + j];
+        C2[i * N + j] = C[i * oldN + j];
+      }
+    }
+    const row = oldN;
+    if (ip !== undefined) { G2[ip * N + row] += 1; G2[row * N + ip] += 1; }
+    if (ineg !== undefined) { G2[ineg * N + row] -= 1; G2[row * N + ineg] -= 1; }
+    G = G2;
+    C = C2;
+    b = new Float64Array(N);
+    b[row] = 1;
+    inputBranchRow = row;
+    inputSource = null;
+  }
+
+  const c = new Float64Array(N);
+  if (analysis.outputMode === 'vol') {
+    const outP = dense.idxOf(analysis.outputPos);
+    const outN = dense.idxOf(analysis.outputNeg);
+    if (outP === undefined && outN === undefined) {
+      throw new SpiceParseError('.pz voltage output port is grounded on both terminals', { line: analysis.line });
+    }
+    if (analysis.outputPos === analysis.outputNeg) {
+      throw new SpiceParseError('.pz output port must connect two distinct nodes', { line: analysis.line });
+    }
+    if (outP !== undefined) c[outP] += 1;
+    if (outN !== undefined) c[outN] -= 1;
+  } else {
+    const outSource = findSourceBetween(analysis.outputPos, analysis.outputNeg);
+    if (!outSource || !dense.rowIndex.has(outSource.id)) {
+      throw new SpiceParseError('.pz current output requires a voltage source between out+ and out-', { line: analysis.line });
+    }
+    c[dense.nodeCount + dense.rowIndex.get(outSource.id)] = 1;
+  }
+
+  const wantPoles = analysis.mode === 'pol' || analysis.mode === 'pz';
+  const wantZeros = analysis.mode === 'zer' || analysis.mode === 'pz';
+  const poles = wantPoles
+    ? sortedRoots(generalizedPoleZeroRoots(G, C, N))
+    : [];
+  let zeros = [];
+  if (wantZeros) {
+    const M = N + 1;
+    const GA = new Float64Array(M * M);
+    const CA = new Float64Array(M * M);
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        GA[i * M + j] = G[i * N + j];
+        CA[i * M + j] = C[i * N + j];
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      GA[i * M + N] = -b[i];
+      GA[N * M + i] = c[i];
+    }
+    zeros = sortedRoots(generalizedPoleZeroRoots(GA, CA, M));
+  }
+  return {
+    mode: analysis.mode,
+    outputMode: analysis.outputMode,
+    input: { pos: analysis.inputPos, neg: analysis.inputNeg },
+    output: { pos: analysis.outputPos, neg: analysis.outputNeg },
+    inputSource: inputSource?.id ?? null,
+    poles,
+    zeros,
+  };
 }
 
 // ─── .measure Evaluator ─────────────────────────────────────────────────────
@@ -1617,6 +1927,34 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
       continue;
     }
 
+    if (analysis.type === 'noise') {
+      const srcMeta = compiled.sourceMeta.get(analysis.source.toLowerCase());
+      if (!srcMeta) {
+        throw new SpiceParseError(`Noise input source "${analysis.source}" not found`, {
+          line: analysis.line, elementIds: [analysis.source],
+        });
+      }
+      if (!(analysis.points > 0) || !(analysis.fstart > 0) || !(analysis.fstop > analysis.fstart)) {
+        throw new SpiceParseError(
+          `Invalid .noise sweep ${analysis.sweepType} ${analysis.points} ${analysis.fstart} ${analysis.fstop}`,
+          { line: analysis.line },
+        );
+      }
+      const small = smallSignalBoard(compiled, parsed);
+      const noise = solveSpiceNoise(compiled, parsed, analysis, srcMeta, small);
+      completed.noise = noise;
+      yield { kind: 'noise', ...noise, progress: 1, done: true };
+      continue;
+    }
+
+    if (analysis.type === 'pz') {
+      const small = smallSignalBoard(compiled, parsed);
+      const pz = solveSpicePz(compiled, parsed, analysis, small);
+      completed.pz = pz;
+      yield { kind: 'pz', ...pz, progress: 1, done: true };
+      continue;
+    }
+
     if (analysis.type === 'ac') {
       const frequencies = generateAcFrequencies(
         analysis.sweepType, analysis.points, analysis.fstart, analysis.fstop,
@@ -1704,6 +2042,8 @@ export async function* simulateSpiceStream(netlistOrParsed, opts = {}) {
  *   dc: object|null,
  *   tran: object|null,
  *   ac: object|null,
+ *   noise: object|null,
+ *   pz: object|null,
  *   measures: Record<string, { value: number|null, ok: boolean, analysis: string, error?: string }>
  * }>}
  */
@@ -1716,6 +2056,8 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
   let dc = null;
   let tran = null;
   let ac = null;
+  let noise = null;
+  let pz = null;
   const measures = {};
 
   for await (const chunk of simulateSpiceStream(parsed, opts)) {
@@ -1746,6 +2088,12 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
         frequencies: chunk.frequencies,
         nodes: chunk.nodes,
       };
+    } else if (chunk.kind === 'noise') {
+      const { kind, progress, done, ...rest } = chunk;
+      noise = rest;
+    } else if (chunk.kind === 'pz') {
+      const { kind, progress, done, ...rest } = chunk;
+      pz = rest;
     } else if (chunk.kind === 'measure') {
       measures[chunk.name] = {
         value: chunk.value,
@@ -1756,5 +2104,5 @@ export async function simulateSpice(netlistOrParsed, opts = {}) {
     }
   }
 
-  return { parsed, op, dc, tran, ac, measures };
+  return { parsed, op, dc, tran, ac, noise, pz, measures };
 }
